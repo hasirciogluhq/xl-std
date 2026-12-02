@@ -2,7 +2,8 @@
 # End-to-end tests of the standard library: build each program with `xlc` against this repository's stdlib and run it.
 #   test/e2e/run.sh [path/to/xlc]        (default: $XLC, else `xlc` on PATH)
 #
-# Runs natively; when Docker is available, also on Linux aarch64 and x86_64 (cross-built); when
+# Runs natively; when Docker is available, also on Linux aarch64 and x86_64 (cross-built), and on Linux
+# armv7 and i686 when the compiler has those targets; when
 # `cxrun` (CrossOver/Wine: `cxrun <exe>` runs a Windows executable and returns its exit status) is on
 # PATH, also as Windows x86_64 executables.
 #
@@ -90,11 +91,21 @@ run_one() {   # target-label  binary  expected-exit  expected-text  runner...
   okLine "$label"
 }
 
-# Pulls alpine:3 for both platforms before any test: up to 3 attempts each, waiting 5 and then 15
+# The 32-bit Linux legs (armv7 and i686) run when the compiler under test has those targets: a compiler
+# release without them reports an unsupported target, and the legs are skipped, not failed.
+legs32=0
+if "$xlc" "$root/index.xl" --check -DfeatureDefaultAllocator=true --target armv7-unknown-linux-gnueabihf >/dev/null 2>&1 &&
+   "$xlc" "$root/index.xl" --check -DfeatureDefaultAllocator=true --target i686-unknown-linux-gnu >/dev/null 2>&1; then
+  legs32=1
+fi
+platforms=(arm64 amd64)
+[ "$legs32" = 1 ] && platforms+=(arm/v7 386)
+
+# Pulls alpine:3 for every platform before any test: up to 3 attempts each, waiting 5 and then 15
 # seconds between attempts. Returns 1 when a pull still fails.
 pull_images() {
   local plat try delay=(5 15 30)
-  for plat in arm64 amd64; do
+  for plat in "${platforms[@]}"; do
     for try in 1 2 3; do
       docker pull -q --platform "linux/$plat" alpine:3 >/dev/null 2>&1 && break
       [ "$try" = 3 ] && return 1
@@ -103,9 +114,9 @@ pull_images() {
   done
 }
 
-# Docker tests per run: two Linux legs per test, and four legs per server/client pair (2 certificates
-# x 2 architectures). They are counted as skipped when the registry is unavailable.
-docker_legs=$(( 2 * ${#tests[@]} + 4 * ${#pairs[@]} ))
+# Docker tests per run: one Linux leg per test and platform, and four legs per server/client pair (2
+# certificates x the 2 64-bit architectures). They are counted as skipped when the registry is unavailable.
+docker_legs=$(( ${#platforms[@]} * ${#tests[@]} + 4 * ${#pairs[@]} ))
 docker_ok=0
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   if pull_images; then
@@ -137,21 +148,22 @@ docker_run() {  # platform binary error-file
 ## One Linux leg of a test: cross-build, then run it in the platform's container.
 linuxLeg() {  # name src plat triple want text
   local name=$1 src=$2 plat=$3 triple=$4 want=$5 text=$6
-  local out code err bin="$work/$name.$plat"
-  if ! "$xlang" build "$src" --target "$triple" -o "$bin" 2>"$work/$name.$plat.err"; then
-    failLine "linux-$plat/$name" "build" "$(cat "$work/$name.$plat.err")"; return
+  local tag=${plat//\//}                 # arm/v7 -> armv7: a file name and a label
+  local out code err bin="$work/$name.$tag"
+  if ! "$xlang" build "$src" --target "$triple" -o "$bin" 2>"$work/$name.$tag.err"; then
+    failLine "linux-$tag/$name" "build" "$(cat "$work/$name.$tag.err")"; return
   fi
-  err=$work/docker.$name.$plat.err
+  err=$work/docker.$name.$tag.err
   out=$(docker_run "$plat" "$bin" "$err"); code=$?
   # 125: the container never started (registry or daemon error); retry once, then SKIP
   [ "$code" = 125 ] && { out=$(docker_run "$plat" "$bin" "$err"); code=$?; }
   if [ "$code" = 125 ]; then
-    skipLine "linux-$plat/$name" "docker: $(head -1 "$err" 2>/dev/null)"; return
+    skipLine "linux-$tag/$name" "docker: $(head -1 "$err" 2>/dev/null)"; return
   fi
   if [ "$code" != "$want" ] || { [ -n "$text" ] && ! grep -qF "$text" <<<"$out"; }; then
-    failLine "linux-$plat/$name" "exit $code (want $want)" "$out"; return
+    failLine "linux-$tag/$name" "exit $code (want $want)" "$out"; return
   fi
-  okLine "linux-$plat/$name"
+  okLine "linux-$tag/$name"
 }
 
 ## One Windows leg of a test: cross-build, then run it under CrossOver/Wine.
@@ -178,6 +190,10 @@ testLegs() {  # name want text win
   if [ "$docker_ok" = 1 ]; then
     poolRun linuxLeg "$name" "$src" arm64 aarch64-unknown-linux-gnu "$want" "$text"
     poolRun linuxLeg "$name" "$src" amd64 x86_64-unknown-linux-gnu "$want" "$text"
+    if [ "$legs32" = 1 ]; then
+      poolRun linuxLeg "$name" "$src" arm/v7 armv7-unknown-linux-gnueabihf "$want" "$text"
+      poolRun linuxLeg "$name" "$src" 386 i686-unknown-linux-gnu "$want" "$text"
+    fi
   fi
   if [ "$win" = 1 ] && command -v cxrun >/dev/null 2>&1; then
     poolRun windowsLeg "$name" "$src" "$want" "$text"
@@ -290,7 +306,7 @@ diags=(
   "diag_shared_args|--emit=shared|E0755"
   "diag_slice_readonly||E0716"
   "diag_iface_stack||E0760"
-  "entry_order|--emit=ir|ok"
+  "entry_order||ok"
   "shared_hook|--emit=static|ok"
 )
 for d in "${diags[@]}"; do
