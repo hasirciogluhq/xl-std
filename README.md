@@ -56,6 +56,7 @@ A `Command` holds the child: `start`, `wait`, `tryWait`, `isRunning`, `terminate
 xlc src/index.xl --check -DfeatureDefaultAllocator=true      # type-check the whole library (add --target <triple>)
 test/unit/run.sh                                         # unit suites on the host
 test/e2e/run.sh                                          # end-to-end programs: host, Linux containers (Docker), Windows (CrossOver `cxrun`)
+                                                         # Linux armv7 and i686 run too when the compiler has those targets
 XLANG_E2E_FILTER='^process$' test/e2e/run.sh             # one program
 ```
 

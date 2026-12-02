@@ -5,7 +5,8 @@
 ## Rules
 
 - **The library is a pyramid.** The compiler owns `str`, slices, arrays and pointers; the library builds `String`, `Vec<T>`, `Option` and `Result` on them, and everything above uses those types. Public and internal signatures take `*String` to borrow and return `String` to give; raw pointers and `str` appear only at real boundaries (syscalls, FFI, base-type internals).
-- **Every feature works on Linux, macOS and Windows** (x86-64 and arm64 where the OS supports it). Where an OS cannot support it, the result is a clear compile-time error documented in `known-limitations`.
+- **Every feature works on Linux, macOS and Windows** (x86-64 and arm64 where the OS supports it; on Linux also armv7
+  and i686, whose syscalls take one word per argument and the 64-bit time forms of Linux 5.1 and later). Where an OS cannot support it, the result is a clear compile-time error documented in `known-limitations`.
 - **OS code lives in `sys/`**, one file per area, routed with `#if os`. Read the vendor documentation first and cite it in comments.
 - **Layout:** `<area>/<file>.xl` with `<area>/index.xl` re-exporting the area. Names carry no module prefix.
 - **One rule for where a test goes.** A test whose code under test reaches an OS-specific call (a syscall or an OS library: files, sockets, processes, clocks, threads, entropy, stdout/stderr, abort, unwinding, the loader) is an e2e program in `test/e2e/`. Everything else is a unit suite in `test/unit/*.test.xl` and nothing else: no e2e twin. Write no e2e test that a unit test can cover.

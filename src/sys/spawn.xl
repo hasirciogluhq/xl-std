@@ -78,6 +78,38 @@ define SYS_CHDIR = 49
 define SYS_GETEUID = 175
 define SYS_PPOLL = 73
 define SYS_SIGACTION = 134
+#elif arch == "arm"
+define SYS_WRITE = 4
+define SYS_GETPID = 20
+define SYS_KILL = 37
+define SYS_WAIT4 = 114
+define SYS_CLONE = 120
+define SYS_EXECVE = 11
+define SYS_EXIT = 1
+define SYS_DUP3 = 358
+define SYS_PIPE2 = 359
+define SYS_FCNTL = 221              // fcntl64
+define SYS_CHDIR = 12
+define SYS_GETEUID = 201            // geteuid32
+define SYS_PPOLL = 414              // ppoll_time64: the timeout is two i64
+define SYS_SIGACTION = 174
+define SYS_READLINKAT = 332
+#elif arch == "x86"
+define SYS_WRITE = 4
+define SYS_GETPID = 20
+define SYS_KILL = 37
+define SYS_WAIT4 = 114
+define SYS_CLONE = 120
+define SYS_EXECVE = 11
+define SYS_EXIT = 1
+define SYS_DUP3 = 330
+define SYS_PIPE2 = 331
+define SYS_FCNTL = 221              // fcntl64
+define SYS_CHDIR = 12
+define SYS_GETEUID = 201            // geteuid32
+define SYS_PPOLL = 414              // ppoll_time64: the timeout is two i64
+define SYS_SIGACTION = 174
+define SYS_READLINKAT = 305
 #endif
 
 define SIGCHLD = 17
@@ -212,13 +244,16 @@ export fn sysProcRelease(c: *SysChild) {
 }
 
 /// The path of the running executable, UTF-8, NUL-terminated, in `buf` (capacity `cap`). Its length, or -1 when it does not fit.
-/// Linux: the target of the symlink /proc/self/exe (readlink 89 on x86-64, readlinkat 78 on arm64, which has no readlink).
+/// Linux: the target of the symlink /proc/self/exe (readlink 89 on x86-64; readlinkat elsewhere: 78 on arm64, which has no
+/// readlink, and the numbers above on arm and i386).
 export fn sysExePath(buf: *u8, cap: usize) -> isize {
     local link: *u8 = "/proc/self/exe"
 #if arch == "x86_64"
     local n: i64 = syscall(89, link, buf, cap - 1)
-#else
+#elif arch == "aarch64"
     local n: i64 = syscall(78, -100, link, buf, cap - 1)
+#else
+    local n: i64 = syscall(SYS_READLINKAT, -100, link, buf, cap - 1)
 #endif
     if n <= 0 || n as usize >= cap - 1 { return -1 }    // readlink truncates silently: a full buffer may be cut
     buf[n as usize] = 0

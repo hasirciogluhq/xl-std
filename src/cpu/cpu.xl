@@ -3,15 +3,17 @@ from "../sys" import sysYield
 
 #if os == "linux" && arch == "x86_64"
 define SYS_SCHED_GETAFFINITY = 204
-#elif os == "linux"
+#elif os == "linux" && arch == "aarch64"
 define SYS_SCHED_GETAFFINITY = 123
+#elif os == "linux"
+define SYS_SCHED_GETAFFINITY = 242  // arm and x86
 #endif
 
 /// Hint inside spin loops.
 export fn cpuRelax() {
-#if arch == "x86_64"
+#if arch == "x86_64" || arch == "x86"
     __builtin_asm("pause")
-#elif arch == "aarch64"
+#elif arch == "aarch64" || arch == "arm"
     __builtin_asm("yield")
 #endif
 }
@@ -21,7 +23,9 @@ export fn stackPointer() -> usize {
     local sp: usize = 0
 #if arch == "x86_64"
     __builtin_asm("mov {0}, rsp", out(reg) sp)
-#elif arch == "aarch64"
+#elif arch == "x86"
+    __builtin_asm("mov {0}, esp", out(reg) sp)
+#elif arch == "aarch64" || arch == "arm"
     __builtin_asm("mov {0}, sp", out(reg) sp)
 #endif
     return sp

@@ -14,6 +14,9 @@
 // arm64 Linux: the kernel reports features in AT_HWCAP (auxiliary vector entry 16, /proc/self/auxv) with the bit numbers of
 // arch/arm64/include/uapi/asm/hwcap.h (HWCAP_ASIMD 1, AES 3, PMULL 4, SHA1 5, SHA2 6, CRC32 7, ATOMICS 8, SHA3 17, ASIMDDP 20,
 // SHA512 21). The AT_HWCAP number is AT_HWCAP = 16 in include/uapi/linux/auxvec.h.
+// i686: the same CPUID and XGETBV path as x86-64.
+// arm32 Linux: AT_HWCAP (16) and AT_HWCAP2 (26) from /proc/self/auxv, with the bit numbers of arch/arm/include/uapi/asm/hwcap.h
+// (HWCAP_NEON 12, HWCAP_ASIMDDP 24; HWCAP2_AES 0, PMULL 1, SHA1 2, SHA2 3, CRC32 4).
 // arm64 macOS: sysctlbyname("hw.optional.*") with the Apple names (hw.optional.neon, hw.optional.arm.FEAT_AES, ...).
 // Windows: the x86-64 path below is CPUID plus XGETBV, which are processor instructions, not an OS interface, so it is the
 // same on Windows and is not repeated per OS. arm64 Windows has no CPUID, so the flags come from IsProcessorFeaturePresent
@@ -24,8 +27,8 @@
 
 /// The features of the running processor. Flags the platform cannot report are false.
 export struct CpuFeatures {
-    vendor: [u8; 13]       // x86-64: the CPUID vendor string, NUL terminated; empty elsewhere
-    maxLeaf: u32           // x86-64: the highest standard CPUID leaf
+    vendor: [u8; 13]       // x86-64 and i686: the CPUID vendor string, NUL terminated; empty elsewhere
+    maxLeaf: u32           // x86-64 and i686: the highest standard CPUID leaf
     sse2: bool
     sse3: bool
     ssse3: bool
@@ -46,7 +49,7 @@ export struct CpuFeatures {
     avx512dq: bool
     avx512bw: bool
     avx512vl: bool
-    neon: bool              // arm64: Advanced SIMD
+    neon: bool              // arm64 and arm32: Advanced SIMD
     aes: bool
     pmull: bool
     sha1: bool
@@ -63,17 +66,22 @@ fn bitIs(v: u32, n: u32) -> bool {
     return ((v >> n) & 1) == 1
 }
 
-#if arch == "x86_64"
+#if arch == "x86_64" || arch == "x86"
 
-/// CPUID with leaf `leaf` and sub-leaf `sub`; writes EAX, EBX, ECX, EDX to out[0..4). RBX is saved in a scratch register because
-/// LLVM reserves it for x86-64 code.
+/// CPUID with leaf `leaf` and sub-leaf `sub`; writes EAX, EBX, ECX, EDX to out[0..4). On x86-64 RBX is saved in a scratch register
+/// because LLVM reserves it for x86-64 code; on i686 EBX is a named operand, which the selector saves around the template.
 fn cpuidRaw(leaf: u32, sub: u32, out: *u32) {
     local a: u32 = 0
-    local b: u64 = 0
     local c: u32 = 0
     local d: u32 = 0
+#if arch == "x86_64"
+    local b: u64 = 0
     local saved: u64 = 0
     __builtin_asm("mov {6}, rbx\ncpuid\nmov {5}, rbx\nmov rbx, {6}", in("eax") leaf, in("ecx") sub, out("eax") a, out("ecx") c, out("edx") d, out(reg) b, out(reg) saved)
+#else
+    local b: u32 = 0
+    __builtin_asm("cpuid", in("eax") leaf, in("ecx") sub, out("eax") a, out("ebx") b, out("ecx") c, out("edx") d)
+#endif
     out[0] = a
     out[1] = b as u32
     out[2] = c
@@ -185,6 +193,50 @@ fn detectPlatform(f: *CpuFeatures) {
     f.sha3 = ((w >> 17) & 1) == 1
     f.dotprod = ((w >> 20) & 1) == 1
     f.sha512 = ((w >> 21) & 1) == 1
+}
+
+#elif os == "linux" && arch == "arm"
+from "../sys" import sysOpenRead, sysRead, sysClose
+
+/// The AT_HWCAP (16) and AT_HWCAP2 (26) words from /proc/self/auxv (pairs of 32-bit type and value, little-endian, 8 bytes each).
+fn hwcapWords(out: *u32) {
+    out[0] = 0
+    out[1] = 0
+    local fd: i32 = sysOpenRead("/proc/self/auxv")
+    if fd < 0 { return }
+    local buf: [u8; 4096]
+    local n: usize = 0
+    while n < 4096 {
+        local got: isize = sysRead(fd, &buf[n], 4096 - n)
+        if got <= 0 { break }
+        n = n + (got as usize)
+    }
+    sysClose(fd)
+    local at: usize = 0
+    while at + 8 <= n {
+        local key: u32 = 0
+        local val: u32 = 0
+        for k in 0..4 {
+            key = key | ((buf[at + k] as u32) << ((k * 8) as u32))
+            val = val | ((buf[at + 4 + k] as u32) << ((k * 8) as u32))
+        }
+        if key == 0 { break }
+        if key == 16 { out[0] = val }
+        if key == 26 { out[1] = val }
+        at = at + 8
+    }
+}
+
+fn detectPlatform(f: *CpuFeatures) {
+    local w: [u32; 2]
+    hwcapWords(&w[0])
+    f.neon = bitIs(w[0], 12)
+    f.dotprod = bitIs(w[0], 24)
+    f.aes = bitIs(w[1], 0)
+    f.pmull = bitIs(w[1], 1)
+    f.sha1 = bitIs(w[1], 2)
+    f.sha2 = bitIs(w[1], 3)
+    f.crc32 = bitIs(w[1], 4)
 }
 
 #elif os == "macos" && arch == "aarch64"

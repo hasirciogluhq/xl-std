@@ -19,7 +19,8 @@ define SOCK_DGRAM = 2               // UDP datagrams (same page)
 
 #if os == "linux"
 // Linux x86-64 and aarch64 numbers: https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl
-// and https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h (aarch64 uses the generic table).
+// and https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h (aarch64 uses the generic table);
+// arm (EABI) arch/arm/tools/syscall.tbl, i386 arch/x86/entry/syscalls/syscall_32.tbl.
 #if arch == "x86_64"
 define SYS_SOCKET = 41
 define SYS_CONNECT = 42
@@ -36,11 +37,35 @@ define SYS_BIND = 200
 define SYS_LISTEN = 201
 define SYS_SETSOCKOPT = 208
 define SYS_RT_SIGACTION = 134
+#elif arch == "arm"
+define SYS_SOCKET = 281
+define SYS_CONNECT = 283
+define SYS_ACCEPT = 285
+define SYS_BIND = 282
+define SYS_LISTEN = 284
+define SYS_SETSOCKOPT = 294
+define SYS_RT_SIGACTION = 174
+#elif arch == "x86"
+// i386 has the direct socket calls since Linux 4.3 (before, only socketcall); there is no plain accept, so accept4 with
+// flags 0 stands in for it.
+define SYS_SOCKET = 359
+define SYS_CONNECT = 362
+define SYS_ACCEPT = 364
+define SYS_BIND = 361
+define SYS_LISTEN = 363
+define SYS_SETSOCKOPT = 366
+define SYS_RT_SIGACTION = 174
 #endif
 // SOL_SOCKET and the SO_* options (https://man7.org/linux/man-pages/man7/socket.7.html)
 define SOL_SOCKET = 1
 define SO_REUSEADDR = 2
+// The 32-bit CPUs take SO_RCVTIMEO_NEW (66), whose struct timeval is two `i64` as on the 64-bit ones (Linux 5.1 and later,
+// include/uapi/asm-generic/socket.h); SO_RCVTIMEO (20) there takes 32-bit fields.
+#if arch == "arm" || arch == "x86"
+define SO_RCVTIMEO = 66
+#else
 define SO_RCVTIMEO = 20
+#endif
 define SIGPIPE = 13                 // https://man7.org/linux/man-pages/man7/signal.7.html
 global sigpipeIgnored: bool
 #elif os == "macos"
@@ -107,7 +132,8 @@ fn sockUp() -> bool {
 #elif os == "linux"
     if sigpipeIgnored { return true }
     // Kernel `struct sigaction` for SIG_IGN: handler = 1 (SIG_IGN), flags, restorer, mask all zero.
-    // Layout: https://man7.org/linux/man-pages/man2/sigaction.2.html (kernel sigaction, 32 bytes on x86-64/aarch64).
+    // Layout: https://man7.org/linux/man-pages/man2/sigaction.2.html (kernel sigaction, 32 bytes on x86-64/aarch64; on the
+    // 32-bit CPUs four words and an 8-byte mask, which the zeroed tail of the same buffer covers).
     local act: [i64; 4]
     act[0] = 1
     act[1] = 0
@@ -212,7 +238,7 @@ export fn sysSetRecvTimeout(fd: i32, ms: i32) -> i32 {
     local v: i32 = ms
     return setsockopt(socketOf(fd), SOL_SOCKET, SO_RCVTIMEO, &v as *u8, 4)
 #else
-    local tv: [i64; 2]              // struct timeval { tv_sec, tv_usec }, both 64-bit on Linux and macOS
+    local tv: [i64; 2]              // struct timeval { tv_sec, tv_usec }, both 64-bit on Linux (see SO_RCVTIMEO) and macOS
     tv[0] = (ms / 1000) as i64
     tv[1] = ((ms % 1000) * 1000) as i64
     return syscall(SYS_SETSOCKOPT, fd, SOL_SOCKET, SO_RCVTIMEO, &tv[0], 16) as i32
@@ -282,7 +308,7 @@ export fn sysTcpAccept(fd: i32) -> i32 {
     if s == 18446744073709551615 { return -1 }
     return (s as i32) | SOCKET_TAG
 #else
-    local conn: i32 = syscall(SYS_ACCEPT, fd, 0, 0) as i32
+    local conn: i32 = syscall(SYS_ACCEPT, fd, 0, 0, 0) as i32      // the 4th argument: accept4's flags on i386
     noSigpipe(conn)
     return conn
 #endif

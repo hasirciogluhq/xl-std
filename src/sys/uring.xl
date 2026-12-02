@@ -18,9 +18,15 @@ define URING_MAP_SHARED = 1
 #if arch == "x86_64"
 define URING_MMAP = 9
 define URING_MUNMAP = 11
+define URING_CLOSE = 3
 #elif arch == "aarch64"
 define URING_MMAP = 222
 define URING_MUNMAP = 215
+define URING_CLOSE = 57
+#else
+define URING_MMAP = 192             // arm and x86: mmap2, the offset in 4096-byte pages
+define URING_MUNMAP = 91
+define URING_CLOSE = 6
 #endif
 
 /// Offsets of the submission ring fields (io_sqring_offsets, 40 bytes).
@@ -87,8 +93,13 @@ export struct Uring {
 
 /// Maps `size` bytes of the ring file `fd` at `offset`; 0 on failure.
 fn uringMap(fd: i32, size: usize, offset: usize) -> usize {
+#if arch == "arm" || arch == "x86"
+    local r: i64 = syscall(URING_MMAP, 0, size, URING_PROT_RW, URING_MAP_SHARED, fd, offset / 4096)     // mmap2: in pages
+#else
     local r: i64 = syscall(URING_MMAP, 0, size, URING_PROT_RW, URING_MAP_SHARED, fd, offset)
-    if r < 0 { return 0 }
+#endif
+    // Only -4095..-1 is an error: on the 32-bit CPUs an address above 2 GiB comes back sign-extended.
+    if r < 0 && r > -4096 { return 0 }
     return r as usize
 }
 
@@ -156,7 +167,7 @@ export fn uringClose(u: *Uring) {
     if u.sqRing != 0 { syscall(URING_MUNMAP, u.sqRing, u.sqRingSize) }
     if u.cqRing != 0 { syscall(URING_MUNMAP, u.cqRing, u.cqRingSize) }
     if u.sqes != 0 { syscall(URING_MUNMAP, u.sqes, u.sqesSize) }
-    if u.fd >= 0 { syscall(3, u.fd) }
+    if u.fd >= 0 { syscall(URING_CLOSE, u.fd) }
     u.sqRing = 0
     u.cqRing = 0
     u.sqes = 0

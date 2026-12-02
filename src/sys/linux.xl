@@ -1,4 +1,11 @@
-// Linux: raw syscalls. Numbers differ per architecture.
+// Linux: raw syscalls. Numbers differ per architecture: arch/x86/entry/syscalls/syscall_64.tbl (x86_64),
+// include/uapi/asm-generic/unistd.h (aarch64), arch/arm/tools/syscall.tbl (arm, EABI) and
+// arch/x86/entry/syscalls/syscall_32.tbl (x86, i386).
+//
+// The 32-bit CPUs (arm, x86) pass each `syscall` argument in one word. Where a call takes a 64-bit
+// value or a time, the 64-bit form is used: `mmap2` (the offset in pages), `_llseek` (the offset as
+// two words, the result through a pointer), and the `*_time64` calls, whose `struct timespec` is two
+// `i64` as on the 64-bit CPUs (Linux 5.1 and later).
 #if arch == "x86_64"
 define SYS_READ = 0
 define SYS_IOCTL = 16
@@ -33,24 +40,72 @@ define SYS_GETTID = 178
 define SYS_EPOLL_CREATE1 = 20
 define SYS_EPOLL_CTL = 21
 define SYS_EPOLL_WAIT = 22
+#elif arch == "arm"
+define SYS_READ = 3
+define SYS_IOCTL = 54
+define SYS_GETDENTS64 = 217
+define SYS_WRITE = 4
+define SYS_MMAP = 192               // mmap2
+define SYS_MUNMAP = 91
+define SYS_SCHED_YIELD = 158
+define SYS_CLONE = 120
+define SYS_EXIT = 1
+define SYS_FUTEX = 240
+define SYS_EXIT_GROUP = 248
+define SYS_GETTID = 224
+define SYS_EPOLL_CREATE1 = 357
+define SYS_EPOLL_CTL = 251
+define SYS_EPOLL_WAIT = 252
+#elif arch == "x86"
+define SYS_READ = 3
+define SYS_IOCTL = 54
+define SYS_GETDENTS64 = 220
+define SYS_WRITE = 4
+define SYS_MMAP = 192               // mmap2
+define SYS_MUNMAP = 91
+define SYS_SCHED_YIELD = 158
+define SYS_CLONE = 120
+define SYS_EXIT = 1
+define SYS_FUTEX = 240
+define SYS_EXIT_GROUP = 252
+define SYS_GETTID = 224
+define SYS_EPOLL_CREATE1 = 329
+define SYS_EPOLL_CTL = 255
+define SYS_EPOLL_WAIT = 256
 #endif
 
 #if arch == "x86_64"
 define SYS_GETRANDOM = 318
 define SYS_CLOCK_GETTIME = 228
-#else
+#elif arch == "aarch64"
 define SYS_GETRANDOM = 278
 define SYS_CLOCK_GETTIME = 113
+#elif arch == "arm"
+define SYS_GETRANDOM = 384
+define SYS_CLOCK_GETTIME = 403      // clock_gettime64
+#elif arch == "x86"
+define SYS_GETRANDOM = 355
+define SYS_CLOCK_GETTIME = 403      // clock_gettime64
 #endif
 
+// struct epoll_event { u32 events; u64 data; }: packed on x86_64 and i386 (the data at 4), naturally
+// aligned elsewhere (the data at 8). include/uapi/linux/eventpoll.h (EPOLL_PACKED).
 #if arch == "x86_64"
 define SYS_PIPE2 = 293
-define EPOLL_DATA_OFFSET = 4       // struct epoll_event is packed on x86_64
+define EPOLL_DATA_OFFSET = 4
 define EPOLL_STRIDE = 12
-#else
+#elif arch == "aarch64"
 define SYS_PIPE2 = 59
 define EPOLL_DATA_OFFSET = 8
 define EPOLL_STRIDE = 16
+#elif arch == "arm"
+define SYS_PIPE2 = 359
+define EPOLL_DATA_OFFSET = 8
+define EPOLL_STRIDE = 16
+#elif arch == "x86"
+define SYS_PIPE2 = 331
+define EPOLL_DATA_OFFSET = 4
+define EPOLL_STRIDE = 12
 #endif
 
 define EPOLL_CTL_ADD = 1
@@ -85,6 +140,30 @@ define SYS_SYMLINKAT = 36           // include/uapi/asm-generic/unistd.h
 define SYS_FCHMODAT = 53
 define SYS_READLINKAT = 78
 define SYS_UTIMENSAT = 88
+#elif arch == "arm"
+define SYS_OPENAT = 322
+define SYS_CLOSE = 6
+define SYS_LLSEEK = 140
+define SYS_UNLINKAT = 328
+define SYS_MKDIRAT = 323
+define SYS_RENAMEAT = 329
+define SYS_GETCWD = 183
+define SYS_SYMLINKAT = 331
+define SYS_READLINKAT = 332
+define SYS_FCHMODAT = 333
+define SYS_UTIMENSAT = 412          // utimensat_time64
+#elif arch == "x86"
+define SYS_OPENAT = 295
+define SYS_CLOSE = 6
+define SYS_LLSEEK = 140
+define SYS_UNLINKAT = 301
+define SYS_MKDIRAT = 296
+define SYS_RENAMEAT = 302
+define SYS_GETCWD = 183
+define SYS_SYMLINKAT = 304
+define SYS_READLINKAT = 305
+define SYS_FCHMODAT = 306
+define SYS_UTIMENSAT = 412          // utimensat_time64
 #endif
 define AT_REMOVEDIR = 512          // 0x200: unlinkat removes a directory (include/uapi/linux/fcntl.h)
 define TCGETS = 21505              // 0x5401 (include/uapi/asm-generic/ioctls.h)
@@ -169,6 +248,21 @@ export fn sysThreadCreate(entry: fn(*void), arg: *void, stack: *void, size: usiz
     __builtin_asm("svc #0\ncbnz x0, 2f\nmov x29, xzr\nldp x1, x0, [sp], #16\nblr x1\nmov x8, #93\nmov x0, #0\nsvc #0\n2:",
                   in("x8") SYS_CLONE as i64, in("x0") flags, in("x1") top, in("x2") 0, in("x3") 0, in("x4") ctid,
                   out("x0") ret)
+#elif arch == "arm"
+    // clone(flags r0, stack r1, ptid r2, tls r3, ctid r4), number in r7. The child (r0 = 0) clears fp to end the
+    // frame chain, calls entry(arg) with sp still 8-aligned, then exit(0).
+    local r32: i32 = 0
+    __builtin_asm("svc #0\ncmp r0, #0\nbne 2f\nmov r11, #0\nldr r1, [sp]\nldr r0, [sp, #4]\nblx r1\nmov r7, #1\nmov r0, #0\nsvc #0\n2:",
+                  in("r7") SYS_CLONE, in("r0") flags, in("r1") top, in("r2") 0, in("r3") 0, in("r4") ctid, out("r0") r32)
+    ret = r32 as i64
+#elif arch == "x86"
+    // clone(flags ebx, stack ecx, ptid edx, tls esi, ctid edi) through `int 0x80`. The child (eax = 0) clears ebp to
+    // end the frame chain and calls entry(arg) with esp 16-aligned before the call (the i386 System V rule), then
+    // exit(0).
+    local r32: i32 = 0
+    __builtin_asm("int 0x80\ntest eax, eax\njnz 2f\nxor ebp, ebp\npop eax\npop ecx\nsub esp, 4\npush ecx\ncall eax\nmov eax, 1\nxor ebx, ebx\nint 0x80\n2:",
+                  in("eax") SYS_CLONE, in("ebx") flags, in("ecx") top, in("edx") 0, in("esi") 0, in("edi") ctid, out("eax") r32)
+    ret = r32 as i64
 #endif
     return ret
 }
@@ -335,9 +429,18 @@ export fn sysIsTerminal(fd: i32) -> bool {
 
 /// Size of an open file in bytes (the read position is left at the start); negative on failure.
 export fn sysFileSize(fd: i32) -> i64 {
+#if arch == "arm" || arch == "x86"
+    // _llseek(fd, offset_high, offset_low, &result, whence): the 64-bit position comes back through `result`.
+    local size: i64 = 0
+    local r: i64 = syscall(SYS_LLSEEK, fd, 0, 0, &size, 2)
+    local start: i64 = 0                // the rewind's own result: it must not overwrite `size`
+    syscall(SYS_LLSEEK, fd, 0, 0, &start, 0)
+    return r < 0 ? r : size
+#else
     local n: i64 = syscall(SYS_LSEEK, fd, 0, 2)
     syscall(SYS_LSEEK, fd, 0, 0)
     return n
+#endif
 }
 
 // ---- entropy and wall clock --------------------------------------------------------------------
@@ -383,6 +486,8 @@ export fn sysIoctl(fd: i32, request: u64, arg: *void) -> i32 {
 define SYS_MPROTECT = 10
 #elif arch == "aarch64"
 define SYS_MPROTECT = 226
+#else
+define SYS_MPROTECT = 125           // arm and x86
 #endif
 export fn sysMapGuarded(size: usize) -> *void {
     local base: *void = sysMap(size + 4096)

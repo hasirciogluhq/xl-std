@@ -1,5 +1,5 @@
 // std/io/stat: file metadata. The kernel's buffer is read as little-endian words (every supported CPU is little-endian).
-// Linux: statx (x86-64 332, arm64 291; include/uapi/linux/stat.h): stx_mode u16 at 28, stx_size u64 at 40, stx_mtime.tv_sec i64 at
+// Linux: statx (x86-64 332, arm64 291, arm 397, i386 383; include/uapi/linux/stat.h, the same layout on every CPU): stx_mode u16 at 28, stx_size u64 at 40, stx_mtime.tv_sec i64 at
 // 112; the call follows symbolic links (AT_SYMLINK_NOFOLLOW is not set). macOS: stat from libSystem, 64-bit layout (sys/stat.h):
 // st_mode u16 at 4, st_mtimespec.tv_sec i64 at 48, st_size i64 at 96. Windows: NtQueryInformationFile through `sysFileInfo`
 // (std/sys/windows.xl; layouts in xlang-docs/std/system.md); the mode is synthesized from the file attributes.
@@ -21,6 +21,10 @@ export struct FileStat {
 define STAT_STATX = 332
 #elif arch == "aarch64"
 define STAT_STATX = 291
+#elif arch == "arm"
+define STAT_STATX = 397
+#elif arch == "x86"
+define STAT_STATX = 383
 #endif
 define STAT_AT_FDCWD = -100
 define STAT_MASK_BASIC = 2047
