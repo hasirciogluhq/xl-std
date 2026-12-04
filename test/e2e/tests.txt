@@ -26,5 +26,5 @@ diag|diag_init_args||E0729
 diag|diag_static_entry|--emit=static|E0754
 diag|diag_shared_args|--emit=shared|E0755
 diag|diag_slice_readonly||E0716
-diag|entry_order|--emit=ir|ok
+diag|entry_order|--emit=obj|ok
 diag|shared_hook|--emit=static|ok

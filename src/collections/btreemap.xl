@@ -11,8 +11,9 @@
 from "vec" import Vec
 from "option" import Option
 
-/// One key with its value. A `struct`, so a `Vec` holds the pairs bitwise.
-struct Entry<K, V> {
+/// One key with its value. A `class`, so a key or value that needs drop (`BTreeMap<String, V>`) is dropped with the entry; a
+/// struct field cannot own one (E0721).
+class Entry<K, V> {
     key: K
     value: V
 }
@@ -103,9 +104,17 @@ impl<K, V> BTreeMap<K, V> {
         if at >= self.entries.length() { return Option.None }
         local entry: *Entry<K, V> = self.entries.slot(at)
         if self.cmp(k, &entry.key) != 0 { return Option.None }
-        local gone: Entry<K, V> = self.entries.remove(at)
-        local dropped: K = gone.key
-        return Option.Some(gone.value)
+        // The key and the value are read out of the slot, which then holds no value: the later entries are moved down over
+        // it and the length shrinks by one, so the entry is not dropped a second time.
+        local dropped: K = __builtin_read(&entry.key)
+        local value: V = __builtin_read(&entry.value)
+        local j: usize = at
+        while j + 1 < self.entries.length() {
+            __builtin_write(self.entries.slot(j), __builtin_read(self.entries.slot(j + 1)))
+            j++
+        }
+        self.entries.len = self.entries.len - 1
+        return Option.Some(value)
     }
 
     /// The smallest key, or `None`.

@@ -195,6 +195,29 @@ fn btreeChecks(t: *T) {
     check("BTreeMap remove of a missing key", m.remove(&probe3).isNone())
 }
 
+// Keys and values that need drop: each is dropped once, by `put` (a replaced value), by the caller of `remove`, or with the map.
+fn btreeOwnedChecks(t: *T) {
+    local before: i32 = dropped
+    {
+        local m: BTreeMap<String, Tracked> = BTreeMap<String, Tracked>(s.compareString)
+        m.put(String("b"), Tracked(1))
+        m.put(String("a"), Tracked(2))
+        m.put(String("c"), Tracked(3))
+        m.put(String("b"), Tracked(4))
+        check("BTreeMap<String> replace drops the old value", dropped == before + 1 && m.length() == 3)
+        local kb: String = String("b")
+        check("BTreeMap<String> reads", m.get(&kb).unwrap().id == 4)
+        local ka: String = String("a")
+        {
+            local gone: Tracked = m.remove(&ka).unwrap()
+            check("BTreeMap<String> remove returns the value", gone.id == 2 && m.length() == 2)
+        }
+        check("BTreeMap<String> removed value dropped by its owner", dropped == before + 2)
+        check("BTreeMap<String> keeps order", m.firstKey().unwrap().equals(&kb))
+    }
+    check("BTreeMap<String> drops the rest with the map", dropped == before + 4)
+}
+
 fn boxChecks(t: *T) {
     local before: i32 = dropped
     {
@@ -364,6 +387,7 @@ fn binaryheapCases(t: *T) {
 fn btreemapCases(t: *T) {
     failures = 0
     btreeChecks(t)
+    btreeOwnedChecks(t)
     expectEq(t, failures as i64, 0)
 }
 

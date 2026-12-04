@@ -57,9 +57,10 @@ impl<T> Deque<T> {
         for i in 0..self.len {
             fresh.push(__builtin_read(self.slot(i)))
         }
-        self.slots = fresh
-        self.head = 0
+        // Read before the move: `fresh` is gone once it is `self.slots`.
         self.cap = fresh.capacity()
+        self.head = 0
+        self.slots = fresh
     }
 
     /// Appends `v` at the back.

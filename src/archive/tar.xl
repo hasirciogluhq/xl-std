@@ -467,9 +467,22 @@ export fn create(dir: *String) -> Result<String, Error> {
 
 // ---- extraction --------------------------------------------------------------------------------
 
+/// True when the file entry `name` is an AppleDouble file (its last segment starts with `._`): the extended attributes that macOS tar
+/// stores next to each file. On macOS `extract` skips them, as macOS tar does; elsewhere they are plain files.
+fn isAppleDouble(name: *String) -> bool {
+#if os == "macos"
+    local s: str = name.asStr()
+    local at: i64 = findLast(s, "/")
+    local start: usize = at < 0 ? 0 : (at + 1) as usize
+    return s.len >= start + 2 && s[start] == b'.' && s[start + 1] == b'_'
+#else
+    return false
+#endif
+}
+
 /// Extracts every file and directory of `archive` under `dest` (created when missing) and returns how many files were written. Links and
-/// special files are skipped. Every name is checked before anything is written, so an archive with one unsafe name (`UnsafePath`) writes
-/// nothing.
+/// special files are skipped, and on macOS so are AppleDouble `._` files. Every name is checked before anything is written, so an archive
+/// with one unsafe name (`UnsafePath`) writes nothing.
 export fn extract(archive: *String, dest: *String) -> Result<usize, Error> {
     local listed: Result<Vec<Entry>, Error> = list(archive)
     switch listed {
@@ -502,7 +515,7 @@ export fn extract(archive: *String, dest: *String) -> Result<usize, Error> {
                         local bad: Result<usize, Error> = Result.Err(Error.Io)
                         return bad
                     }
-                } else if e.kind == Kind.File {
+                } else if e.kind == Kind.File && !isAppleDouble(&name) {
                     // A file may come before its directory entry (or without one): its parents are made here.
                     local slash: i64 = findLast(name.asStr(), "/")
                     if slash > 0 {

@@ -169,7 +169,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/arc.xl:19:/// @contract `inner` is non-nil and `inner.strong` counts the live `Arc` handles on it.
 ./collections/binaryheap.xl:9:/// @contract for every `i`, `cmp(parent(i), i) >= 0`, so the greatest element is at index `0`.
 ./collections/box.xl:6:/// @contract `ptr` points to one live `T` (or the `Box` was moved out and is never used again).
-./collections/btreemap.xl:21:/// @contract `entries` is sorted by `cmp` and holds no two keys that compare `0`.
+./collections/btreemap.xl:22:/// @contract `entries` is sorted by `cmp` and holds no two keys that compare `0`.
 ./collections/deque.xl:11:/// @contract `len` elements live in the `cap` slots of `slots` starting at `head`, wrapping once.
 ./collections/deque.xl:12:/// @contract `cap` is a power of two or `0`, so the wrap is a mask.
 ./collections/hash.xl:88:/// @contract every byte of `data` and both key words affect the tag; the same input and key give
@@ -229,12 +229,12 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/box.xl:27:    /// @ownership `v` is moved in and is dropped by the `Box`.
 ./collections/box.xl:49:    /// @ownership the caller owns the returned value and drops it.
 ./collections/box.xl:60:/// @ownership `v` is moved in and is dropped by the returned `Box`.
-./collections/btreemap.xl:81:    /// @ownership `k` is dropped when an equal key was already present; `v` replaces the old value.
-./collections/btreemap.xl:99:    /// @ownership the removed key is dropped; the caller owns the returned value.
-./collections/deque.xl:66:    /// @ownership `v` is moved in.
-./collections/deque.xl:79:    /// @ownership `v` is moved in.
-./collections/deque.xl:93:    /// @ownership the caller owns the returned element and drops it.
-./collections/deque.xl:102:    /// @ownership the caller owns the returned element and drops it.
+./collections/btreemap.xl:82:    /// @ownership `k` is dropped when an equal key was already present; `v` replaces the old value.
+./collections/btreemap.xl:100:    /// @ownership the removed key is dropped; the caller owns the returned value.
+./collections/deque.xl:67:    /// @ownership `v` is moved in.
+./collections/deque.xl:80:    /// @ownership `v` is moved in.
+./collections/deque.xl:94:    /// @ownership the caller owns the returned element and drops it.
+./collections/deque.xl:103:    /// @ownership the caller owns the returned element and drops it.
 ./collections/hash.xl:53:    /// @ownership `data` is borrowed for the call only and is never freed here.
 ./collections/hash.xl:92:/// @ownership `data` is borrowed for the call; it is never NUL-terminated, copied or freed.
 ./collections/hash.xl:129:/// @ownership `s` is borrowed; its bytes are hashed in place.
@@ -352,29 +352,29 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/box.xl:43:    /// @cost `O(1)`.
 ./collections/box.xl:50:    /// @cost `O(1)` plus one free.
 ./collections/box.xl:61:/// @cost one allocation.
-./collections/btreemap.xl:22:/// @cost `O(log n)` lookup, `O(n)` insert and remove, `O(n)` to build from sorted pairs.
-./collections/btreemap.xl:35:    /// @cost `O(1)`.
-./collections/btreemap.xl:41:    /// @cost `O(1)`.
-./collections/btreemap.xl:47:    /// @cost `O(log n)` calls to `cmp`.
-./collections/btreemap.xl:65:    /// @cost `O(log n)` calls to `cmp`.
-./collections/btreemap.xl:75:    /// @cost `O(log n)` calls to `cmp`.
-./collections/btreemap.xl:82:    /// @cost `O(n)` to move the later entries up by one.
-./collections/btreemap.xl:100:    /// @cost `O(n)` to move the later entries down by one.
-./collections/btreemap.xl:112:    /// @cost `O(1)`.
-./collections/btreemap.xl:119:    /// @cost `O(1)`.
-./collections/btreemap.xl:126:    /// @cost `O(n)` drops.
-./collections/btreemap.xl:132:    /// @cost `O(1)` to build, one entry per round.
+./collections/btreemap.xl:23:/// @cost `O(log n)` lookup, `O(n)` insert and remove, `O(n)` to build from sorted pairs.
+./collections/btreemap.xl:36:    /// @cost `O(1)`.
+./collections/btreemap.xl:42:    /// @cost `O(1)`.
+./collections/btreemap.xl:48:    /// @cost `O(log n)` calls to `cmp`.
+./collections/btreemap.xl:66:    /// @cost `O(log n)` calls to `cmp`.
+./collections/btreemap.xl:76:    /// @cost `O(log n)` calls to `cmp`.
+./collections/btreemap.xl:83:    /// @cost `O(n)` to move the later entries up by one.
+./collections/btreemap.xl:101:    /// @cost `O(n)` to move the later entries down by one.
+./collections/btreemap.xl:121:    /// @cost `O(1)`.
+./collections/btreemap.xl:128:    /// @cost `O(1)`.
+./collections/btreemap.xl:135:    /// @cost `O(n)` drops.
+./collections/btreemap.xl:141:    /// @cost `O(1)` to build, one entry per round.
 ./collections/deque.xl:13:/// @cost `O(1)` at either end, one grow over the whole ring.
 ./collections/deque.xl:30:    /// @cost `O(1)`.
 ./collections/deque.xl:36:    /// @cost `O(1)`.
 ./collections/deque.xl:51:    /// @cost `O(n)` element moves.
-./collections/deque.xl:67:    /// @cost `O(1)` expected, `O(n)` when the ring doubles.
-./collections/deque.xl:80:    /// @cost `O(1)` expected, `O(n)` when the ring doubles.
-./collections/deque.xl:94:    /// @cost `O(1)`.
-./collections/deque.xl:103:    /// @cost `O(1)`.
-./collections/deque.xl:113:    /// @cost `O(1)`.
-./collections/deque.xl:121:    /// @cost `O(1)`.
-./collections/deque.xl:129:    /// @cost `O(n)` drops.
+./collections/deque.xl:68:    /// @cost `O(1)` expected, `O(n)` when the ring doubles.
+./collections/deque.xl:81:    /// @cost `O(1)` expected, `O(n)` when the ring doubles.
+./collections/deque.xl:95:    /// @cost `O(1)`.
+./collections/deque.xl:104:    /// @cost `O(1)`.
+./collections/deque.xl:114:    /// @cost `O(1)`.
+./collections/deque.xl:122:    /// @cost `O(1)`.
+./collections/deque.xl:130:    /// @cost `O(n)` drops.
 ./collections/hash.xl:93:/// @cost one pass over the input with one round per 8-byte block, then three finalization rounds;
 ./collections/hash.xl:94:/// @cost no allocation.
 ./collections/hash.xl:165:/// @cost one entropy read.
