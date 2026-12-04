@@ -146,8 +146,16 @@ register(free) fn stdFree(p: *void) {
     currentAllocator.free(p)
 }
 
-/// Frees through the current allocator (the one `new T` allocated with).
+/// Allocates through the registered `alloc` function, so through the current allocator at run
+/// time. At compile time the compiler serves the registered function itself, so a container
+/// that allocates here also runs in a compile-time evaluation.
+export fn allocate(size: usize, align: usize) -> *void {
+    return stdAlloc(size, align)
+}
+
+/// Frees through the registered `free` function (the current allocator at run time, the
+/// compiler at compile time): the pair of `allocate` and of `new T`.
 export fn free(p: *void) {
-    currentAllocator.free(p)
+    stdFree(p)
 }
 #endif

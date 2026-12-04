@@ -1,6 +1,6 @@
 // Box<T>: a single value on the heap, the owning pointer every container uses internally. It is a
 // thin wrapper over `new T` / `delete p`, so the value is dropped exactly once, by the `Box`.
-from "../mem/mem" import currentAllocator
+from "../mem/mem" import allocate, free
 
 /// An owning heap pointer to one `T`. Dropping the `Box` drops and frees the value.
 /// @contract `ptr` points to one live `T` (or the `Box` was moved out and is never used again).
@@ -16,7 +16,7 @@ export class Box<T> {
     fn drop(self) {
         if self.ptr != nil {
             local gone: T = __builtin_read(self.ptr)
-            currentAllocator.free(self.ptr as *void)
+            free(self.ptr as *void)
             self.ptr = nil
         }
     }
@@ -28,7 +28,7 @@ impl<T> Box<T> {
     /// @cost one allocation on the first `set`; the raw storage is reused after that.
     fn set(self: *Box<T>, v: T) {
         if self.ptr == nil {
-            self.ptr = currentAllocator.alloc(sizeOf(T), alignOf(T)) as *T
+            self.ptr = allocate(sizeOf(T), alignOf(T)) as *T
         }
         __builtin_write(self.ptr, v)
     }
@@ -50,7 +50,7 @@ impl<T> Box<T> {
     /// @cost `O(1)` plus one free.
     fn take(self: *Box<T>) -> T {
         local out: T = __builtin_read(self.ptr)
-        currentAllocator.free(self.ptr as *void)
+        free(self.ptr as *void)
         self.ptr = nil
         return out
     }

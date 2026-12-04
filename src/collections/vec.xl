@@ -2,7 +2,7 @@
 // slots; a slot is written with __builtin_write and read with __builtin_read, so the Vec owns a
 // slot's element exactly while its index is below `len`. Element accessors return pointers, so
 // no element is ever duplicated by a call to get, first or last.
-from "../mem/mem" import currentAllocator
+from "../mem/mem" import allocate, free
 from "../mem/memory" import memcpy
 from "../str/panic" import fmtIndexPanic
 from "../str/string" import String
@@ -22,7 +22,7 @@ export class Vec<T> {
     fn drop(self) {
         self.truncate(0)
         if self.cap > 0 {
-            currentAllocator.free(self.data as *void)
+            free(self.data as *void)
         }
     }
 
@@ -55,10 +55,10 @@ export class Vec<T> {
         if want < 4 {
             want = 4
         }
-        local fresh: *T = currentAllocator.alloc(want * sizeOf(T), alignOf(T)) as *T
+        local fresh: *T = allocate(want * sizeOf(T), alignOf(T)) as *T
         if self.cap > 0 {
             memcpy(fresh as *void, self.data as *void, self.len * sizeOf(T))
-            currentAllocator.free(self.data as *void)
+            free(self.data as *void)
         }
         self.data = fresh
         self.cap = want
@@ -267,7 +267,7 @@ impl<T> Vec<T> {
         if self.len <= 8 { return }
         // Merge passes alternate the data between `self` and one buffer, so each element moves once
         // per pass and the final pass leaves the sorted run in `self` or in `buf`.
-        local buf: *T = currentAllocator.alloc(self.len * sizeOf(T), alignOf(T)) as *T
+        local buf: *T = allocate(self.len * sizeOf(T), alignOf(T)) as *T
         local width: usize = 8
         local inSelf: bool = true
         while width < self.len {
@@ -284,7 +284,7 @@ impl<T> Vec<T> {
             width *= 2
         }
         if !inSelf { memcpy(self.data as *void, buf as *void, self.len * sizeOf(T)) }
-        currentAllocator.free(buf as *void)
+        free(buf as *void)
     }
 
     /// `binarySearch` against the vector's own `fn <`, which must be the order it is sorted in. Both sides are compared

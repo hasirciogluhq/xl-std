@@ -25,7 +25,7 @@
 from "hash" import HashKey, Hash, SipHash13, newSeed
 from "option" import Option
 from "vec" import Vec
-from "../mem/mem" import currentAllocator
+from "../mem/mem" import allocate, free
 from "../str/string" import String
 
 /// A key/value table with an amortized `O(1)` lookup, insert and remove.
@@ -62,9 +62,9 @@ export class HashMap<K, V> {
                     self.live[i] = 0
                 }
             }
-            currentAllocator.free(self.keys as *void)
-            currentAllocator.free(self.values as *void)
-            currentAllocator.free(self.live as *void)
+            free(self.keys as *void)
+            free(self.values as *void)
+            free(self.live as *void)
         }
         self.count = 0
     }
@@ -102,9 +102,9 @@ export class HashMap<K, V> {
         while cap < want {
             cap *= 2
         }
-        local keys: *K = currentAllocator.alloc(cap * sizeOf(K), alignOf(K)) as *K
-        local values: *V = currentAllocator.alloc(cap * sizeOf(V), alignOf(V)) as *V
-        local live: *u8 = currentAllocator.alloc(cap, 1) as *u8
+        local keys: *K = allocate(cap * sizeOf(K), alignOf(K)) as *K
+        local values: *V = allocate(cap * sizeOf(V), alignOf(V)) as *V
+        local live: *u8 = allocate(cap, 1) as *u8
         for i in 0..cap {
             live[i] = 0
         }
@@ -121,9 +121,9 @@ export class HashMap<K, V> {
                 __builtin_write((values as usize + at * sizeOf(V)) as *V, __builtin_read(self.valueAt(i)))
                 live[at] = 1
             }
-            currentAllocator.free(self.keys as *void)
-            currentAllocator.free(self.values as *void)
-            currentAllocator.free(self.live as *void)
+            free(self.keys as *void)
+            free(self.values as *void)
+            free(self.live as *void)
         }
         self.keys = keys
         self.values = values

@@ -1,7 +1,7 @@
 // std/str/string: an owned, growable byte string on the registered allocator, and the functions that return
 // text as a `String`. The bytes are not NUL-free: `ptr[len] == 0` whenever `cap > 0`, so `cstr()` is a C string.
 // Embedded NUL bytes are kept. No small-string optimization: a non-empty String always allocates.
-from "../mem/mem" import currentAllocator
+from "../mem/mem" import allocate, free
 from "../mem/memory" import memcpy
 from "../collections/vec" import Vec
 from "str" import fromParts, view, eq, find, findLast, contains, startsWith, endsWith
@@ -47,7 +47,7 @@ export class String {
 
     fn drop(self) {
         if self.cap > 0 {
-            currentAllocator.free(self.ptr as *void)
+            free(self.ptr as *void)
         }
     }
 
@@ -88,7 +88,7 @@ export class String {
         if want < 15 {
             want = 15
         }
-        local fresh: *u8 = currentAllocator.alloc(want + 1, 1) as *u8
+        local fresh: *u8 = allocate(want + 1, 1) as *u8
         if fresh == nil {
             panic("String: out of memory")
         }
@@ -97,7 +97,7 @@ export class String {
         }
         fresh[self.len] = 0
         if self.cap > 0 {
-            currentAllocator.free(self.ptr as *void)
+            free(self.ptr as *void)
         }
         self.ptr = fresh
         self.cap = want

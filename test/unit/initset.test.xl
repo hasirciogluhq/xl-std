@@ -1,7 +1,11 @@
-// initset: an `@init` function assigns `currentAllocator`, and `new` and `free` then go through
-// the replacement.
+// initset: an `@init` function assigns `currentAllocator`, and `new`, `free`, `allocate` and the
+// containers (`Vec`, `String`, `Box`, which allocate through the registered functions) then go
+// through the replacement.
 from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq
-from "std" import print, Allocator, Heap, free, currentAllocator
+from "std" import print, Allocator, Heap, free, allocate, currentAllocator
+from "std/collections/vec" import Vec
+from "std/collections/box" import Box, boxOf
+from "std/str/string" import String
 
 class Cell {
     value: i64
@@ -58,5 +62,26 @@ fn checks(t: *T) {
     free(p as *void)
     check("free goes through the registered allocator", frees == freesBefore + 1)
 
+    allocsBefore = allocs
+    freesBefore = frees
+    local q = allocate(32, 8)
+    check("allocate goes through the current allocator", allocs == allocsBefore + 1)
+    free(q)
+    check("free of allocate goes through the current allocator", frees == freesBefore + 1)
+
+    allocsBefore = allocs
+    freesBefore = frees
+    containers()
+    check("Vec, String and Box allocate through the current allocator", allocs >= allocsBefore + 3)
+    check("Vec, String and Box free through the current allocator", frees - freesBefore == allocs - allocsBefore)
+
     expectEq(t, failures as i64, 0)
+}
+
+/// Builds and drops one Vec, String and Box, so each allocates and frees.
+fn containers() {
+    local v = Vec<i32>()
+    v.push(1)
+    local s = String("abc")
+    local b: Box<i64> = boxOf(7 as i64)
 }
