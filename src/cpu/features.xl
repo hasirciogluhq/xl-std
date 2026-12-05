@@ -217,8 +217,9 @@ fn hwcapWords(out: *u32) {
         local key: u32 = 0
         local val: u32 = 0
         for k in 0..4 {
-            key = key | ((buf[at + k] as u32) << ((k * 8) as u32))
-            val = val | ((buf[at + 4 + k] as u32) << ((k * 8) as u32))
+            local i = at + (k as usize)
+            key = key | ((buf[i] as u32) << ((k * 8) as u32))
+            val = val | ((buf[i + 4] as u32) << ((k * 8) as u32))
         }
         if key == 0 { break }
         if key == 16 { out[0] = val }
