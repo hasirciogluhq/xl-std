@@ -8,7 +8,7 @@ from "std/str/str" import eq
 from "std/math" import BigInt
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "BigInt", checks)
     return suiteRun(&s)

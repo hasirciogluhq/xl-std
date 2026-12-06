@@ -42,7 +42,7 @@ define WIN_STORE_CAP = 4194304
 /// Copies every certificate of the system ROOT store into one DER record list. false if none.
 fn loadWindowsRoots() -> bool {
     // L"ROOT"
-    local name: [u16; 5]
+    local name: [u16; 5] = [0; 5]
     name[0] = 82
     name[1] = 79
     name[2] = 79
@@ -226,7 +226,7 @@ fn nextCert(pos: *usize, der: *u8, cap: usize) -> usize {
 export fn trustCount() -> usize {
     load()
     if bundle == nil { return 0 }
-    local der: [u8; 4096]
+    local der: [u8; 4096] = [0; 4096]
     local pos: usize = 0
     local count: usize = 0
     local n: usize = nextCert(&pos, &der[0], DER_CAP)
@@ -240,8 +240,8 @@ export fn trustCount() -> usize {
 /// Is there a trusted root, valid at `now`, that issued `c` (names match and its key verifies the
 /// signature)?
 fn anchoredAt(c: *Cert, now: i64) -> bool {
-    local der: [u8; 4096]
-    local root: Cert
+    local der: [u8; 4096] = [0; 4096]
+    local root: Cert = Cert { }
     local pos: usize = 0
     local n: usize = nextCert(&pos, &der[0], DER_CAP)
     while n != 0 {

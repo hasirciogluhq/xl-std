@@ -78,8 +78,8 @@ export fn bigDivMod(u: *u32, m: usize, v: *u32, n: usize, q: *u32, r: *u32) -> b
         top = top << 1
         s = s + 1
     }
-    local vn: [u32; 130]
-    local un: [u32; 131]
+    local vn: [u32; 130] = [0; 130]
+    local un: [u32; 131] = [0; 131]
     i = nn
     while i > 0 {
         i = i - 1

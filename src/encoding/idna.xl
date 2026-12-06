@@ -24,7 +24,7 @@ export fn idnaLabelToAscii(text: *u8, n: usize, out: *u8, cap: usize) -> isize {
         }
         return n as isize
     }
-    local cps: [i32; 256]
+    local cps: [i32; 256] = [0; 256]
     local count: usize = 0
     i = 0
     while i < n {

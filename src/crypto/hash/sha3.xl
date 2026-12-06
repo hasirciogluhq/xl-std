@@ -38,7 +38,7 @@ fn keccakF(a: *u64) {
     local round: usize = 0
     while round < 24 {
         // theta: column parities, then xor each lane with the parity of its neighbours.
-        local c: [u64; 5]
+        local c: [u64; 5] = [0; 5]
         local x: usize = 0
         while x < 5 {
             c[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20]
@@ -55,7 +55,7 @@ fn keccakF(a: *u64) {
             x = x + 1
         }
         // rho and pi: b[y + 5 * ((2x + 3y) mod 5)] = rot(a[x + 5y], offset).
-        local b: [u64; 25]
+        local b: [u64; 25] = [0; 25]
         x = 0
         while x < 5 {
             local y: usize = 0
@@ -87,7 +87,7 @@ fn keccakF(a: *u64) {
 /// The sponge of FIPS 202 section 4: absorb `data[0..n]` in `rate`-byte blocks with the domain suffix `suffix`,
 /// then squeeze `outLen` bytes into `out`.
 fn sponge(rate: usize, suffix: u8, data: *u8, n: usize, out: *u8, outLen: usize) {
-    local st: [u64; 25]
+    local st: [u64; 25] = [0; 25]
     local i: usize = 0
     while i < 25 {
         st[i] = 0
@@ -100,7 +100,7 @@ fn sponge(rate: usize, suffix: u8, data: *u8, n: usize, out: *u8, outLen: usize)
         pos = pos + rate
     }
     // The final block: the remaining bytes, the domain suffix, and the final 1 bit (padding of section 5.1).
-    local last: [u8; 200]
+    local last: [u8; 200] = [0; 200]
     i = 0
     while i < rate {
         last[i] = 0
@@ -210,7 +210,7 @@ fn rightEncode(x: u64, out: *u8) -> usize {
 
 /// Length of encode_string(s) for an `n`-byte string: left_encode(8n) then the bytes (section 2.3.2).
 fn encodedStringLen(n: usize) -> usize {
-    local w: [u8; 9]
+    local w: [u8; 9] = [0; 9]
     return leftEncode((n as u64) * 8, &w[0]) + n
 }
 
@@ -236,7 +236,7 @@ fn cshakeCore(rate: usize, name: *u8, nlen: usize, custom: *u8, clen: usize, dat
     }
     // bytepad prefix: left_encode(rate), the two encoded strings, then zeros up to a multiple of rate.
     local body: usize = encodedStringLen(nlen) + encodedStringLen(clen)
-    local w: [u8; 9]
+    local w: [u8; 9] = [0; 9]
     local prefixLen: usize = leftEncode(rate as u64, &w[0]) + body
     local padded: usize = ((prefixLen + rate - 1) / rate) * rate
     local buf: *u8 = currentAllocator.alloc(padded + n, 1) as *u8
@@ -274,10 +274,10 @@ export fn cshake256(name: *u8, nlen: usize, custom: *u8, clen: usize, data: *u8,
 /// bytepad(encode_string(K), rate) || X || right_encode(8 * outLen), so `outLen` may be any length.
 fn kmacCore(rate: usize, key: *u8, klen: usize, data: *u8, n: usize, custom: *u8, clen: usize,
             out: *u8, outLen: usize) {
-    local w: [u8; 9]
+    local w: [u8; 9] = [0; 9]
     local keyPrefix: usize = leftEncode(rate as u64, &w[0]) + encodedStringLen(klen)
     local keyPadded: usize = ((keyPrefix + rate - 1) / rate) * rate
-    local tail: [u8; 9]
+    local tail: [u8; 9] = [0; 9]
     local tailLen: usize = rightEncode((outLen as u64) * 8, &tail[0])
     local total: usize = keyPadded + n + tailLen
     local buf: *u8 = currentAllocator.alloc(total, 1) as *u8

@@ -26,7 +26,7 @@ export struct PbVarint {
 }
 
 export fn pbReadVarint(buf: *u8, n: usize, pos: usize) -> PbVarint {
-    local r: PbVarint
+    local r: PbVarint = PbVarint { }
     local shift: u64 = 0
     local p: usize = pos
     local v: u64 = 0

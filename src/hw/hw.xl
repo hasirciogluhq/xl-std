@@ -82,7 +82,7 @@ fn trimmedCopy(src: *u8, n: usize, out: *u8, cap: usize) -> usize {
 
 /// The CPU model name into `out`; its length, or 0 when the kernel does not report one.
 export fn hwCpuModel(out: *u8, cap: usize) -> usize {
-    local text: [u8; 16384]
+    local text: [u8; 16384] = [0; 16384]
     local n: usize = readFile("/proc/cpuinfo", &text[0], 16384)
     local len: usize = lineValue(&text[0], n, "model name", out, cap)
     if len > 0 { return len }
@@ -91,9 +91,9 @@ export fn hwCpuModel(out: *u8, cap: usize) -> usize {
 
 /// The installed memory in bytes (MemTotal of /proc/meminfo, given in kibibytes), or -1.
 export fn hwMemoryBytes() -> i64 {
-    local text: [u8; 4096]
+    local text: [u8; 4096] = [0; 4096]
     local n: usize = readFile("/proc/meminfo", &text[0], 4096)
-    local digits: [u8; 32]
+    local digits: [u8; 32] = [0; 32]
     if lineValue(&text[0], n, "MemTotal:", &digits[0], 32) == 0 { return -1 }
     local kb: i64 = 0
     local i: usize = 0
@@ -106,7 +106,7 @@ export fn hwMemoryBytes() -> i64 {
 
 /// The product name from DMI (for example "ThinkPad X1 Carbon"), or 0 when /sys/class/dmi is not readable.
 export fn hwProductName(out: *u8, cap: usize) -> usize {
-    local buf: [u8; 256]
+    local buf: [u8; 256] = [0; 256]
     local n: usize = readFile("/sys/class/dmi/id/product_name", &buf[0], 256)
     if n == 0 { return 0 }
     return trimmedCopy(&buf[0], n, out, cap)
@@ -154,7 +154,7 @@ from "../sys/windows" import sysMemoryTotal, sysGetEnvW
 /// name ("Core i7-12700"), which lives only in the registry value
 /// HARDWARE\DESCRIPTION\System\CentralProcessor\0 : ProcessorNameString.
 export fn hwCpuModel(out: *u8, cap: usize) -> usize {
-    local wname: [u16; 21]             // "PROCESSOR_IDENTIFIER" is 20 units plus the NUL
+    local wname: [u16; 21] = [0; 21]             // "PROCESSOR_IDENTIFIER" is 20 units plus the NUL
     local key: *u8 = "PROCESSOR_IDENTIFIER"
     local k: usize = 0
     while key[k] != 0 {
@@ -162,7 +162,7 @@ export fn hwCpuModel(out: *u8, cap: usize) -> usize {
         k = k + 1
     }
     wname[k] = 0
-    local wbuf: [u16; 256]
+    local wbuf: [u16; 256] = [0; 256]
     local need: u32 = sysGetEnvW(&wname[0], &wbuf[0], 256)
     if need == 0 || need >= 256 { return 0 }
     // The value is ASCII in practice; each UTF-16 unit is narrowed to its low byte as in std/sys/env, and a unit above 0x7F
@@ -214,7 +214,7 @@ export fn hwProductName(out: *u8, cap: usize) -> usize {
 
 /// The data cache line size in bytes (the coherency line size of cpu0's first cache, sysfs), or 64 when the file is absent.
 export fn hwCacheLineSize() -> usize {
-    local buf: [u8; 32]
+    local buf: [u8; 32] = [0; 32]
     local n: usize = readFile("/sys/devices/system/cpu/cpu0/cache/index0/coherency_line_size", &buf[0], 32)
     local v: usize = 0
     local i: usize = 0

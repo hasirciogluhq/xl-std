@@ -11,13 +11,13 @@ fn fail(msg: str) -> i32 {
 }
 
 @entry fn main() -> i32 {
-    local fds: [i32; 2]
+    local fds: [i32; 2] = [0; 2]
     if sysPipe(&fds[0], true) < 0 { return fail("sysPipe") }
     defer {
         sysClose(fds[0])
         sysClose(fds[1])
     }
-    local buf: [u8; 4]
+    local buf: [u8; 4] = [0; 4]
     if sysRead(fds[0], &buf[0], 4) >= 0 { return fail("read of an empty non-blocking pipe did not fail") }
     local msg: String = String("ok")
     if sysWrite(fds[1], msg.cstr(), 2) != 2 { return fail("write") }

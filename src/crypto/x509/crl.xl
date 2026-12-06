@@ -28,24 +28,24 @@ export struct Crl {
 
 /// Parses a DER CRL.
 export fn crlParse(der: *u8, len: usize) -> Crl {
-    local c: Crl
-    local outer: Tlv
+    local c: Crl = Crl { }
+    local outer: Tlv = Tlv { }
     if !derRead(der, len, &outer) || outer.tag != 0x30 { return c }
     local body: *u8 = outer.body
     local avail: usize = outer.len
-    local tbs: Tlv
+    local tbs: Tlv = Tlv { }
     if !derRead(body, avail, &tbs) || tbs.tag != 0x30 { return c }
     c.tbs = body
     c.tbsLen = tbs.total
     local off: usize = tbs.total
     if off > avail { return c }
-    local alg: Tlv
+    local alg: Tlv = Tlv { }
     if !derRead(&body[off], avail - off, &alg) || alg.tag != 0x30 { return c }
-    local oid: Tlv
+    local oid: Tlv = Tlv { }
     if !derRead(alg.body, alg.len, &oid) || oid.tag != 0x06 { return c }
     c.sigAlg = sigAlgOf(&oid)
     off = off + alg.total
-    local sigTlv: Tlv
+    local sigTlv: Tlv = Tlv { }
     if off > avail || !derRead(&body[off], avail - off, &sigTlv) || sigTlv.tag != 0x03 { return c }
     if sigTlv.len < 1 || sigTlv.body[0] != 0 { return c }
     c.sig = &sigTlv.body[1]
@@ -54,7 +54,7 @@ export fn crlParse(der: *u8, len: usize) -> Crl {
     local tb: *u8 = tbs.body
     local tl: usize = tbs.len
     local p: usize = 0
-    local f: Tlv
+    local f: Tlv = Tlv { }
     if !derRead(tb, tl, &f) { return c }
     if f.tag == 0x02 {
         p = f.total
@@ -63,18 +63,18 @@ export fn crlParse(der: *u8, len: usize) -> Crl {
     // f is the inner signature AlgorithmIdentifier
     if f.tag != 0x30 { return c }
     p = p + f.total
-    local issuer: Tlv
+    local issuer: Tlv = Tlv { }
     if p > tl || !derRead(&tb[p], tl - p, &issuer) || issuer.tag != 0x30 { return c }
     c.issuer = &tb[p]
     c.issuerLen = issuer.total
     p = p + issuer.total
-    local thisUpd: Tlv
+    local thisUpd: Tlv = Tlv { }
     if p > tl || !derRead(&tb[p], tl - p, &thisUpd) { return c }
     if thisUpd.tag != 0x17 && thisUpd.tag != 0x18 { return c }
     c.thisUpdate = parseTime(&thisUpd)
     p = p + thisUpd.total
     if p < tl {
-        local next: Tlv
+        local next: Tlv = Tlv { }
         if !derRead(&tb[p], tl - p, &next) { return c }
         if next.tag == 0x17 || next.tag == 0x18 {
             c.nextUpdate = parseTime(&next)
@@ -83,7 +83,7 @@ export fn crlParse(der: *u8, len: usize) -> Crl {
         }
     }
     if p < tl {
-        local rev: Tlv
+        local rev: Tlv = Tlv { }
         if !derRead(&tb[p], tl - p, &rev) { return c }
         if rev.tag == 0x30 {
             c.revoked = rev.body
@@ -100,9 +100,9 @@ export fn crlIsRevoked(c: *Crl, serial: *u8, n: usize) -> bool {
     if !c.ok { return false }
     local p: usize = 0
     while p < c.revokedLen {
-        local entry: Tlv
+        local entry: Tlv = Tlv { }
         if !derRead(&c.revoked[p], c.revokedLen - p, &entry) || entry.tag != 0x30 { return false }
-        local num: Tlv
+        local num: Tlv = Tlv { }
         if !derRead(entry.body, entry.len, &num) || num.tag != 0x02 { return false }
         if sameInteger(num.body, num.len, serial, n) { return true }
         p = p + entry.total

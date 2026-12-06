@@ -22,19 +22,19 @@ fn modexp(n: *u8, nlen: usize, ex: *u8, elen: usize, x: *u8, xlen: usize, out: *
     if k < 64 || k > RSAENC_MAX_BYTES || (mod[k - 1] & 1) == 0 { return 0 }
     if xlen != k || elen == 0 || elen > RSAENC_MAX_BYTES { return 0 }
     local limbs: usize = (k + 3) / 4
-    local m: [u32; 130]
-    local v: [u32; 130]
-    local e: [u32; 130]
+    local m: [u32; 130] = [0; 130]
+    local v: [u32; 130] = [0; 130]
+    local e: [u32; 130] = [0; 130]
     if !bnFromBytes(&m[0], limbs, mod, k) { return 0 }
     if !bnFromBytes(&v[0], limbs, x, k) { return 0 }
     if bnCmp(&v[0], &m[0], limbs) >= 0 { return 0 }
     local elimbs: usize = (elen + 3) / 4
     bnZero(&e[0], 130)
     if !bnFromBytes(&e[0], elimbs, ex, elen) { return 0 }
-    local c: Mont
+    local c: Mont = Mont { }
     montInit(&c, &m[0], limbs)
-    local vm: [u32; 130]
-    local rm: [u32; 130]
+    local vm: [u32; 130] = [0; 130]
+    local rm: [u32; 130] = [0; 130]
     montTo(&c, &vm[0], &v[0])
     montPow(&c, &rm[0], &vm[0], &e[0], elimbs)
     montFrom(&c, &rm[0], &rm[0])
@@ -52,7 +52,7 @@ export fn mgf1(alg: i32, seed: *u8, slen: usize, out: *u8, len: usize) {
         buf[i] = seed[i]
         i = i + 1
     }
-    local h: [u8; 64]
+    local h: [u8; 64] = [0; 64]
     local counter: u32 = 0
     local done: usize = 0
     while done < len {
@@ -93,7 +93,7 @@ export fn rsaEncryptPkcs1(n: *u8, nlen: usize, e: *u8, elen: usize, msg: *u8, ml
     local ps: usize = k - mlen - 3
     local i: usize = 0
     while i < ps {
-        local b: [u8; 1]
+        local b: [u8; 1] = [0; 1]
         randomBytes(&b[0], 1)
         while b[0] == 0 {
             randomBytes(&b[0], 1)
@@ -161,7 +161,7 @@ export fn rsaEncryptOaep(n: *u8, nlen: usize, e: *u8, elen: usize, alg: i32, lab
     if hl == 0 || k < 2 * hl + 2 || mlen > k - 2 * hl - 2 { return 0 }
     local em: *u8 = currentAllocator.alloc(k, 1) as *u8
     if em == nil { panic("rsaEncryptOaep: out of memory") }
-    local lhash: [u8; 64]
+    local lhash: [u8; 64] = [0; 64]
     digest(alg, label, llen, &lhash[0])
     local dbLen: usize = k - hl - 1
     local db: *u8 = currentAllocator.alloc(dbLen, 1) as *u8
@@ -182,7 +182,7 @@ export fn rsaEncryptOaep(n: *u8, nlen: usize, e: *u8, elen: usize, alg: i32, lab
         db[dbLen - mlen + i] = msg[i]
         i = i + 1
     }
-    local seed: [u8; 64]
+    local seed: [u8; 64] = [0; 64]
     randomBytes(&seed[0], hl)
     local dbMask: *u8 = currentAllocator.alloc(dbLen, 1) as *u8
     if dbMask == nil { panic("rsaEncryptOaep: out of memory") }
@@ -192,7 +192,7 @@ export fn rsaEncryptOaep(n: *u8, nlen: usize, e: *u8, elen: usize, alg: i32, lab
         db[i] = db[i] ^ dbMask[i]
         i = i + 1
     }
-    local seedMask: [u8; 64]
+    local seedMask: [u8; 64] = [0; 64]
     mgf1(alg, db, dbLen, &seedMask[0], hl)
     em[0] = 0
     i = 0
@@ -226,9 +226,9 @@ export fn rsaDecryptOaep(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, lab
         return -1
     }
     local dbLen: usize = k - hl - 1
-    local lhash: [u8; 64]
+    local lhash: [u8; 64] = [0; 64]
     digest(alg, label, llen, &lhash[0])
-    local maskedSeed: [u8; 64]
+    local maskedSeed: [u8; 64] = [0; 64]
     local i: usize = 0
     while i < hl {
         maskedSeed[i] = em[1 + i]
@@ -241,9 +241,9 @@ export fn rsaDecryptOaep(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, lab
         db[i] = em[1 + hl + i]
         i = i + 1
     }
-    local seedMask: [u8; 64]
+    local seedMask: [u8; 64] = [0; 64]
     mgf1(alg, db, dbLen, &seedMask[0], hl)
-    local seed: [u8; 64]
+    local seed: [u8; 64] = [0; 64]
     i = 0
     while i < hl {
         seed[i] = maskedSeed[i] ^ seedMask[i]

@@ -273,7 +273,7 @@ fn equalsDecoded(raw: str, key: str) -> bool {
 export fn jsonStringDecode(raw: str) -> String {
     local out: String = String()
     local i: usize = 0
-    local buf: [u8; 4]
+    local buf: [u8; 4] = [0; 4]
     while i < raw.len {
         local c: u8 = raw[i]
         if c != 92 {

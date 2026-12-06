@@ -32,12 +32,12 @@ fn xorBlock(dst: *u8, src: *u8) {
 export fn cmacAes(key: *u8, keyLen: usize, msg: *u8, mlen: usize, out: *u8) {
     local rounds: usize = aesRounds(keyLen)
     if rounds == 0 { panic("cmacAes: the key must be 16, 24 or 32 bytes") }
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     aesKeyExpand(key, keyLen, &rk[0])
-    local zero: [u8; 16]
-    local l: [u8; 16]
-    local k1: [u8; 16]
-    local k2: [u8; 16]
+    local zero: [u8; 16] = [0; 16]
+    local l: [u8; 16] = [0; 16]
+    local k1: [u8; 16] = [0; 16]
+    local k2: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         zero[i] = 0
@@ -51,8 +51,8 @@ export fn cmacAes(key: *u8, keyLen: usize, msg: *u8, mlen: usize, out: *u8) {
     local blocks: usize = (mlen + 15) / 16
     local complete: bool = blocks > 0 && mlen % 16 == 0
     if blocks == 0 { blocks = 1 }
-    local c: [u8; 16]
-    local cur: [u8; 16]
+    local c: [u8; 16] = [0; 16]
+    local cur: [u8; 16] = [0; 16]
     i = 0
     while i < 16 {
         c[i] = 0
@@ -69,7 +69,7 @@ export fn cmacAes(key: *u8, keyLen: usize, msg: *u8, mlen: usize, out: *u8) {
         b = b + 1
     }
     // the final block
-    local last: [u8; 16]
+    local last: [u8; 16] = [0; 16]
     local start: usize = b * 16
     local rest: usize = mlen - start
     i = 0

@@ -9,7 +9,7 @@ from "std/math" import Quat, Vec3, Mat3, mat3Identity, mat3RotationZ, quatIdenti
 define EPS = 0.000000001
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "Quat", checks)
     return suiteRun(&s)

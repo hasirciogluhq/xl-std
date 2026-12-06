@@ -125,7 +125,7 @@ fn emitPadded(sink: *FmtSink, sp: Spec, head: str, body: str) {
         writePad(sink, &chunk[0], right)
         return
     }
-    local buf: [u8; PAD_BUF]
+    local buf: [u8; PAD_BUF] = [0; PAD_BUF]
     local at: usize = 0
     for k in 0..left { buf[at + k] = fill }
     at += left
@@ -243,17 +243,17 @@ fn renderInteger(sink: *FmtSink, sp: Spec, v: u64, negative: bool) {
     }
     if sp.hasPrecision { specPanic("a precision on an integer", sp.typeCh) }
     // The digits, least significant first, then turned around: at most 64 for base 2.
-    local rev: [u8; 64]
+    local rev: [u8; 64] = [0; 64]
     local n: usize = 0
     local alphabet: str = sp.typeCh == b'X' ? "0123456789ABCDEF" : "0123456789abcdef"
     for local t: u64 = v; n == 0 || t > 0; t /= radix {
         rev[n] = alphabet[(t % radix) as usize]
         n++
     }
-    local body: [u8; 64]
+    local body: [u8; 64] = [0; 64]
     for i in 0..n { body[i] = rev[n - 1 - i] }
     local sign: str = signOf(sp, negative)
-    local head: [u8; 4]
+    local head: [u8; 4] = [0; 4]
     local headLen: usize = 0
     for c in sign {
         head[headLen] = c
@@ -294,7 +294,7 @@ fn renderFloat(sink: *FmtSink, sp: Spec, v: f64) {
     // common float print never reaches the allocator (the print family promises no allocator call). Every other case
     // needs `BigInt` for the exact digits and goes through a `String`.
     if !sp.hasPrecision && lowerType == 0 {
-        local buf: [u8; FLOAT_BUF]
+        local buf: [u8; FLOAT_BUF] = [0; FLOAT_BUF]
         local at: usize = 0
         if putShortestExact(&buf[0], FLOAT_BUF, &at, x) {
             emitPadded(sink, sp, sign, fromParts(&buf[0], at))

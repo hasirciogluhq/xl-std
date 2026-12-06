@@ -46,11 +46,11 @@ fn explicitLen(c: *TlsConn) -> usize {
 /// Writes one protected record of `typ` carrying `data[0..n]` (n <= 2^14) into `b` with the write keys of `c` and
 /// advances the write sequence number. Returns the record length (header included).
 export fn sealRecord(c: *TlsConn, typ: u8, data: *u8, n: usize, b: *u8) -> usize {
-    local nonce: [u8; 12]
+    local nonce: [u8; 12] = [0; 12]
     local len: usize = 0
     local chacha = suiteChacha(c.suite as usize)
     local body: usize = 0                    // bytes that are encrypted
-    local aad: [u8; 13]
+    local aad: [u8; 13] = [0; 13]
     local alen: usize = 5
     local at = 5 + explicitLen(c)
     if c.version == TLS_1_3 {
@@ -90,8 +90,8 @@ export fn sealRecord(c: *TlsConn, typ: u8, data: *u8, n: usize, b: *u8) -> usize
 /// Authenticates and decrypts the protected record `r` (header + `l` body bytes) with the read keys of `c`, in place.
 /// On success the plaintext starts at `r + 5`, `*typ` is its content type and `*len` its length.
 export fn openRecord(c: *TlsConn, r: *u8, l: usize, typ: *u8, len: *usize) -> i32 {
-    local nonce: [u8; 12]
-    local aad: [u8; 13]
+    local nonce: [u8; 12] = [0; 12]
+    local aad: [u8; 13] = [0; 13]
     local chacha = suiteChacha(c.suite as usize)
     local ok = false
     if c.version == TLS_1_3 {
@@ -175,7 +175,7 @@ export fn install13(c: *TlsConn, secret: *u8, write: bool) {
 
 /// Sends an alert (`level` 1 warning, 2 fatal; RFC 8446 section 6, RFC 5246 section 7.2).
 export fn sendAlert(c: *TlsConn, level: u8, desc: u8) {
-    local a: [u8; 2]
+    local a: [u8; 2] = [0; 2]
     a[0] = level
     a[1] = desc
     sendRecord(c, 21, &a[0], 2)

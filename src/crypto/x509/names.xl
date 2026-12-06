@@ -68,7 +68,7 @@ fn sanHasTag(c: *Cert, tag: u8, want: *u8, n: usize) -> bool {
     if c.san == nil { return false }
     local pos: usize = 0
     while pos < c.sanLen {
-        local e: Tlv
+        local e: Tlv = Tlv { }
         if !derRead(&c.san[pos], c.sanLen - pos, &e) { return false }
         pos = pos + e.total
         if e.tag == tag && e.len == n && eq(fromParts(e.body, e.len), fromParts(want, n)) { return true }

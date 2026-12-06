@@ -24,7 +24,7 @@ fn rotr32(x: u32, n: u32) -> u32 {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "bit operators", checks)
     return suiteRun(&s)

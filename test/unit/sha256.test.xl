@@ -30,8 +30,8 @@ fn same(a: *u8, b: *u8) -> bool {
 global failures: i32 = 0
 
 fn check(name: *u8, msg: *u8, n: usize, want: *u8) {
-    local d: [u8; 32]
-    local hex: [u8; 65]
+    local d: [u8; 32] = [0; 32]
+    local hex: [u8; 65] = [0; 65]
     sha256(msg, n, &d[0])
     toHex(&d[0], &hex[0])
     if !same(&hex[0], want) {
@@ -45,7 +45,7 @@ fn check(name: *u8, msg: *u8, n: usize, want: *u8) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "SHA-256 vectors", checks)
     return suiteRun(&s)
@@ -57,7 +57,7 @@ fn checks(t: *T) {
     local two: *u8 = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
     check("two-block", two, strlen(two), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
     // 55/56/64 byte lengths exercise the padding edge cases
-    local z: [u8; 64]
+    local z: [u8; 64] = [0; 64]
     local i: usize = 0
     while i < 64 {
         z[i] = 97

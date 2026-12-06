@@ -37,7 +37,7 @@ export class Stream {
     /// Reads once from the descriptor and appends what arrived to the pending bytes. Returns the count, 0 at end-of-file, negative on error.
     fn fill(self) -> isize {
         if self.fd < 0 { return 0 }
-        local chunk: [u8; CHUNK]
+        local chunk: [u8; CHUNK] = [0; CHUNK]
         local n: isize = sysRead(self.fd, &chunk[0], CHUNK)
         if n > 0 { self.pending.append(fromParts(&chunk[0], n as usize)) }
         return n

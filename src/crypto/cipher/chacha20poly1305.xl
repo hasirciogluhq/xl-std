@@ -30,8 +30,8 @@ fn quarter(s: *u32, a: usize, b: usize, c: usize, d: usize) {
 
 /// One 64-byte keystream block for (key, counter, nonce).
 fn chachaBlock(key: *u8, counter: u32, nonce: *u8, out: *u8) {
-    local s: [u32; 16]
-    local w: [u32; 16]
+    local s: [u32; 16] = [0; 16]
+    local w: [u32; 16] = [0; 16]
     s[0] = 0x61707865
     s[1] = 0x3320646e
     s[2] = 0x79622d32
@@ -76,7 +76,7 @@ export fn chacha20Block(key: *u8, counter: u32, nonce: *u8, out: *u8) {
 
 /// XORs `n` bytes of `in` with the keystream starting at block `counter`.
 fn chachaXor(key: *u8, counter: u32, nonce: *u8, src: *u8, n: usize, dst: *u8) {
-    local ks: [u8; 64]
+    local ks: [u8; 64] = [0; 64]
     local done: usize = 0
     local ctr: u32 = counter
     while done < n {
@@ -169,7 +169,7 @@ fn polyPadded(st: *u64, data: *u8, n: usize) {
         done = done + 16
     }
     if done < n {
-        local last: [u8; 16]
+        local last: [u8; 16] = [0; 16]
         local i: usize = 0
         while i < 16 {
             last[i] = 0
@@ -257,13 +257,13 @@ fn store64(p: *u8, v: u64) {
 
 /// Tag over `aad` and the ciphertext `ct[0..n]` under the one-time key from block 0.
 fn computeTag(key: *u8, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8) {
-    local block0: [u8; 64]
+    local block0: [u8; 64] = [0; 64]
     chachaBlock(key, 0, nonce, &block0[0])
-    local st: [u64; 10]
+    local st: [u64; 10] = [0; 10]
     polyInit(&st[0], &block0[0])
     polyPadded(&st[0], aad, alen)
     polyPadded(&st[0], ct, n)
-    local lens: [u8; 16]
+    local lens: [u8; 16] = [0; 16]
     store64(&lens[0], alen as u64)
     store64(&lens[8], n as u64)
     polyBlock(&st[0], &lens[0])
@@ -278,7 +278,7 @@ export fn aeadSeal(key: *u8, nonce: *u8, aad: *u8, alen: usize, pt: *u8, n: usiz
 
 /// Verifies the 16-byte `tag` and, only if it matches, decrypts `ct[0..n]` into `pt` (may alias).
 export fn aeadOpen(key: *u8, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8, pt: *u8) -> bool {
-    local want: [u8; 16]
+    local want: [u8; 16] = [0; 16]
     computeTag(key, nonce, aad, alen, ct, n, &want[0])
     local diff: u8 = 0
     local i: usize = 0
@@ -295,7 +295,7 @@ export fn aeadOpen(key: *u8, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usiz
 /// `msg[0..n)` under the 32-byte one-time key (r = key[0..16) with its clamping bits, s = key[16..32) added at the
 /// end). A key must never be used for two messages; `aeadSeal` derives a fresh one from each nonce.
 export fn poly1305(key: *u8, msg: *u8, n: usize, tag: *u8) {
-    local st: [u64; 10]
+    local st: [u64; 10] = [0; 10]
     polyInit(&st[0], key)
     local done: usize = 0
     while n - done >= 16 {
@@ -304,7 +304,7 @@ export fn poly1305(key: *u8, msg: *u8, n: usize, tag: *u8) {
     }
     if done < n {
         // the final partial block: the message bytes, then 0x01, then zeros; no 2^128 bit (section 2.5.1)
-        local last: [u8; 16]
+        local last: [u8; 16] = [0; 16]
         local i: usize = 0
         while i < 16 {
             last[i] = 0
@@ -328,7 +328,7 @@ export fn poly1305(key: *u8, msg: *u8, n: usize, tag: *u8) {
 /// HChaCha20 (draft section 2.2): the 20-round ChaCha permutation on the key and a 16-byte nonce, with no feed-forward.
 /// The 32-byte subkey is the state words 0-3 and 12-15, little-endian, written to `out`.
 export fn hChaCha20(key: *u8, nonce16: *u8, out: *u8) {
-    local s: [u32; 16]
+    local s: [u32; 16] = [0; 16]
     s[0] = 0x61707865
     s[1] = 0x3320646e
     s[2] = 0x79622d32
@@ -379,9 +379,9 @@ fn xNonce12(nonce24: *u8, n12: *u8) {
 /// XChaCha20 keystream XOR of `n` bytes with a 32-byte `key`, a 24-byte `nonce24` and the starting block `counter`.
 /// Encryption and decryption are the same operation.
 export fn xchacha20Xor(key: *u8, nonce24: *u8, counter: u32, src: *u8, n: usize, dst: *u8) {
-    local subkey: [u8; 32]
+    local subkey: [u8; 32] = [0; 32]
     hChaCha20(key, nonce24, &subkey[0])
-    local n12: [u8; 12]
+    local n12: [u8; 12] = [0; 12]
     xNonce12(nonce24, &n12[0])
     chachaXor(&subkey[0], counter, &n12[0], src, n, dst)
 }
@@ -389,18 +389,18 @@ export fn xchacha20Xor(key: *u8, nonce24: *u8, counter: u32, src: *u8, n: usize,
 /// XChaCha20-Poly1305 seal (the RFC 8439 construction over the derived subkey and nonce): `ct` receives `n` bytes and
 /// `tag` the 16-byte tag.
 export fn xchacha20Poly1305Seal(key: *u8, nonce24: *u8, aad: *u8, alen: usize, pt: *u8, n: usize, ct: *u8, tag: *u8) {
-    local subkey: [u8; 32]
+    local subkey: [u8; 32] = [0; 32]
     hChaCha20(key, nonce24, &subkey[0])
-    local n12: [u8; 12]
+    local n12: [u8; 12] = [0; 12]
     xNonce12(nonce24, &n12[0])
     aeadSeal(&subkey[0], &n12[0], aad, alen, pt, n, ct, tag)
 }
 
 /// XChaCha20-Poly1305 open: writes `pt` only when the tag matches (see `aeadOpen`).
 export fn xchacha20Poly1305Open(key: *u8, nonce24: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8, pt: *u8) -> bool {
-    local subkey: [u8; 32]
+    local subkey: [u8; 32] = [0; 32]
     hChaCha20(key, nonce24, &subkey[0])
-    local n12: [u8; 12]
+    local n12: [u8; 12] = [0; 12]
     xNonce12(nonce24, &n12[0])
     return aeadOpen(&subkey[0], &n12[0], aad, alen, ct, n, tag, pt)
 }

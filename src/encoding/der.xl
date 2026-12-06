@@ -74,7 +74,7 @@ export fn derNull(out: *u8) -> usize {
 }
 
 export fn derBoolean(v: bool, out: *u8) -> usize {
-    local b: [u8; 1]
+    local b: [u8; 1] = [0; 1]
     if v { b[0] = 0xff } else { b[0] = 0 }
     return derWriteTlv(0x01, &b[0], 1, out)
 }
@@ -85,9 +85,9 @@ export fn derOctetString(body: *u8, n: usize, out: *u8) -> usize {
 
 /// A BIT STRING with no unused bits (the leading 0x00 of section 8.6.2).
 export fn derBitString(body: *u8, n: usize, out: *u8) -> usize {
-    local b: [u8; 1]
+    local b: [u8; 1] = [0; 1]
     b[0] = 0
-    local tmp: [u8; 4096]
+    local tmp: [u8; 4096] = [0; 4096]
     tmp[0] = 0
     local i: usize = 0
     while i < n && i + 1 < 4096 {
@@ -109,14 +109,14 @@ export fn derUtf8String(body: *u8, n: usize, out: *u8) -> usize {
 /// UTCTime "YYMMDDHHMMSSZ" (RFC 5280 section 4.1.2.5.1) for the years 1950 to 2049, from seconds since the epoch. Writes 15 bytes of
 /// content and returns the TLV length (17).
 export fn derUtcTime(unixSeconds: i64, out: *u8) -> usize {
-    local text: [u8; 13]
+    local text: [u8; 13] = [0; 13]
     derFormatTime(unixSeconds, &text[0], 2)
     return derWriteTlv(0x17, &text[0], 13, out)
 }
 
 /// GeneralizedTime "YYYYMMDDHHMMSSZ" (RFC 5280 section 4.1.2.5.2), for any year.
 export fn derGeneralizedTime(unixSeconds: i64, out: *u8) -> usize {
-    local text: [u8; 15]
+    local text: [u8; 15] = [0; 15]
     derFormatTime(unixSeconds, &text[0], 4)
     return derWriteTlv(0x18, &text[0], 15, out)
 }

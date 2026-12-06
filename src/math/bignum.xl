@@ -152,7 +152,7 @@ export fn montInit(c: *Mont, m: *u32, n: usize) {
 /// r = a * b * R^-1 mod m (Montgomery product). `r` may alias `a` or `b`.
 export fn montMul(c: *Mont, r: *u32, a: *u32, b: *u32) {
     local n: usize = c.n
-    local t: [u32; 132]
+    local t: [u32; 132] = [0; 132]
     local i: usize = 0
     while i < n + 2 {
         t[i] = 0
@@ -201,7 +201,7 @@ export fn montTo(c: *Mont, r: *u32, a: *u32) {
 
 /// Converts out of Montgomery form.
 export fn montFrom(c: *Mont, r: *u32, a: *u32) {
-    local one: [u32; 130]
+    local one: [u32; 130] = [0; 130]
     bnZero(&one[0], BN_MAX)
     one[0] = 1
     montMul(c, r, a, &one[0])
@@ -225,7 +225,7 @@ export fn modSub(c: *Mont, r: *u32, a: *u32, b: *u32) {
 
 /// r = base^exp mod m, all in Montgomery form; `exp` has `en` limbs (a plain integer).
 export fn montPow(c: *Mont, r: *u32, base: *u32, exp: *u32, en: usize) {
-    local acc: [u32; 130]
+    local acc: [u32; 130] = [0; 130]
     bnZero(&acc[0], BN_MAX)
     bnCopy(&acc[0], &c.one[0], c.n)
     local i: usize = en * 32

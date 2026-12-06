@@ -23,7 +23,7 @@ export fn hmac(alg: i32, key: *u8, klen: usize, msg: *u8, mlen: usize, out: *u8)
     local bs: usize = digestBlockLen(alg)
     if bs == 0 { return false }
     local ol: usize = digestLen(alg)
-    local k: [u8; 128]
+    local k: [u8; 128] = [0; 128]
     local i: usize = 0
     while i < HMAC_MAX_BLOCK {
         k[i] = 0
@@ -44,10 +44,10 @@ export fn hmac(alg: i32, key: *u8, klen: usize, msg: *u8, mlen: usize, out: *u8)
         i = i + 1
     }
     copyBytes(&inner[bs], msg, mlen)
-    local ih: [u8; 64]
+    local ih: [u8; 64] = [0; 64]
     digest(alg, inner, bs + mlen, &ih[0])
     currentAllocator.free(inner as *void)
-    local outer: [u8; 192]
+    local outer: [u8; 192] = [0; 192]
     i = 0
     while i < bs {
         outer[i] = k[i] ^ 0x5c

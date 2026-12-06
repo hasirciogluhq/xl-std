@@ -67,7 +67,7 @@ fn mix32(v: *u32, a: usize, b: usize, c: usize, d: usize, x: u32, y: u32) {
 
 /// The compression function F for BLAKE2b (section 3.2) over one 128-byte block `blk`.
 fn compress64(h: *u64, blk: *u8, t: u64, last: bool) {
-    local m: [u64; 16]
+    local m: [u64; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         local w: u64 = 0
@@ -79,7 +79,7 @@ fn compress64(h: *u64, blk: *u8, t: u64, last: bool) {
         m[i] = w
         i = i + 1
     }
-    local v: [u64; 16]
+    local v: [u64; 16] = [0; 16]
     i = 0
     while i < 8 {
         v[i] = h[i]
@@ -110,7 +110,7 @@ fn compress64(h: *u64, blk: *u8, t: u64, last: bool) {
 
 /// The compression function F for BLAKE2s over one 64-byte block `blk`.
 fn compress32(h: *u32, blk: *u8, t: u64, last: bool) {
-    local m: [u32; 16]
+    local m: [u32; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         local w: u32 = 0
@@ -122,7 +122,7 @@ fn compress32(h: *u32, blk: *u8, t: u64, last: bool) {
         m[i] = w
         i = i + 1
     }
-    local v: [u32; 16]
+    local v: [u32; 16] = [0; 16]
     i = 0
     while i < 8 {
         v[i] = h[i]
@@ -158,7 +158,7 @@ export fn blake2b(key: *u8, klen: usize, data: *u8, n: usize, out: *u8, outLen: 
     if outLen == 0 || outLen > 64 || klen > 64 {
         panic("blake2b: the output is 1 to 64 bytes and the key at most 64")
     }
-    local h: [u64; 8]
+    local h: [u64; 8] = [0; 8]
     local i: usize = 0
     while i < 8 {
         h[i] = BLAKE2B_IV[i]
@@ -168,7 +168,7 @@ export fn blake2b(key: *u8, klen: usize, data: *u8, n: usize, out: *u8, outLen: 
     local prefix: u64 = 0
     local pos: usize = 0
     if klen > 0 {
-        local kb: [u8; 128]
+        local kb: [u8; 128] = [0; 128]
         i = 0
         while i < 128 {
             kb[i] = 0
@@ -191,7 +191,7 @@ export fn blake2b(key: *u8, klen: usize, data: *u8, n: usize, out: *u8, outLen: 
         compress64(&h[0], &data[pos], prefix + (pos as u64) + 128, false)
         pos = pos + 128
     }
-    local last: [u8; 128]
+    local last: [u8; 128] = [0; 128]
     i = 0
     while i < 128 {
         last[i] = 0
@@ -229,7 +229,7 @@ export fn blake2s(key: *u8, klen: usize, data: *u8, n: usize, out: *u8, outLen: 
     if outLen == 0 || outLen > 32 || klen > 32 {
         panic("blake2s: the output is 1 to 32 bytes and the key at most 32")
     }
-    local h: [u32; 8]
+    local h: [u32; 8] = [0; 8]
     local i: usize = 0
     while i < 8 {
         h[i] = BLAKE2S_IV[i]
@@ -239,7 +239,7 @@ export fn blake2s(key: *u8, klen: usize, data: *u8, n: usize, out: *u8, outLen: 
     local prefix: u64 = 0
     local pos: usize = 0
     if klen > 0 {
-        local kb: [u8; 64]
+        local kb: [u8; 64] = [0; 64]
         i = 0
         while i < 64 {
             kb[i] = 0
@@ -262,7 +262,7 @@ export fn blake2s(key: *u8, klen: usize, data: *u8, n: usize, out: *u8, outLen: 
         compress32(&h[0], &data[pos], prefix + (pos as u64) + 64, false)
         pos = pos + 64
     }
-    local last: [u8; 64]
+    local last: [u8; 64] = [0; 64]
     i = 0
     while i < 64 {
         last[i] = 0

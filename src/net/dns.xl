@@ -77,7 +77,7 @@ fn skipLine(s: *u8, i: usize) -> usize {
 
 /// First `nameserver` of `/etc/resolv.conf`; the fallback server when there is none.
 export fn dnsServer(out: *u32) -> bool {
-    local buf: [u8; 4096]
+    local buf: [u8; 4096] = [0; 4096]
     *out = DNS_FALLBACK_SERVER
     if fsReadAll("/etc/resolv.conf", &buf[0], 4096) <= 0 { return false }
     local p: usize = 0
@@ -100,7 +100,7 @@ export fn dnsServer(out: *u32) -> bool {
 
 /// Looks `name` up in `/etc/hosts` (IPv4 entries only, aliases included).
 export fn dnsHostsLookup(name: *u8, out: *u32) -> bool {
-    local buf: [u8; 4096]
+    local buf: [u8; 4096] = [0; 4096]
     if fsReadAll("/etc/hosts", &buf[0], 4096) <= 0 { return false }
     local p: usize = 0
     while buf[p] != 0 {
@@ -219,8 +219,8 @@ fn parseAnswer(p: *u8, n: usize, id: u32, out: *u32, max: usize) -> isize {
 /// the count (0 = the name exists but has no A record, or it does not exist / the server never
 /// answered).
 export fn dnsQuery(server: u32, name: *u8, out: *u32, max: usize) -> usize {
-    local pkt: [u8; 512]
-    local resp: [u8; 1500]
+    local pkt: [u8; 512] = [0; 512]
+    local resp: [u8; 1500] = [0; 1500]
     queryId = (queryId + 1) % 65536
     local id: u32 = queryId
     local len: usize = buildQuery(&pkt[0], 512, id, name)

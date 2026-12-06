@@ -97,7 +97,7 @@ fn greenSeconds(l: Light) -> i64 {
 fn id(v: Value) -> Value { return v }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "value and payload enums", checks)
     return suiteRun(&s)

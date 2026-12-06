@@ -7,7 +7,7 @@ from "std/math" import Vec2, Vec3, Vec4, Rect, Mat, matDet, matInverse, matIdent
 define EPS = 0.000000001
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "vectors, Rect and Mat", checks)
     return suiteRun(&s)

@@ -221,7 +221,7 @@ export struct CrtResult {
 /// The solution of x = a1 (mod m1), x = a2 (mod m2) for coprime moduli (Knuth 4.3.2 Algorithm C). `ok` is false when the
 /// moduli are not coprime or m1 * m2 overflows 64 bits.
 export fn crt(a1: u64, m1: u64, a2: u64, m2: u64) -> CrtResult {
-    local res: CrtResult
+    local res: CrtResult = CrtResult { }
     res.ok = false
     if gcd(m1, m2) != 1 { return res }
     if m1 > 18446744073709551615 / m2 { return res }

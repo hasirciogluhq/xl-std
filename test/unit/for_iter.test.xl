@@ -16,10 +16,7 @@ class Proc {
 
 // `for x in arr` over a [T; N]: the element is `*T`, so a write reaches the array.
 fn loopArray(t: *T) {
-    local procs: [Proc; 3]
-    procs[0] = Proc(10, "init")
-    procs[1] = Proc(20, "worker")
-    procs[2] = Proc(30, "reaper")
+    local procs: [Proc; 3] = [Proc(10, "init"), Proc(20, "worker"), Proc(30, "reaper")]
     local sum: i64 = 0
     for p in procs {
         sum = sum + (p.pid as i64)
@@ -32,11 +29,7 @@ fn loopArray(t: *T) {
 
 // `for x, i in arr`: the index is a `usize`, starts at 0 and steps by one.
 fn loopArrayIndexed(t: *T) {
-    local procs: [Proc; 4]
-    procs[0] = Proc(1, "a")
-    procs[1] = Proc(2, "b")
-    procs[2] = Proc(3, "c")
-    procs[3] = Proc(4, "d")
+    local procs: [Proc; 4] = [Proc(1, "a"), Proc(2, "b"), Proc(3, "c"), Proc(4, "d")]
     local weight: i64 = 0
     local seen: usize = 0
     for p, i in procs {
@@ -105,12 +98,7 @@ fn loopStr(t: *T) {
 
 // Break and continue in the body.
 fn breakContinue(t: *T) {
-    local procs: [Proc; 5]
-    procs[0] = Proc(1, "a")
-    procs[1] = Proc(2, "b")
-    procs[2] = Proc(3, "c")
-    procs[3] = Proc(4, "d")
-    procs[4] = Proc(5, "e")
+    local procs: [Proc; 5] = [Proc(1, "a"), Proc(2, "b"), Proc(3, "c"), Proc(4, "d"), Proc(5, "e")]
     local sum: i64 = 0
     for p in procs {
         if p.pid == 3 { continue }
@@ -167,7 +155,7 @@ fn readonlyParam(t: *T) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "for over an array, element is a pointer", loopArray)
     test(&s, "for with an index", loopArrayIndexed)

@@ -39,7 +39,7 @@ export fn ntpClientRequest(xmit: u64) -> String {
 
 /// Parses a 48-byte NTP packet. `ok` is false when fewer than 48 bytes are given or the version is not 3 or 4.
 export fn ntpParse(buf: *String) -> NtpPacket {
-    local p: NtpPacket
+    local p: NtpPacket = NtpPacket { }
     if buf.length() < 48 { return p }
     p.leap = buf.at(0) >> 6
     p.version = (buf.at(0) >> 3) & 7
@@ -85,7 +85,7 @@ export struct NtpOffsetDelay {
 export fn ntpOffsetDelay(t1: u64, t2: u64, t3: u64, t4: u64) -> NtpOffsetDelay {
     local a: i64 = (t2 as i64) - (t1 as i64)
     local b: i64 = (t3 as i64) - (t4 as i64)
-    local r: NtpOffsetDelay
+    local r: NtpOffsetDelay = NtpOffsetDelay { }
     r.offset = (a + b) / 2
     r.delay = ((t4 as i64) - (t1 as i64)) - ((t3 as i64) - (t2 as i64))
     return r

@@ -324,7 +324,7 @@ fn headerList(t: *T) -> Result<bool, HttpError> {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "Content-Length body across small reads", |t: *T| expectOk(t, contentLength(t)))
     test(&s, "chunked body with extensions and trailers", |t: *T| expectOk(t, chunked(t)))

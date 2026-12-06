@@ -84,7 +84,7 @@ export struct DhcpReply {
 
 /// Reads a server message (BOOTREPLY, op 2) from `buf`.
 export fn dhcpParseReply(buf: *String) -> DhcpReply {
-    local r: DhcpReply
+    local r: DhcpReply = DhcpReply { }
     if buf.length() < 241 || buf.at(0) != 2 || getBe(buf, 236, 4) != 0x63825363 { return r }
     r.xid = getBe(buf, 4, 4) as u32
     r.yourAddr = getBe(buf, 16, 4) as u32

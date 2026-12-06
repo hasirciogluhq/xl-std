@@ -29,7 +29,7 @@ export fn jwtSignHs256(header: str, payload: str, key: *u8, klen: usize) -> Stri
     signingInput.append(fromParts(hb, hl))
     signingInput.append(".")
     signingInput.append(fromParts(pb, pl))
-    local mac: [u8; 32]
+    local mac: [u8; 32] = [0; 32]
     hmac(DIGEST_SHA256, key, klen, signingInput.cstr(), signingInput.length(), &mac[0])
     local sb: *u8 = currentAllocator.alloc(b64urlLen(32) + 1, 1) as *u8
     if sb == nil { panic("jwtSignHs256: out of memory") }
@@ -81,7 +81,7 @@ export fn jwtVerifyHs256(token: str, key: *u8, klen: usize) -> bool {
     local isHs256: bool = eq(alg, "\"HS256\"")
     currentAllocator.free(decoded as *void)
     if !isHs256 { return false }
-    local mac: [u8; 32]
+    local mac: [u8; 32] = [0; 32]
     hmac(DIGEST_SHA256, key, klen, signingInput.ptr, signingInput.len, &mac[0])
     local want: *u8 = currentAllocator.alloc(b64urlLen(32) + 1, 1) as *u8
     if want == nil { panic("jwtVerifyHs256: out of memory") }

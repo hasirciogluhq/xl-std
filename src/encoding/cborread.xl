@@ -19,7 +19,7 @@ export struct CborHead {
 
 /// Reads the head of the item at `pos`. The result is not ok when the input ends or the additional information is reserved.
 export fn cborReadHead(buf: *u8, n: usize, pos: usize) -> CborHead {
-    local h: CborHead
+    local h: CborHead = CborHead { }
     if pos >= n { return h }
     local ib: u8 = buf[pos]
     h.major = ib >> 5

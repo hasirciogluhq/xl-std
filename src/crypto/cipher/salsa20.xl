@@ -52,7 +52,7 @@ fn salsaRounds(x: *u32, doubles: usize) {
 
 /// One 64-byte Salsa20 block for the 32-byte key, 8-byte nonce and 64-bit block `counter`.
 fn salsaBlock(key: *u8, nonce: *u8, counter: u64, out: *u8) {
-    local input: [u32; 16]
+    local input: [u32; 16] = [0; 16]
     input[0] = 0x61707865
     input[5] = 0x3320646e
     input[10] = 0x79622d32
@@ -67,7 +67,7 @@ fn salsaBlock(key: *u8, nonce: *u8, counter: u64, out: *u8) {
     input[7] = sal32(&nonce[4])
     input[8] = (counter & 0xffffffff) as u32
     input[9] = (counter >> 32) as u32
-    local x: [u32; 16]
+    local x: [u32; 16] = [0; 16]
     i = 0
     while i < 16 {
         x[i] = input[i]
@@ -83,7 +83,7 @@ fn salsaBlock(key: *u8, nonce: *u8, counter: u64, out: *u8) {
 
 /// Salsa20 keystream XOR: `dst[i] = src[i] xor keystream[i]` for `n` bytes, the block counter starting at `counter`.
 export fn salsa20Xor(key: *u8, nonce: *u8, counter: u64, src: *u8, n: usize, dst: *u8) {
-    local ks: [u8; 64]
+    local ks: [u8; 64] = [0; 64]
     local done: usize = 0
     local ctr: u64 = counter
     while done < n {
@@ -103,7 +103,7 @@ export fn salsa20Xor(key: *u8, nonce: *u8, counter: u64, src: *u8, n: usize, dst
 /// HSalsa20 (NaCl specification, https://nacl.cr.yp.to/valid.html): the key and a 16-byte nonce through the 20-round
 /// core with no feed-forward. The 32-byte subkey is words 0, 5, 10, 15, 6, 7, 8, 9, little-endian.
 export fn hSalsa20(key: *u8, nonce16: *u8, out: *u8) {
-    local x: [u32; 16]
+    local x: [u32; 16] = [0; 16]
     x[0] = 0x61707865
     x[5] = 0x3320646e
     x[10] = 0x79622d32
@@ -129,7 +129,7 @@ export fn hSalsa20(key: *u8, nonce16: *u8, out: *u8) {
 /// XSalsa20 keystream XOR with a 24-byte nonce: the subkey is HSalsa20(key, nonce[0..16)) and the stream is Salsa20 with
 /// the nonce nonce[16..24), counter from zero.
 export fn xsalsa20Xor(key: *u8, nonce24: *u8, src: *u8, n: usize, dst: *u8) {
-    local subkey: [u8; 32]
+    local subkey: [u8; 32] = [0; 32]
     hSalsa20(key, nonce24, &subkey[0])
     salsa20Xor(&subkey[0], &nonce24[16], 0, src, n, dst)
 }
@@ -137,7 +137,7 @@ export fn xsalsa20Xor(key: *u8, nonce24: *u8, src: *u8, n: usize, dst: *u8) {
 /// The Salsa20 core (RFC 7914 section 3): `out = in + rounds(in)` on 16 little-endian words, with `doubleRounds` double
 /// rounds (10 for Salsa20/20, 4 for the Salsa20/8 used by scrypt). `in` and `out` may be the same buffer.
 export fn salsaCore(input: *u32, out: *u32, doubleRounds: usize) {
-    local x: [u32; 16]
+    local x: [u32; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         x[i] = input[i]

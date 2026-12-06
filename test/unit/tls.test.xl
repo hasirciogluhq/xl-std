@@ -12,7 +12,7 @@ from "std" import strlen
 
 /// `got[0..n]` equals the hex text `want`.
 fn same(t: *T, got: *u8, n: usize, want: *u8, what: *u8) {
-    local w: [u8; 256]
+    local w: [u8; 256] = [0; 256]
     expectEq(t, hexDecode(want, strlen(want), &w[0]) as i64, n as i64)
     local ok = true
     for i in 0..n { if got[i] != w[i] { ok = false } }
@@ -24,13 +24,13 @@ fn fill(p: *u8, n: usize, v: u8) {
 }
 
 fn prf(t: *T) {
-    local sec: [u8; 16]
-    local seed: [u8; 16]
+    local sec: [u8; 16] = [0; 16]
+    local seed: [u8; 16] = [0; 16]
     for i in 0..16 {
         sec[i] = i as u8
         seed[i] = (0xa0 + i) as u8
     }
-    local out: [u8; 148]
+    local out: [u8; 148] = [0; 148]
     prf12(DIGEST_SHA256, &sec[0], 16, "test label", &seed[0], 16, &out[0], 100)
     same(t, &out[0], 100, "6c3954e20b9a03d78752e8c23a44f7d0d1d0e52930a22c7c5ee134bd0247cad50e6247f58a6fa46a20f786d285d1dda07d51a21138d243f8167e4b6c9e9b4e8dd5fae4964134bd4720c242db86378aa01598053e22d5036ab852d07fa700be4901b1b8f2", "P_SHA256")
     prf12(DIGEST_SHA384, &sec[0], 16, "test label", &seed[0], 16, &out[0], 148)
@@ -38,43 +38,43 @@ fn prf(t: *T) {
 }
 
 fn secrets12(t: *T) {
-    local pms: [u8; 32]
-    local cr: [u8; 32]
-    local sr: [u8; 32]
-    local sh: [u8; 32]
+    local pms: [u8; 32] = [0; 32]
+    local cr: [u8; 32] = [0; 32]
+    local sr: [u8; 32] = [0; 32]
+    local sh: [u8; 32] = [0; 32]
     fill(&pms[0], 32, 0x33)
     fill(&cr[0], 32, 0x44)
     fill(&sr[0], 32, 0x55)
     fill(&sh[0], 32, 0x66)
-    local ms: [u8; 48]
+    local ms: [u8; 48] = [0; 48]
     master12(DIGEST_SHA256, &pms[0], 32, true, &sh[0], &cr[0], &sr[0], &ms[0])
     same(t, &ms[0], 48, "c72e5721741774c800a57a38aa19d3233b8a81a3e39d8f8e64a108ec2c3b779e6b39bb4f33715d828489d8fecaff2603", "extended master secret")
     master12(DIGEST_SHA256, &pms[0], 32, false, &sh[0], &cr[0], &sr[0], &ms[0])
     same(t, &ms[0], 48, "851c644c0dc941a7bd3d4650b482c9d8f7b280e464d1a176450ed646a819419a25c837a120f94ec9c4fe5f90b2b40e38", "master secret")
-    local kb: [u8; 40]
+    local kb: [u8; 40] = [0; 40]
     keyBlock12(DIGEST_SHA256, &ms[0], &cr[0], &sr[0], 16, 4, &kb[0], &kb[16], &kb[32], &kb[36])
     same(t, &kb[0], 40, "64f6a222090f373892ec6f925e2996938ebfd80c6a262dc00fa025318c1c0c3158958b49d904bec8", "key block")
-    local fin: [u8; 12]
+    local fin: [u8; 12] = [0; 12]
     finished12(DIGEST_SHA256, &ms[0], true, &sh[0], &fin[0])
     same(t, &fin[0], 12, "3825a53e753f0f8d222323da", "client finished")
 }
 
 fn schedule(t: *T, alg: i32, cHs: *u8, sHs: *u8, master: *u8, fin: *u8, key: *u8, iv: *u8) {
     local hl: usize = alg == DIGEST_SHA384 ? 48 : 32
-    local shared: [u8; 32]
-    local hh: [u8; 48]
+    local shared: [u8; 32] = [0; 32]
+    local hh: [u8; 48] = [0; 48]
     fill(&shared[0], 32, 0x11)
     fill(&hh[0], 48, 0x22)
-    local k: Schedule13
+    local k: Schedule13 = Schedule13 { }
     schedule13(&k, alg, &shared[0], 32, &hh[0])
     same(t, &k.cHs[0], hl, cHs, "client handshake traffic secret")
     same(t, &k.sHs[0], hl, sHs, "server handshake traffic secret")
     same(t, &k.master[0], hl, master, "master secret")
-    local out: [u8; 48]
+    local out: [u8; 48] = [0; 48]
     finished13(alg, &k.sHs[0], &hh[0], &out[0])
     same(t, &out[0], hl, fin, "finished")
-    local kk: [u8; 32]
-    local ivv: [u8; 12]
+    local kk: [u8; 32] = [0; 32]
+    local ivv: [u8; 12] = [0; 12]
     local kl: usize = alg == DIGEST_SHA384 ? 32 : 16
     trafficKeys13(alg, &k.cHs[0], kl, &kk[0], &ivv[0])
     same(t, &kk[0], kl, key, "traffic key")
@@ -99,8 +99,8 @@ fn schedule384(t: *T) {
 
 /// Seals two records with `a` and opens them with `b` for one suite; then a flipped bit must fail.
 fn roundTrip(t: *T, version: u16, cs: usize, overhead: usize) {
-    local a: TlsConn
-    local b: TlsConn
+    local a: TlsConn = TlsConn { }
+    local b: TlsConn = TlsConn { }
     setSuite(&a, version, cs)
     setSuite(&b, version, cs)
     for i in 0..32 {
@@ -113,7 +113,7 @@ fn roundTrip(t: *T, version: u16, cs: usize, overhead: usize) {
     }
     a.wSeq = 0
     b.rSeq = 0
-    local buf: [u8; 128]
+    local buf: [u8; 128] = [0; 128]
     local typ: u8 = 0
     local len: usize = 0
     for round in 0..2 {
@@ -140,7 +140,7 @@ fn records(t: *T) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "TLS 1.2 PRF", prf)
     test(&s, "TLS 1.2 master secret, key block, Finished", secrets12)

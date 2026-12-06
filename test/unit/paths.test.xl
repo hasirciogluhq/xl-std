@@ -29,7 +29,7 @@ fn root(t: *T) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "plain", plain)
     test(&s, "dots", dots)

@@ -38,7 +38,7 @@ export fn civilFromDays(days: i64) -> DateTime {
     local y: i64 = yoe + era * 400
     local doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100)
     local mp: i64 = (5 * doy + 2) / 153
-    local d: DateTime
+    local d: DateTime = DateTime { }
     d.day = (doy - (153 * mp + 2) / 5 + 1) as i32
     if mp < 10 {
         d.month = (mp + 3) as i32
@@ -132,10 +132,10 @@ export struct ParsedTime {
 /// Parses an RFC 3339 date-time with a `Z` offset, `YYYY-MM-DDTHH:MM:SSZ` (the `T` may be a space, as RFC 3339 section 5.6
 /// allows). Fractional seconds are skipped.
 export fn parseRfc3339(s: *u8, n: usize) -> ParsedTime {
-    local r: ParsedTime
+    local r: ParsedTime = ParsedTime { }
     if n < 20 { return r }
     if s[4] != 45 || s[7] != 45 || (s[10] != 84 && s[10] != 116 && s[10] != 32) || s[13] != 58 || s[16] != 58 { return r }
-    local d: DateTime
+    local d: DateTime = DateTime { }
     d.year = digitsAt(s, 0, 4)
     d.month = digitsAt(s, 5, 2) as i32
     d.day = digitsAt(s, 8, 2) as i32

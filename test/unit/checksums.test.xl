@@ -17,7 +17,7 @@ fn check(ok: bool, what: *u8) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "check values", checks)
     return suiteRun(&s)

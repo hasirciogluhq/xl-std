@@ -101,7 +101,7 @@ export fn id() -> i32 {
 
 /// The path of the running executable, or None when the OS cannot tell (or it does not fit in 4 KiB).
 export fn executable() -> Option<String> {
-    local buf: [u8; 4096]
+    local buf: [u8; 4096] = [0; 4096]
     local n: isize = sysExePath(&buf[0], 4096)
     if n <= 0 { return Option.None }
     return Option.Some(String(fromParts(&buf[0], n as usize)))
@@ -393,9 +393,9 @@ export class Command {
     fn collect(self) -> ExitStatus {
         self.inPipe.close()
         while self.outPipe.isOpen() || self.errPipe.isOpen() {
-            local fds: [i32; 2]
-            local streams: [*Stream; 2]
-            local sinks: [*String; 2]
+            local fds: [i32; 2] = [0; 2]
+            local streams: [*Stream; 2] = [nil; 2]
+            local sinks: [*String; 2] = [nil; 2]
             local n: usize = 0
             if self.outPipe.isOpen() {
                 fds[n] = self.outPipe.fd
@@ -439,7 +439,7 @@ export class Command {
 fn wire(mode: Stdio, input: bool) -> (i32, i32) {
     switch mode {
         case Stdio.Piped {
-            local ends: [i32; 2]
+            local ends: [i32; 2] = [0; 2]
             if sysSpawnPipe(&ends[0]) < 0 { return (-2, -1) }
             return input ? (ends[0], ends[1]) : (ends[1], ends[0])
         }

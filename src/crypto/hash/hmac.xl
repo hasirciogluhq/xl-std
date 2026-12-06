@@ -23,23 +23,23 @@ fn copy(dst: *u8, src: *u8, n: usize) {
 /// `out[0..32]` = HMAC-SHA256(key[0..klen], msg[0..mlen]); false when `mlen` exceeds the limit.
 export fn hmacSha256(key: *u8, klen: usize, msg: *u8, mlen: usize, out: *u8) -> bool {
     if mlen > HMAC_MAX_MSG { return false }
-    local k: [u8; 64]
+    local k: [u8; 64] = [0; 64]
     zero(&k[0], 64)
     if klen > 64 {
         sha256(key, klen, &k[0])
     } else {
         copy(&k[0], key, klen)
     }
-    local inner: [u8; 1088]
+    local inner: [u8; 1088] = [0; 1088]
     local i: usize = 0
     while i < 64 {
         inner[i] = k[i] ^ 0x36
         i = i + 1
     }
     copy(&inner[64], msg, mlen)
-    local ih: [u8; 32]
+    local ih: [u8; 32] = [0; 32]
     sha256(&inner[0], 64 + mlen, &ih[0])
-    local outer: [u8; 96]
+    local outer: [u8; 96] = [0; 96]
     i = 0
     while i < 64 {
         outer[i] = k[i] ^ 0x5c
@@ -52,7 +52,7 @@ export fn hmacSha256(key: *u8, klen: usize, msg: *u8, mlen: usize, out: *u8) -> 
 
 /// HKDF-Extract: `prk[0..32]` = HMAC(salt, ikm).
 export fn hkdfExtract(salt: *u8, slen: usize, ikm: *u8, ilen: usize, prk: *u8) {
-    local zeros: [u8; 32]
+    local zeros: [u8; 32] = [0; 32]
     if slen == 0 {
         zero(&zeros[0], 32)
         hmacSha256(&zeros[0], 32, ikm, ilen, prk)
@@ -64,8 +64,8 @@ export fn hkdfExtract(salt: *u8, slen: usize, ikm: *u8, ilen: usize, prk: *u8) {
 /// HKDF-Expand: `okm[0..len]` (len <= 255 * 32) from a 32-byte `prk` and `info`.
 export fn hkdfExpand(prk: *u8, info: *u8, ilen: usize, okm: *u8, len: usize) -> bool {
     if ilen > 256 || len > 255 * 32 { return false }
-    local buf: [u8; 32 + 256 + 1]
-    local t: [u8; 32]
+    local buf: [u8; 32 + 256 + 1] = [0; 32 + 256 + 1]
+    local t: [u8; 32] = [0; 32]
     local produced: usize = 0
     local tlen: usize = 0
     local counter: u8 = 1

@@ -9,13 +9,13 @@ export fn base58Encode(data: *u8, n: usize, out: *u8) -> usize {
     while zeros < n && data[zeros] == 0 {
         zeros = zeros + 1
     }
-    local work: [u8; 512]
+    local work: [u8; 512] = [0; 512]
     local i: usize = 0
     while i < n {
         work[i] = data[i]
         i = i + 1
     }
-    local digits: [u8; 800]
+    local digits: [u8; 800] = [0; 800]
     local nd: usize = 0
     local start: usize = zeros
     while start < n {
@@ -65,7 +65,7 @@ export fn base58Decode(text: *u8, n: usize, out: *u8, cap: usize) -> isize {
     while zeros < n && text[zeros] == 49 {
         zeros = zeros + 1
     }
-    local bytes: [u8; 800]
+    local bytes: [u8; 800] = [0; 800]
     local nb: usize = 0
     local i: usize = zeros
     while i < n {

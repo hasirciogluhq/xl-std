@@ -60,7 +60,7 @@ export fn sysWrite(fd: i32, buf: *u8, n: usize) -> isize {
 /// Writes to a file handle through NtWriteFile. A socket fd is not valid here.
 export fn sysWriteFile(fd: i32, buf: *u8, n: usize) -> isize {
     local h: i64 = sysStdHandle(fd)
-    local io: [i64; 2]
+    local io: [i64; 2] = [0; 2]
     local len: u32 = n as u32
     if n > 1073741824 { len = 1073741824 }
     local st: i32 = finish(h, NtWriteFile(h, 0, nil, nil, &io[0], buf, len, nil, nil), &io[0])
@@ -71,7 +71,7 @@ export fn sysWriteFile(fd: i32, buf: *u8, n: usize) -> isize {
 export fn sysRead(fd: i32, buf: *u8, n: usize) -> isize {
     if isSocket(fd) { return sockRecv(fd, buf, n) }
     local h: i64 = sysStdHandle(fd)
-    local io: [i64; 2]
+    local io: [i64; 2] = [0; 2]
     local len: u32 = n as u32
     if n > 1073741824 { len = 1073741824 }
     local st: i32 = finish(h, NtReadFile(h, 0, nil, nil, &io[0], buf, len, nil, nil), &io[0])
@@ -144,7 +144,7 @@ define SYSTEM_INFO_PAGE_SIZE = 4
 /// The page size the OS rounds every protection change to (dwPageSize of SYSTEM_INFO; 4096 on x86-64 and arm64 Windows, but
 /// read instead of assumed).
 fn pageSize() -> usize {
-    local buf: [u8; SYSTEM_INFO_SIZE]
+    local buf: [u8; SYSTEM_INFO_SIZE] = [0; SYSTEM_INFO_SIZE]
     GetSystemInfo(&buf[0])
     local v: *u32 = (&buf[0] as usize + SYSTEM_INFO_PAGE_SIZE) as *u32
     if v[0] == 0 { return 4096 }
@@ -306,8 +306,8 @@ export fn sysPollWatch(pfd: i32, fd: i32, write: bool, token: usize) -> i32 {
 /// ones (at most `max`); returns how many. Fired watches are removed. An empty set returns 0 at once
 /// (WSAPoll rejects an empty array), so it does not sleep for `timeoutMs`.
 export fn sysPollWait(pfd: i32, tokens: *usize, max: i32, timeoutMs: i32) -> i32 {
-    local buf: [u8; 4096]          // WATCH_CAP WSAPOLLFD entries of 16 bytes
-    local slotOf: [usize; 256]      // the pollWatches index behind each WSAPOLLFD entry
+    local buf: [u8; 4096] = [0; 4096]          // WATCH_CAP WSAPOLLFD entries of 16 bytes
+    local slotOf: [usize; 256] = [0; 256]      // the pollWatches index behind each WSAPOLLFD entry
     local n: usize = 0
     local i: usize = 0
     while i < WATCH_CAP {
@@ -397,14 +397,14 @@ define ENABLE_VIRTUAL_TERMINAL_PROCESSING = 4       // 0x0004: VT100/ECMA-48 seq
 
 /// Creates a directory; 0 on success, -1 on failure (also when it exists).
 export fn sysMkdir(path: *u8) -> i32 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     if !widen(path, &wide[0], 520) { return -1 }
     return CreateDirectoryW(&wide[0], nil) != 0 ? 0 : -1
 }
 
 /// Removes an empty directory; 0 on success. A read-only directory is made writable first (see `sysUnlink`).
 export fn sysRmdir(path: *u8) -> i32 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     if !widen(path, &wide[0], 520) { return -1 }
     if RemoveDirectoryW(&wide[0]) != 0 { return 0 }
     return dropReadOnly(&wide[0]) && RemoveDirectoryW(&wide[0]) != 0 ? 0 : -1
@@ -423,8 +423,8 @@ fn dropReadOnly(wide: *u16) -> bool {
 
 /// Renames `src` to `dst`, replacing an existing file (`MOVEFILE_REPLACE_EXISTING`); 0 on success.
 export fn sysRename(src: *u8, dst: *u8) -> i32 {
-    local a: [u16; 520]
-    local b: [u16; 520]
+    local a: [u16; 520] = [0; 520]
+    local b: [u16; 520] = [0; 520]
     if !widen(src, &a[0], 520) || !widen(dst, &b[0], 520) { return -1 }
     return MoveFileExW(&a[0], &b[0], 1) != 0 ? 0 : -1
 }
@@ -451,7 +451,7 @@ define SECONDS_1601_TO_1970 = 11644473600
 /// Sets or clears the read-only attribute: it is set when `mode` has no write bit (0222) and cleared otherwise; the other bits of a
 /// POSIX mode have no meaning here. 0 on success, -1 on failure.
 export fn sysChmod(path: *u8, mode: u32) -> i32 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     if !widen(path, &wide[0], 520) { return -1 }
     local attrs: u32 = GetFileAttributesW(&wide[0])
     if attrs == INVALID_ATTRIBUTES { return -1 }
@@ -463,7 +463,7 @@ export fn sysChmod(path: *u8, mode: u32) -> i32 {
 /// Sets the access and modification times of a file or directory in whole seconds since 1970 (`SetFileTime`; FILETIME counts
 /// 100 ns ticks since 1601); 0 on success, -1 on failure.
 export fn sysSetTimes(path: *u8, accessSec: i64, modifySec: i64) -> i32 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     if !widen(path, &wide[0], 520) { return -1 }
     local h: i64 = CreateFileW(&wide[0], 256, SHARE_ALL, nil, OPEN_EXISTING, 33554432, 0)   // FILE_WRITE_ATTRIBUTES, BACKUP_SEMANTICS
     if h == -1 { return -1 }
@@ -476,7 +476,7 @@ export fn sysSetTimes(path: *u8, accessSec: i64, modifySec: i64) -> i32 {
 /// True when the link target `target` (relative to the link's directory unless absolute) names a directory: the kind of a symbolic
 /// link on Windows is fixed when it is created.
 fn pointsToDirectory(target: *u16, link: *u16) -> bool {
-    local full: [u16; 1040]
+    local full: [u16; 1040] = [0; 1040]
     local at: i32 = 0
     if target[0] != 92 && !(target[0] != 0 && target[1] == 58) {
         for i in 0..520 {
@@ -496,8 +496,8 @@ fn pointsToDirectory(target: *u16, link: *u16) -> bool {
 /// Creates the symbolic link `linkPath` to `target` (a file link, or a directory link when the target is a directory now);
 /// 0 on success, -1 on failure, which includes a missing privilege (ERROR_PRIVILEGE_NOT_HELD).
 export fn sysSymlink(target: *u8, linkPath: *u8) -> i32 {
-    local to: [u16; 520]
-    local link: [u16; 520]
+    local to: [u16; 520] = [0; 520]
+    local link: [u16; 520] = [0; 520]
     if !widen(target, &to[0], 520) || !widen(linkPath, &link[0], 520) { return -1 }
     // SYMBOLIC_LINK_FLAG_DIRECTORY 1, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 2
     local flags: u32 = pointsToDirectory(&to[0], &link[0]) ? 3 : 2
@@ -513,12 +513,12 @@ fn le16(p: *u8, at: usize) -> usize {
 /// `FSCTL_GET_REPARSE_POINT` fills a REPARSE_DATA_BUFFER (MS-FSCC 2.1.2.4): ReparseTag u32 at 0 (IO_REPARSE_TAG_SYMLINK 0xA000000C),
 /// then SubstituteNameOffset/Length u16 at 8/10, PrintNameOffset/Length u16 at 12/14, Flags u32 at 16, and the UTF-16 PathBuffer at 20.
 export fn sysReadlink(path: *u8, buf: *u8, cap: usize) -> i64 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     if !widen(path, &wide[0], 520) { return -1 }
     local h: i64 = CreateFileW(&wide[0], 128, SHARE_ALL, nil, OPEN_EXISTING, FILE_FLAGS_REPARSE_BACKUP, 0)   // FILE_READ_ATTRIBUTES
     if h == -1 { return -1 }
     defer NtClose(h)
-    local data: [u8; 4096]
+    local data: [u8; 4096] = [0; 4096]
     local got: u32 = 0
     if DeviceIoControl(h, 589992, nil, 0, &data[0] as *void, 4096, &got, nil) == 0 { return -1 }   // FSCTL_GET_REPARSE_POINT 0x900A8
     if data[3] != 0xA0 || data[0] != 0x0C || data[1] != 0 || data[2] != 0 { return -1 }
@@ -538,7 +538,7 @@ export fn sysReadlink(path: *u8, buf: *u8, cap: usize) -> i64 {
 
 /// Writes the current directory as UTF-8 (NUL terminated) into `buf` and returns its length without the NUL, or -1 when `cap` is too small.
 export fn sysGetcwd(buf: *u8, cap: usize) -> i64 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     local units: u32 = GetCurrentDirectoryW(520, &wide[0])
     if units == 0 || units >= 520 { return -1 }
     // The conversion keeps a NUL slot: it stops short when the UTF-8 form does not fit, which is the failure case.
@@ -566,11 +566,11 @@ export fn sysEnableEscapes(fd: i32) -> bool {
 
 /// NtCreateFile on a DOS path. `access`/`disposition`/`options` as in the NT API; -1 on failure.
 fn createFile(path: *u8, access: u32, disposition: u32, options: u32) -> i32 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     if !widen(path, &wide[0], 520) { return -1 }
-    local name: [u64; 2]
+    local name: [u64; 2] = [0; 2]
     if RtlDosPathNameToNtPathName_U(&wide[0], &name[0], nil, nil) == 0 { return -1 }
-    local oa: [u64; 6]
+    local oa: [u64; 6] = [0; 6]
     oa[0] = 48
     oa[1] = 0
     oa[2] = &name[0] as u64
@@ -578,7 +578,7 @@ fn createFile(path: *u8, access: u32, disposition: u32, options: u32) -> i32 {
     oa[4] = 0
     oa[5] = 0
     local h: i64 = 0
-    local io: [i64; 2]
+    local io: [i64; 2] = [0; 2]
     // share read|write|delete, FILE_ATTRIBUTE_NORMAL
     local st: i32 = NtCreateFile(&h, access, &oa[0], &io[0], nil, 128, 7, disposition, options, nil, 0)
     RtlFreeUnicodeString(&name[0])
@@ -613,7 +613,7 @@ export fn sysClose(fd: i32) -> i32 {
 /// and `sysRmdir` removes it). `NtDeleteFile` would follow the link and delete the target. A read-only file is deleted like on
 /// POSIX: its read-only attribute is cleared and the delete retried (`dropReadOnly`).
 export fn sysUnlink(path: *u8) -> i32 {
-    local wide: [u16; 520]
+    local wide: [u16; 520] = [0; 520]
     if !widen(path, &wide[0], 520) { return -1 }
     if DeleteFileW(&wide[0]) != 0 { return 0 }
     return dropReadOnly(&wide[0]) && DeleteFileW(&wide[0]) != 0 ? 0 : -1
@@ -626,9 +626,9 @@ export fn sysFileInfo(path: *u8, out: *i64) -> bool {
     local fd: i32 = createFile(path, 0x100080, 1, 32)
     if fd < 0 { return false }
     defer NtClose(fd as i64)
-    local basic: [i64; 5]
-    local standard: [i64; 3]
-    local io: [i64; 2]
+    local basic: [i64; 5] = [0; 5]
+    local standard: [i64; 3] = [0; 3]
+    local io: [i64; 2] = [0; 2]
     if NtQueryInformationFile(fd as i64, &io[0], &basic[0] as *void, 40, 4) < 0 { return false }
     if NtQueryInformationFile(fd as i64, &io[0], &standard[0] as *void, 24, 5) < 0 { return false }
     out[0] = basic[4] & 0xffffffff
@@ -638,8 +638,8 @@ export fn sysFileInfo(path: *u8, out: *i64) -> bool {
 }
 
 export fn sysFileSize(fd: i32) -> i64 {
-    local info: [i64; 3]        // FILE_STANDARD_INFORMATION: AllocationSize, EndOfFile, ...
-    local io: [i64; 2]
+    local info: [i64; 3] = [0; 3]        // FILE_STANDARD_INFORMATION: AllocationSize, EndOfFile, ...
+    local io: [i64; 2] = [0; 2]
     if NtQueryInformationFile(fd as i64, &io[0], &info[0] as *void, 24, 5) < 0 { return -1 }
     return info[1]
 }
@@ -698,7 +698,7 @@ export fn sysClockNanos() -> i64 {
 
 /// The installed physical memory in bytes, or -1.
 export fn sysMemoryTotal() -> i64 {
-    local buf: [u8; 64]
+    local buf: [u8; 64] = [0; 64]
     buf[0] = 64
     if GlobalMemoryStatusEx(&buf[0] as *void) == 0 { return -1 }
     local total: u64 = 0

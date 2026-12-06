@@ -19,7 +19,7 @@ export struct DirEntry {
 export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
     local fd: i32 = sysOpenRead(path)
     if fd < 0 { return 0 }
-    local buf: [u8; 4096]
+    local buf: [u8; 4096] = [0; 4096]
     local count: usize = 0
     while count < max {
         local got: isize = sysGetdents(fd, &buf[0], 4096)
@@ -31,7 +31,7 @@ export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
             local nameAt: usize = at + 19
             local dot: bool = buf[nameAt] == 46 && (buf[nameAt + 1] == 0 || (buf[nameAt + 1] == 46 && buf[nameAt + 2] == 0))
             if !dot {
-                local e: DirEntry
+                local e: DirEntry = DirEntry { }
                 local k: usize = 0
                 while buf[nameAt + k] != 0 && k + 1 < 256 {
                     e.name[k] = buf[nameAt + k]
@@ -79,7 +79,7 @@ export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
         local nameAt: usize = 21
         local dot: bool = ent[nameAt] == 46 && (ent[nameAt + 1] == 0 || (ent[nameAt + 1] == 46 && ent[nameAt + 2] == 0))
         if !dot {
-            local e: DirEntry
+            local e: DirEntry = DirEntry { }
             local k: usize = 0
             while ent[nameAt + k] != 0 && k + 1 < 256 {
                 e.name[k] = ent[nameAt + k]
@@ -150,14 +150,14 @@ fn utf8ToWide(src: *u8, n: usize, out: *u16, cap: usize) -> bool {
 export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
     local plen: usize = 0
     while path[plen] != 0 && plen < 480 { plen = plen + 1 }
-    local pattern: [u16; 512]
+    local pattern: [u16; 512] = [0; 512]
     if !utf8ToWide(path, plen, &pattern[0], 510) { return 0 }
     local at: usize = 0
     while pattern[at] != 0 { at = at + 1 }
     pattern[at] = 92                     // backslash
     pattern[at + 1] = 42                 // '*'
     pattern[at + 2] = 0
-    local data: [u8; FIND_DATA_SIZE]
+    local data: [u8; FIND_DATA_SIZE] = [0; FIND_DATA_SIZE]
     local h: *void = FindFirstFileW(&pattern[0], &data[0])
     if (h as usize) == INVALID_HANDLE { return 0 }
     local count: usize = 0
@@ -169,7 +169,7 @@ export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
         // "." (46) and ".." (46, 46) are skipped exactly as in the Linux and macOS branches.
         local dot: bool = nlen > 0 && namep[0] == 46 && (nlen == 1 || (nlen == 2 && namep[1] == 46))
         if !dot {
-            local e: DirEntry
+            local e: DirEntry = DirEntry { }
             toUtf8(namep, nlen, &e.name[0], 256, true)
             // d_type codes: FILE_ATTRIBUTE_DIRECTORY (0x10) is a directory (DT_DIR = 4), everything else is a regular
             // file (DT_REG = 8); reparse points are not resolved, so a directory link reports 4 like GetFileAttributes.

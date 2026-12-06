@@ -30,7 +30,7 @@ define STAT_AT_FDCWD = -100
 define STAT_MASK_BASIC = 2047
 
 export fn fsStat(path: *u8) -> FileStat {
-    local b: [u64; 32]
+    local b: [u64; 32] = [0; 32]
     if syscall(STAT_STATX, STAT_AT_FDCWD, path, 0, STAT_MASK_BASIC, &b[0]) < 0 { return FileStat { ok: false } }
     return FileStat { mode: ((b[3] >> 32) & 0xffff) as u32, size: b[5] as i64, mtimeSec: b[14] as i64, ok: true }
 }
@@ -46,7 +46,7 @@ export fn fsStat(path: *u8) -> FileStat {
 #endif
 
 export fn fsStat(path: *u8) -> FileStat {
-    local b: [u64; 32]
+    local b: [u64; 32] = [0; 32]
     if stat(path, &b[0] as *void) != 0 { return FileStat { ok: false } }
     return FileStat { mode: ((b[0] >> 32) & 0xffff) as u32, size: b[12] as i64, mtimeSec: b[6] as i64, ok: true }
 }
@@ -63,7 +63,7 @@ define STAT_TICKS_PER_SECOND = 10000000                 // FILETIME units (100 n
 define STAT_EPOCH_DELTA = 11644473600                   // seconds from 1601-01-01 to 1970-01-01
 
 export fn fsStat(path: *u8) -> FileStat {
-    local info: [i64; 3]
+    local info: [i64; 3] = [0; 3]
     if !sysFileInfo(path, &info[0]) { return FileStat { ok: false } }
     local mode: u32 = (info[0] & STAT_ATTR_DIRECTORY) != 0 ? STAT_DIRECTORY : STAT_REGULAR
     return FileStat {

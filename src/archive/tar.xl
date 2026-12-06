@@ -294,7 +294,7 @@ fn addPax(out: *String, key: str, value: *String) {
 
 /// A 512-byte ustar header block. `prefix` is the directory part of a split name (empty when the name fits the 100-byte field).
 fn block(name: *String, prefix: *String, kind: u8, mode: u32, size: u64, mtime: i64, link: *String) -> String {
-    local h: [u8; 512]
+    local h: [u8; 512] = [0; 512]
     for i in 0..BLOCK { h[i] = 0 }
     for i in 0..name.length() { h[i] = name.at(i) }
     putNumber(&h[0], 100, 8, mode as u64)

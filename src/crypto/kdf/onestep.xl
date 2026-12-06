@@ -15,7 +15,7 @@ export fn concatKdf(alg: i32, z: *u8, zlen: usize, info: *u8, ilen: usize, out: 
     if hl == 0 { return false }
     local buf: *u8 = currentAllocator.alloc(4 + zlen + ilen, 1) as *u8
     if buf == nil { panic("concatKdf: out of memory") }
-    local h: [u8; 64]
+    local h: [u8; 64] = [0; 64]
     local done: usize = 0
     local counter: u32 = 1
     while done < outLen {
@@ -54,7 +54,7 @@ export fn x963Kdf(alg: i32, z: *u8, zlen: usize, info: *u8, ilen: usize, out: *u
     if hl == 0 { return false }
     local buf: *u8 = currentAllocator.alloc(zlen + 4 + ilen, 1) as *u8
     if buf == nil { panic("x963Kdf: out of memory") }
-    local h: [u8; 64]
+    local h: [u8; 64] = [0; 64]
     local done: usize = 0
     local counter: u32 = 1
     while done < outLen {

@@ -98,24 +98,24 @@ fn derInt(v: *u8, size: usize, out: *u8, at: usize) -> usize {
 /// (RFC 8446 section 4.2.3, RFC 3279 section 2.2.3).
 export fn signWith(k: *PrivKey, scheme: usize, msg: *u8, mlen: usize, sig: *u8) -> usize {
     local alg = schemeHash(scheme)
-    local hash: [u8; 64]
+    local hash: [u8; 64] = [0; 64]
     digest(alg, msg, mlen, &hash[0])
     local hl: usize = alg == DIGEST_SHA256 ? 32 : alg == DIGEST_SHA384 ? 48 : 64
     if k.keyType == KEY_RSA {
         if (scheme & 0xff) == 1 { return rsaSignPkcs1(&k.n[0], k.nLen, &k.d[0], k.dLen, alg, &hash[0], hl, sig) }
-        local salt: [u8; 64]
+        local salt: [u8; 64] = [0; 64]
         if !sysRandom(&salt[0], hl) { return 0 }
         return rsaSignPss(&k.n[0], k.nLen, &k.d[0], k.dLen, alg, &hash[0], hl, &salt[0], sig)
     }
     local size: usize = k.keyType == KEY_EC_P384 ? 48 : 32
     local curve = k.keyType == KEY_EC_P384 ? ECDSA_P384 : ECDSA_P256
-    local nonce: [u8; 48]
-    local r: [u8; 48]
-    local s: [u8; 48]
+    local nonce: [u8; 48] = [0; 48]
+    local r: [u8; 48] = [0; 48]
+    local s: [u8; 48] = [0; 48]
     for tries in 0..16 {
         if !sysRandom(&nonce[0], size) { return 0 }
         if ecdsaSign(curve, &k.d[0], &hash[0], hl, &nonce[0], &r[0], &s[0]) {
-            local body: [u8; 112]
+            local body: [u8; 112] = [0; 112]
             local e = derInt(&r[0], size, &body[0], 0)
             e = derInt(&s[0], size, &body[0], e)
             sig[0] = 0x30

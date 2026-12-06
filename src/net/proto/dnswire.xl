@@ -92,7 +92,7 @@ export fn dnsBuildQuery(id: u16, name: *u8, n: usize, qtype: u16, out: *u8, cap:
 
 /// Reads the 12-byte header at the start of `msg`.
 export fn dnsParseHeader(msg: *u8, n: usize) -> DnsHeader {
-    local h: DnsHeader
+    local h: DnsHeader = DnsHeader { }
     if n < 12 { return h }
     h.id = ((msg[0] as u16) << 8) | (msg[1] as u16)
     h.flags = ((msg[2] as u16) << 8) | (msg[3] as u16)
@@ -108,7 +108,7 @@ export fn dnsParseHeader(msg: *u8, n: usize) -> DnsHeader {
 /// `cap`, at least 255 bytes is always enough). `ok` is false for a malformed name, a forward or looping pointer, or a name
 /// that does not fit.
 export fn dnsReadName(msg: *u8, n: usize, pos: usize, out: *u8, cap: usize) -> DnsName {
-    local r: DnsName
+    local r: DnsName = DnsName { }
     local p: usize = pos
     local next: usize = 0
     local jumped: bool = false

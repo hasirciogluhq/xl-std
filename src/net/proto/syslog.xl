@@ -36,7 +36,7 @@ export fn syslogMessage(facility: i32, severity: i32, timestamp: str, host: str,
     out[o] = 60
     o = o + 1
     // PRI digits, at most three
-    local digits: [u8; 3]
+    local digits: [u8; 3] = [0; 3]
     local nd: usize = 0
     local v: i32 = pri
     while true {

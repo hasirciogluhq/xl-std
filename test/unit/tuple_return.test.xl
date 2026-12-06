@@ -50,7 +50,7 @@ fn triple() -> (i32, f64, bool) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "tuple returns", checks)
     return suiteRun(&s)

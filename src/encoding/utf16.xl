@@ -89,7 +89,7 @@ export fn toUtf8(src: *u16, n: usize, out: *u8, cap: usize, terminate: bool) -> 
     local used: usize = 0
     local i: usize = 0
     while i < n {
-        local enc: [u8; 4]
+        local enc: [u8; 4] = [0; 4]
         local units: usize = 0
         local k: usize = unitAt(src, n, i, &enc[0], &units)
         if used + k + reserve > cap { break }
@@ -136,7 +136,7 @@ export fn utf8LenOf(src: *u16, n: usize, cap: usize, terminate: bool) -> usize {
     local used: usize = 0
     local i: usize = 0
     while i < n {
-        local enc: [u8; 4]
+        local enc: [u8; 4] = [0; 4]
         local units: usize = 0
         local k: usize = unitAt(src, n, i, &enc[0], &units)
         if used + k + reserve > cap { break }

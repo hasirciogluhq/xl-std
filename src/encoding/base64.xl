@@ -168,7 +168,7 @@ export fn base64UrlDecodeRaw(text: *u8, n: usize, out: *u8) -> isize {
         return -1
     }
     local padded: usize = n + (4 - n % 4) % 4
-    local tmp: [u8; 4096]
+    local tmp: [u8; 4096] = [0; 4096]
     if padded > 4096 {
         return -1
     }

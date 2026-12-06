@@ -19,7 +19,7 @@ export fn client12(c: *TlsConn, h: *Hs, ch: *ClientHs) -> i32 {
     if m == nil { return err }
     local bl = h.msgLen - 4
     if m[0] != 11 || bl < 3 || 3 + get24(&m[4]) != bl { return TLS_ERR_PROTOCOL }
-    local chain: [Cert; MAX_CERTS]
+    local chain: [Cert; MAX_CERTS] = [Cert { }; MAX_CERTS]
     local chainLen: usize = 0
     local r = readChain(c, &m[7], bl - 3, false, ch.host, &chain[0], &chainLen)
     if r != TLS_OK { return r }
@@ -42,7 +42,7 @@ export fn client12(c: *TlsConn, h: *Hs, ch: *ClientHs) -> i32 {
     local sl = get16(&mb[pl + 2])
     if pl + 4 + sl != bl { return TLS_ERR_PROTOCOL }
     if schemeAlg(scheme, &chain[0], false) == 0 { return TLS_ERR_UNSUPPORTED }
-    local signed: [u8; 64 + 4 + 97]
+    local signed: [u8; 64 + 4 + 97] = [0; 64 + 4 + 97]
     copyBytes(&signed[0], &ch.random[0], 32)
     copyBytes(&signed[32], &ch.serverRandom[0], 32)
     copyBytes(&signed[64], mb, pl)
@@ -64,16 +64,16 @@ export fn client12(c: *TlsConn, h: *Hs, ch: *ClientHs) -> i32 {
     trUpdate(&h.th, m, h.msgLen)
 
     // ---- our flight
-    local k: Kex
+    local k: Kex = Kex { }
     if !kexNew(&k, group) { return TLS_ERR_ENTROPY }
-    local pms: [u8; 48]
+    local pms: [u8; 48] = [0; 48]
     local pmsLen = kexShared(&k, peer, plen, &pms[0])
     if pmsLen == 0 { return TLS_ERR_PROTOCOL }
     if certRequested {
         local empty: [u8; 7] = [11, 0, 0, 3, 0, 0, 0]
         if !sendHs(c, h, &empty[0], 7) { return TLS_ERR_IO }
     }
-    local cke: [u8; 5 + 97]
+    local cke: [u8; 5 + 97] = [0; 5 + 97]
     cke[0] = 16
     cke[1] = 0
     cke[2] = 0
@@ -82,9 +82,9 @@ export fn client12(c: *TlsConn, h: *Hs, ch: *ClientHs) -> i32 {
     copyBytes(&cke[5], &k.pub[0], k.pubLen)
     if !sendHs(c, h, &cke[0], 5 + k.pubLen) { return TLS_ERR_IO }
 
-    local th: [u8; 48]
+    local th: [u8; 48] = [0; 48]
     trHash(&h.th, &th[0])                                     // the session hash of RFC 7627 section 3
-    local master: [u8; 48]
+    local master: [u8; 48] = [0; 48]
     master12(c.hashAlg, &pms[0], pmsLen, ch.ems, &th[0], &ch.random[0], &ch.serverRandom[0], &master[0])
     local ivLen: usize = suiteChacha(c.suite as usize) ? 12 : 4
     keyBlock12(c.hashAlg, &master[0], &ch.random[0], &ch.serverRandom[0], c.keyLen, ivLen,
@@ -102,7 +102,7 @@ export fn client12(c: *TlsConn, h: *Hs, ch: *ClientHs) -> i32 {
     m = nextHs(c, h, &err)
     if m == nil { return err }
     if m[0] != 20 || h.msgLen != 16 || !c.rEnc { return TLS_ERR_PROTOCOL }
-    local want: [u8; 12]
+    local want: [u8; 12] = [0; 12]
     trHash(&h.th, &th[0])
     finished12(c.hashAlg, &master[0], false, &th[0], &want[0])
     if !ctEq(&want[0], &m[4], 12) { return TLS_ERR_FINISHED }

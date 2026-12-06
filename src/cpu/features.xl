@@ -97,7 +97,7 @@ fn xcr0Low() -> u32 {
 }
 
 fn detectPlatform(f: *CpuFeatures) {
-    local r: [u32; 4]
+    local r: [u32; 4] = [0; 4]
     cpuidRaw(0, 0, &r[0])
     f.maxLeaf = r[0]
     // the vendor string is EBX, EDX, ECX in that order
@@ -156,7 +156,7 @@ from "../sys" import sysOpenRead, sysRead, sysClose
 fn hwcapWord() -> u64 {
     local fd: i32 = sysOpenRead("/proc/self/auxv")
     if fd < 0 { return 0 }
-    local buf: [u8; 4096]
+    local buf: [u8; 4096] = [0; 4096]
     local n: usize = 0
     while n < 4096 {
         local got: isize = sysRead(fd, &buf[n], 4096 - n)
@@ -305,7 +305,7 @@ fn detectPlatform(f: *CpuFeatures) {
 
 /// The features of the processor this program runs on (see the notes at the top of this file).
 export fn cpuFeatures() -> CpuFeatures {
-    local f: CpuFeatures
+    local f: CpuFeatures = CpuFeatures { }
     detectPlatform(&f)
     return f
 }

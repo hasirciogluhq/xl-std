@@ -23,14 +23,14 @@ fn word(hi: u32, lo: u32) -> u64 {
 
 fn chachaRfc8439() {
     // RFC 8439 section 2.3.2: key 00..1f, nonce 00:00:00:09:00:00:00:4a:00:00:00:00, block counter 1.
-    local key: [u8; 32]
+    local key: [u8; 32] = [0; 32]
     local i: usize = 0
     while i < 32 {
         key[i] = i as u8
         i = i + 1
     }
     local nonce: [u8; 12] = [0, 0, 0, 9, 0, 0, 0, 0x4a, 0, 0, 0, 0]
-    local out: [u8; 64]
+    local out: [u8; 64] = [0; 64]
     chacha20Block(&key[0], 1, &nonce[0], &out[0])
     local want: [u8; 16] = [0x10, 0xf1, 0xe7, 0xe4, 0xd1, 0x3b, 0x59, 0x15, 0x50, 0x0f, 0xdd, 0x1f, 0xa3, 0x20, 0x71, 0xc4]
     i = 0
@@ -86,7 +86,7 @@ fn seededIsRepeatable() {
 fn boundsAndDistribution() {
     local r: Xoshiro256 = Xoshiro256(2024)
     // below(10): every value appears, and each bucket is near 1000 of 10000 draws.
-    local hist: [usize; 10]
+    local hist: [usize; 10] = [0; 10]
     local i: usize = 0
     while i < 10 {
         hist[i] = 0
@@ -146,11 +146,11 @@ fn shuffleKeepsElements() {
 
 fn csprngBytes() {
     local c: Csprng = Csprng()
-    local a: [u8; 16384]
-    local b: [u8; 16384]
+    local a: [u8; 16384] = [0; 16384]
+    local b: [u8; 16384] = [0; 16384]
     c.fill(&a[0], 16384)
     c.fill(&b[0], 16384)
-    local hist: [usize; 256]
+    local hist: [usize; 256] = [0; 256]
     local i: usize = 0
     while i < 256 {
         hist[i] = 0
@@ -172,20 +172,20 @@ fn csprngBytes() {
     // Two independent 16 KiB draws agree on about 64 bytes; 1000 would mean the stream repeats.
     check(equal < 1000, "csprng consecutive fills differ")
     check(c.nextU64() != c.nextU64(), "csprng u64 values differ")
-    local seed: [u8; 16]
+    local seed: [u8; 16] = [0; 16]
     randomBytes(&seed[0], 16)
     check(randomU64() != randomU64(), "os entropy u64 values differ")
 }
 
 fn uuidLayout() {
     // RFC 9562: bytes 00..0f give the canonical text form.
-    local raw: [u8; 16]
+    local raw: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         raw[i] = i as u8
         i = i + 1
     }
-    local text: [u8; 36]
+    local text: [u8; 36] = [0; 36]
     uuidString(&raw[0], &text[0])
     local want: *u8 = "00010203-0405-0607-0809-0a0b0c0d0e0f"
     i = 0
@@ -194,12 +194,12 @@ fn uuidLayout() {
         i = i + 1
     }
     // v4: version nibble 4, variant bits 10.
-    local u4: [u8; 16]
+    local u4: [u8; 16] = [0; 16]
     uuidV4(&u4[0])
     check(u4[6] >> 4 == 4, "uuidV4 version 4")
     check(u4[8] >> 6 == 2, "uuidV4 variant 10")
     // v7: the timestamp occupies bytes 0..5 big-endian, version nibble 7, variant 10.
-    local u7: [u8; 16]
+    local u7: [u8; 16] = [0; 16]
     uuidV7(&u7[0], word(0x0123, 0x456789ab))
     check(u7[0] == 0x01 && u7[1] == 0x23 && u7[2] == 0x45 && u7[3] == 0x67 && u7[4] == 0x89 && u7[5] == 0xab, "uuidV7 timestamp bytes")
     check(u7[6] >> 4 == 7, "uuidV7 version 7")

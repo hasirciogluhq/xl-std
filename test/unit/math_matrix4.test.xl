@@ -10,7 +10,7 @@ from "std/math" import Mat4, Mat3, Vec3, Vec4, Quat, mat4Identity, mat4Translati
 define EPS = 0.000000001
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "Mat4", checks)
     return suiteRun(&s)

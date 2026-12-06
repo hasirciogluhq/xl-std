@@ -11,7 +11,7 @@ fn rotl(x: u32, n: u32) -> u32 {
 
 /// Compresses one 64-byte block into `h[0..5]`.
 fn block(h: *u32, p: *u8) {
-    local w: [u32; 80]
+    local w: [u32; 80] = [0; 80]
     local i: usize = 0
     while i < 16 {
         w[i] = ((p[i * 4] as u32) << 24) | ((p[i * 4 + 1] as u32) << 16) |
@@ -127,7 +127,7 @@ export fn sha1Final(s: *Sha1, out: *u8) {
 
 /// SHA-1 of `data[0..n]` into the 20 bytes at `out`.
 export fn sha1(data: *u8, n: usize, out: *u8) {
-    local s: Sha1
+    local s: Sha1 = Sha1 { }
     sha1Init(&s)
     sha1Update(&s, data, n)
     sha1Final(&s, out)

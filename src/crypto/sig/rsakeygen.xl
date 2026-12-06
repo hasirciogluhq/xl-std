@@ -59,7 +59,7 @@ fn mulLimbs(a: *u32, na: usize, b: *u32, nb: usize, out: *u32) {
 
 /// True when the odd candidate has a small prime factor (below 1000), so Miller-Rabin is not needed.
 fn hasSmallFactor(p: *u32, n: usize) -> bool {
-    local tmp: [u32; 130]
+    local tmp: [u32; 130] = [0; 130]
     local primes: [u32; 45] = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
                                 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191,
                                 193, 197, 199]
@@ -75,7 +75,7 @@ fn hasSmallFactor(p: *u32, n: usize) -> bool {
 fn randomPrime(bits: usize, p: *u32) {
     local n: usize = (bits + 31) / 32
     local bytes: usize = (bits + 7) / 8
-    local buf: [u8; 520]
+    local buf: [u8; 520] = [0; 520]
     // bits in the most significant byte (1 to 8)
     local top: usize = bits - (bytes - 1) * 8
     while true {
@@ -92,9 +92,9 @@ fn randomPrime(bits: usize, p: *u32) {
         bnFromBytes(p, n, &buf[0], bytes)
         if hasSmallFactor(p, n) { continue }
         // (p - 1) mod e must not be zero
-        local tmp: [u32; 130]
-        local pm1: [u32; 130]
-        local one: [u32; 130]
+        local tmp: [u32; 130] = [0; 130]
+        local pm1: [u32; 130] = [0; 130]
+        local one: [u32; 130] = [0; 130]
         bnZero(&one[0], 130)
         one[0] = 1
         bnSub(&pm1[0], p, &one[0], n)
@@ -109,26 +109,26 @@ export fn rsaGenerateKey(bits: usize, n: *u8, d: *u8) -> bool {
     if bits < 512 || bits > 4096 || bits % 16 != 0 { return false }
     local half: usize = bits / 2
     local hn: usize = (half + 31) / 32
-    local p: [u32; 130]
-    local q: [u32; 130]
+    local p: [u32; 130] = [0; 130]
+    local q: [u32; 130] = [0; 130]
     randomPrime(half, &p[0])
     randomPrime(half, &q[0])
     // n = p * q
-    local nl: [u32; 130]
+    local nl: [u32; 130] = [0; 130]
     mulLimbs(&p[0], hn, &q[0], hn, &nl[0])
     // phi = (p - 1)(q - 1)
-    local one: [u32; 130]
+    local one: [u32; 130] = [0; 130]
     bnZero(&one[0], 130)
     one[0] = 1
-    local pm1: [u32; 130]
-    local qm1: [u32; 130]
+    local pm1: [u32; 130] = [0; 130]
+    local qm1: [u32; 130] = [0; 130]
     bnSub(&pm1[0], &p[0], &one[0], hn)
     bnSub(&qm1[0], &q[0], &one[0], hn)
-    local phi: [u32; 130]
+    local phi: [u32; 130] = [0; 130]
     mulLimbs(&pm1[0], hn, &qm1[0], hn, &phi[0])
     local phiN: usize = 2 * hn
     // k = -(phi mod e)^-1 mod e, by a search over the small modulus (e is 65537, so 65537 candidates at most)
-    local tmp: [u32; 130]
+    local tmp: [u32; 130] = [0; 130]
     local rem: u32 = divSmall(&phi[0], phiN, RSA_KEYGEN_E, &tmp[0])
     local k: u32 = 1
     while k < RSA_KEYGEN_E {
@@ -136,12 +136,12 @@ export fn rsaGenerateKey(bits: usize, n: *u8, d: *u8) -> bool {
         k = k + 1
     }
     // t = k * phi + 1; d = t / e
-    local kphi: [u32; 130]
+    local kphi: [u32; 130] = [0; 130]
     mulSmall(&phi[0], phiN, k, &kphi[0])
-    local t: [u32; 130]
+    local t: [u32; 130] = [0; 130]
     bnCopy(&t[0], &kphi[0], phiN + 1)
     bnAdd(&t[0], &t[0], &one[0], phiN + 1)
-    local dl: [u32; 130]
+    local dl: [u32; 130] = [0; 130]
     local r2: u32 = divSmall(&t[0], phiN + 1, RSA_KEYGEN_E, &dl[0])
     if r2 != 0 { return false }
     bnToBytes(&nl[0], hn * 2, n, bits / 8)

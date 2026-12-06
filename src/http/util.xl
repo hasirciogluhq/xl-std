@@ -36,7 +36,7 @@ export fn memMove(dst: *u8, src: *u8, n: usize) {
 
 /// Writes the decimal digits of `v` at `buf` and returns how many.
 export fn formatUInt(v: usize, buf: *u8) -> usize {
-    local tmp: [u8; 24]
+    local tmp: [u8; 24] = [0; 24]
     local n: usize = 0
     local x: usize = v
     if x == 0 {
@@ -58,7 +58,7 @@ export fn formatUInt(v: usize, buf: *u8) -> usize {
 
 /// Writes the lowercase hexadecimal digits of `v` at `buf` and returns how many.
 export fn formatHex(v: usize, buf: *u8) -> usize {
-    local tmp: [u8; 24]
+    local tmp: [u8; 24] = [0; 24]
     local n: usize = 0
     local x: usize = v
     if x == 0 {

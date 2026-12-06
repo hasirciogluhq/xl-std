@@ -52,7 +52,7 @@ export class UuidTimeGen {
     fn init(self) {
         randomBytes(&self.node[0], 6)
         self.node[0] = self.node[0] | 0x01
-        local seq: [u8; 2]
+        local seq: [u8; 2] = [0; 2]
         randomBytes(&seq[0], 2)
         self.clockSeq = (((seq[0] as u64) << 8) | (seq[1] as u64)) & 0x3fff
         self.last = 0
@@ -105,11 +105,11 @@ export class UuidTimeGen {
 
 /// A version 3 UUID (RFC 9562 section 5.3): MD5 over the 16-byte namespace followed by `name[0..n]`.
 export fn uuidV3(out: *u8, ns: *u8, name: *u8, n: usize) {
-    local m: Md5
+    local m: Md5 = Md5 { }
     md5Init(&m)
     md5Update(&m, ns, 16)
     md5Update(&m, name, n)
-    local d: [u8; 16]
+    local d: [u8; 16] = [0; 16]
     md5Final(&m, &d[0])
     local i: usize = 0
     while i < 16 {
@@ -121,11 +121,11 @@ export fn uuidV3(out: *u8, ns: *u8, name: *u8, n: usize) {
 
 /// A version 5 UUID (RFC 9562 section 5.5): SHA-1 over the namespace and name, first 16 of the 20 bytes.
 export fn uuidV5(out: *u8, ns: *u8, name: *u8, n: usize) {
-    local s: Sha1
+    local s: Sha1 = Sha1 { }
     sha1Init(&s)
     sha1Update(&s, ns, 16)
     sha1Update(&s, name, n)
-    local d: [u8; 20]
+    local d: [u8; 20] = [0; 20]
     sha1Final(&s, &d[0])
     local i: usize = 0
     while i < 16 {

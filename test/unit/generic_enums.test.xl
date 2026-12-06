@@ -123,7 +123,7 @@ fn cover(o: Option<i32>) -> i64 {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "generic payload enums", checks)
     return suiteRun(&s)

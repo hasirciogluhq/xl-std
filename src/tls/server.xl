@@ -184,7 +184,7 @@ fn serverHandshake(c: *TlsConn, h: *Hs, cr: *TlsCredentials, tmp: *u8) -> i32 {
     local m = nextHs(c, h, &err)
     if m == nil { return err }
     if m[0] != 1 { return TLS_ERR_PROTOCOL }
-    local s: ServerHs
+    local s: ServerHs = ServerHs { }
     local r = readClientHello(c, cr, &s, &m[4], h.msgLen - 4)
     if r != TLS_OK { return r }
     trInit(&h.th)
@@ -220,7 +220,7 @@ export fn tlsAccept(listenFd: i32, cr: *TlsCredentials, c: *TlsConn) -> i32 {
         c.open = false
         return fail(c, TLS_ERR_MEMORY)
     }
-    local hs: Hs
+    local hs: Hs = Hs { }
     hs.buf = &tmp[HS_BUF]
     hs.len = 0
     hs.pos = 0

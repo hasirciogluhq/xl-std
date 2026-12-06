@@ -17,7 +17,7 @@ export struct NtpResult {
 
 /// Queries the server at `ip` (host order IPv4) and `port` (123 for NTP). `ok` is false on any failure or timeout.
 export fn ntpQuery(ip: u32, port: u16, timeoutMs: i32) -> NtpResult {
-    local r: NtpResult
+    local r: NtpResult = NtpResult { }
     local fd: i32 = sysUdpSocket()
     if fd < 0 { return r }
     defer sysClose(fd)

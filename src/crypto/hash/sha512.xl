@@ -29,7 +29,7 @@ fn rotr(x: u64, n: u64) -> u64 {
 }
 
 fn block(h: *u64, p: *u8) {
-    local w: [u64; 80]
+    local w: [u64; 80] = [0; 80]
     local i: usize = 0
     while i < 16 {
         local v: u64 = 0
@@ -89,7 +89,7 @@ fn run(h: *u64, data: *u8, n: usize, out: *u8, outLen: usize) {
         block(h, &data[done])
         done = done + 128
     }
-    local tail: [u8; 256]
+    local tail: [u8; 256] = [0; 256]
     local rest: usize = n - done
     local i: usize = 0
     while i < 256 {
@@ -177,7 +177,7 @@ export fn sha512Final(s: *Sha512, out: *u8) {
 
 /// SHA-512 of `data[0..n]` into the 64 bytes at `out`.
 export fn sha512(data: *u8, n: usize, out: *u8) {
-    local h: [u64; 8]
+    local h: [u64; 8] = [0; 8]
     h[0] = 0x6a09e667f3bcc908
     h[1] = 0xbb67ae8584caa73b
     h[2] = 0x3c6ef372fe94f82b
@@ -191,7 +191,7 @@ export fn sha512(data: *u8, n: usize, out: *u8) {
 
 /// SHA-384 of `data[0..n]` into the 48 bytes at `out`.
 export fn sha384(data: *u8, n: usize, out: *u8) {
-    local h: [u64; 8]
+    local h: [u64; 8] = [0; 8]
     h[0] = 0xcbbb9d5dc1059ed8
     h[1] = 0x629a292a367cd507
     h[2] = 0x9159015a3070dd17
@@ -207,7 +207,7 @@ export fn sha384(data: *u8, n: usize, out: *u8) {
 /// its own initial value, output truncated to 224 bits). Initial value: FIPS 180-4 section 5.3.6.1.
 /// Test vector: SHA-512/224("abc") = 4634270f707b6a54daae7530460842e20e37ed265ceee9a43e8924aa.
 export fn sha512t224(data: *u8, n: usize, out: *u8) {
-    local h: [u64; 8]
+    local h: [u64; 8] = [0; 8]
     h[0] = 0x8c3d37c819544da2
     h[1] = 0x73e1996689dcd4d6
     h[2] = 0x1dfab7ae32ff9c82
@@ -222,7 +222,7 @@ export fn sha512t224(data: *u8, n: usize, out: *u8) {
 /// SHA-512/256 of `data[0..n]` into the 32 bytes at `out` (FIPS 180-4 section 5.3.6). Initial value: section 5.3.6.2.
 /// Test vector: SHA-512/256("abc") = 53048e2681941ef99b2e29b76b4c7dabe4c2d0c634fc6d46e0e2f13107e7af23.
 export fn sha512t256(data: *u8, n: usize, out: *u8) {
-    local h: [u64; 8]
+    local h: [u64; 8] = [0; 8]
     h[0] = 0x22312194fc2bf72c
     h[1] = 0x9f555fa3c84c64c2
     h[2] = 0x2393b86b6f53b151

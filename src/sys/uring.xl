@@ -105,7 +105,7 @@ fn uringMap(fd: i32, size: usize, offset: usize) -> usize {
 
 /// Sets up a ring with `entries` submission slots. False when the kernel refuses (the error is not kept).
 export fn uringSetup(entries: u32, u: *Uring) -> bool {
-    local p: UringParams
+    local p: UringParams = UringParams { }
     local fd: i64 = syscall(URING_SETUP, entries, &p as *void)
     if fd < 0 { return false }
     u.fd = fd as i32
@@ -176,7 +176,7 @@ export fn uringClose(u: *Uring) {
 
 /// True when the kernel and the container policy allow a ring: a ring is set up, used for one NOP and closed.
 export fn uringAvailable() -> bool {
-    local u: Uring
+    local u: Uring = Uring { }
     u.fd = -1
     if !uringSetup(8, &u) { return false }
     local ok: bool = uringNop(&u, 1) == 0

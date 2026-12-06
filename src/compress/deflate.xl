@@ -59,7 +59,7 @@ fn align(w: *BitWriter) {
 /// code-length code). The tree is built with the two-queue method over the symbols sorted by frequency; when it is deeper than `limit`
 /// the lengths are clamped and the Kraft sum is restored by lengthening the shortest codes that can take it. Unused symbols get 0.
 fn lengths(freq: *u32, n: usize, limit: usize, lens: *u8) {
-    local sorted: [u16; 320]
+    local sorted: [u16; 320] = [0; 320]
     local m: usize = 0
     for i in 0..n {
         lens[i] = 0
@@ -84,14 +84,14 @@ fn lengths(freq: *u32, n: usize, limit: usize, lens: *u8) {
         sorted[j] = s
     }
     // Leaves 0..m-1 in weight order, internal nodes m..2m-2 created in weight order.
-    local weight: [u64; 640]
-    local parent: [u16; 640]
+    local weight: [u64; 640] = [0; 640]
+    local parent: [u16; 640] = [0; 640]
     for i in 0..m { weight[i] = freq[sorted[i]] as u64 }
     local leaf: usize = 0
     local node: usize = m
     local made: usize = m
     for created in 0..m - 1 {
-        local pair: [usize; 2]
+        local pair: [usize; 2] = [0; 2]
         for k in 0..2 {
             if leaf < m && (node >= made || weight[leaf] <= weight[node]) {
                 pair[k] = leaf
@@ -107,14 +107,14 @@ fn lengths(freq: *u32, n: usize, limit: usize, lens: *u8) {
         made++
     }
     // Depths from the root (the last node) down, then the count of codes per length, clamped to `limit`.
-    local depth: [u16; 640]
+    local depth: [u16; 640] = [0; 640]
     depth[made - 1] = 0
     local at: usize = made - 1
     while at > 0 {
         at--
         depth[at] = depth[parent[at]] + 1
     }
-    local count: [u32; 16]
+    local count: [u32; 16] = [0; 16]
     for i in 0..16 { count[i] = 0 }
     for i in 0..m { count[depth[i] > limit as u16 ? limit : depth[i] as usize]++ }
     // The Kraft sum of the clamped lengths may exceed 1: lengthen codes until it does not (the repair of miniz and zlib).
@@ -142,11 +142,11 @@ fn lengths(freq: *u32, n: usize, limit: usize, lens: *u8) {
 
 /// The canonical codes (section 3.2.2) of `lens[0..n)`, each already bit-reversed for the least-significant-first writer.
 fn codesOf(lens: *u8, n: usize, codes: *u16) {
-    local count: [u32; 16]
+    local count: [u32; 16] = [0; 16]
     for i in 0..16 { count[i] = 0 }
     for i in 0..n { count[lens[i]]++ }
     count[0] = 0
-    local next: [u32; 16]
+    local next: [u32; 16] = [0; 16]
     local code: u32 = 0
     for len in 1..16 {
         code = (code + count[len - 1]) << 1
@@ -291,24 +291,24 @@ fn flush(e: *Encoder, data: *String, first: usize, to: usize, final: bool, onlyS
     local w: *BitWriter = e.w
     e.litFreq[256] = 1
     // Dynamic: code lengths from the frequencies, and the header that transmits them.
-    local litLen: [u8; 288]
-    local distLen: [u8; 30]
+    local litLen: [u8; 288] = [0; 288]
+    local distLen: [u8; 30] = [0; 30]
     lengths(&e.litFreq[0], 288, 15, &litLen[0])    // 286 and 287 never occur: their lengths are zeroed too
     lengths(&e.distFreq[0], 30, 15, &distLen[0])
     local nlit: usize = 286
     while nlit > 257 && litLen[nlit - 1] == 0 { nlit-- }
     local ndist: usize = 30
     while ndist > 1 && distLen[ndist - 1] == 0 { ndist-- }
-    local all: [u8; 316]
+    local all: [u8; 316] = [0; 316]
     for i in 0..nlit { all[i] = litLen[i] }
     for i in 0..ndist { all[nlit + i] = distLen[i] }
-    local rsym: [u8; 316]
-    local rextra: [u8; 316]
+    local rsym: [u8; 316] = [0; 316]
+    local rextra: [u8; 316] = [0; 316]
     local rn: usize = runLength(&all[0], nlit + ndist, &rsym[0], &rextra[0])
-    local clFreq: [u32; 19]
+    local clFreq: [u32; 19] = [0; 19]
     for i in 0..19 { clFreq[i] = 0 }
     for i in 0..rn { clFreq[rsym[i]]++ }
-    local clLen: [u8; 19]
+    local clLen: [u8; 19] = [0; 19]
     lengths(&clFreq[0], 19, 7, &clLen[0])
     local ncl: usize = 19
     while ncl > 4 && clLen[CL_ORDER[ncl - 1]] == 0 { ncl-- }
@@ -319,9 +319,9 @@ fn flush(e: *Encoder, data: *String, first: usize, to: usize, final: bool, onlyS
     }
     local dynamicBits: u64 = 3 + header + symbolBits(e, &litLen[0], &distLen[0])
     // Fixed: the codes of 3.2.6, with 5-bit distances.
-    local fixedLit: [u8; 288]
+    local fixedLit: [u8; 288] = [0; 288]
     for i in 0..288 { fixedLit[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8 }
-    local fixedDist: [u8; 30]
+    local fixedDist: [u8; 30] = [0; 30]
     for i in 0..30 { fixedDist[i] = 5 }
     local fixedBits: u64 = 3 + symbolBits(e, &fixedLit[0], &fixedDist[0])
     // Stored: 5 bytes of framing per 65535 bytes, plus the padding to a byte boundary (at most 7 bits).
@@ -344,8 +344,8 @@ fn flush(e: *Encoder, data: *String, first: usize, to: usize, final: bool, onlyS
         return
     }
     put(w, final ? 1 : 0, 1)
-    local litCode: [u16; 288]
-    local distCode: [u16; 30]
+    local litCode: [u16; 288] = [0; 288]
+    local distCode: [u16; 30] = [0; 30]
     if fixedBits <= dynamicBits {
         put(w, 1, 2)
         codesOf(&fixedLit[0], 288, &litCode[0])
@@ -358,7 +358,7 @@ fn flush(e: *Encoder, data: *String, first: usize, to: usize, final: bool, onlyS
     put(w, (ndist - 1) as u32, 5)
     put(w, (ncl - 4) as u32, 4)
     for i in 0..ncl { put(w, clLen[CL_ORDER[i]] as u32, 3) }
-    local clCode: [u16; 19]
+    local clCode: [u16; 19] = [0; 19]
     codesOf(&clLen[0], 19, &clCode[0])
     for i in 0..rn {
         local s: u8 = rsym[i]
@@ -460,11 +460,11 @@ export fn deflate(data: *String, level: i32) -> String {
     local w: BitWriter = BitWriter { out: &out, acc: 0, n: 0 }
     local lvl: i32 = level < 0 ? 0 : level > 9 ? 9 : level
     local n: usize = data.len
-    local e: Encoder
+    local e: Encoder = Encoder { }
     e.w = &w
     e.count = 0
     e.syms = currentAllocator.alloc(BLOCK_SYMBOLS * sizeOf(Symbol), alignOf(Symbol)) as *Symbol
-    local f: Finder
+    local f: Finder = Finder { }
     f.data = data.ptr
     f.n = n
     f.inserted = 0

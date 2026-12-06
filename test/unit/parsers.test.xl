@@ -10,7 +10,7 @@ from "std/str/str" import fromParts
 
 /// RFC 3492 section 7.1 style labels: `bücher` has only letters in its delta digits, `münchen` also a digit (26-35).
 fn punycode(t: *T) {
-    local out: [u8; 32]
+    local out: [u8; 32] = [0; 32]
     local bucher: [i32; 6] = [b'b' as i32, 0xfc, b'c' as i32, b'h' as i32, b'e' as i32, b'r' as i32]
     local n: isize = punyEncode(&bucher[0], 6, &out[0], 32)
     expectEqStr(t, fromParts(&out[0], n as usize), "bcher-kva")
@@ -18,7 +18,7 @@ fn punycode(t: *T) {
     n = punyEncode(&munchen[0], 7, &out[0], 32)
     expectEqStr(t, fromParts(&out[0], n as usize), "mnchen-3ya")
 
-    local cps: [i32; 16]
+    local cps: [i32; 16] = [0; 16]
     local m: isize = punyDecode("mnchen-3ya", 10, &cps[0], 16)
     expectEq(t, m as i64, 7)
     expectEq(t, cps[1] as i64, 0xfc)
@@ -72,7 +72,7 @@ fn toml(t: *T) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "punycode", punycode)
     test(&s, "semver", semver)

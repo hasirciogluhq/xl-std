@@ -61,7 +61,7 @@ fn ghashBlock(g: *Ghash, block: *u8) {
 
 /// Absorbs `n` bytes, zero-padded to a multiple of 16.
 fn ghashData(g: *Ghash, data: *u8, n: usize) {
-    local block: [u8; 16]
+    local block: [u8; 16] = [0; 16]
     local at: usize = 0
     while at < n {
         local take: usize = n - at
@@ -89,7 +89,7 @@ fn incCounter(ctr: *u8) {
 
 /// CTR keystream starting at counter block `start` (already incremented past J0).
 fn ctrXor(rk: *u8, rounds: usize, ctr: *u8, in: *u8, n: usize, out: *u8) {
-    local ks: [u8; 16]
+    local ks: [u8; 16] = [0; 16]
     local at: usize = 0
     while at < n {
         aesEncrypt(rk, rounds, ctr, &ks[0])
@@ -106,27 +106,27 @@ fn ctrXor(rk: *u8, rounds: usize, ctr: *u8, in: *u8, n: usize, out: *u8) {
 }
 
 fn tagFor(rk: *u8, rounds: usize, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8) {
-    local zero: [u8; 16]
-    local hb: [u8; 16]
+    local zero: [u8; 16] = [0; 16]
+    local hb: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         zero[i] = 0
         i = i + 1
     }
     aesEncrypt(rk, rounds, &zero[0], &hb[0])
-    local g: Ghash
+    local g: Ghash = Ghash { }
     g.hh = load64(&hb[0])
     g.hl = load64(&hb[8])
     g.yh = 0
     g.yl = 0
     ghashData(&g, aad, alen)
     ghashData(&g, ct, n)
-    local lens: [u8; 16]
+    local lens: [u8; 16] = [0; 16]
     store64(&lens[0], (alen as u64) * 8)
     store64(&lens[8], (n as u64) * 8)
     ghashBlock(&g, &lens[0])
     // tag = E(K, J0) xor GHASH
-    local j0: [u8; 16]
+    local j0: [u8; 16] = [0; 16]
     i = 0
     while i < 12 {
         j0[i] = nonce[i]
@@ -136,9 +136,9 @@ fn tagFor(rk: *u8, rounds: usize, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n:
     j0[13] = 0
     j0[14] = 0
     j0[15] = 1
-    local ej: [u8; 16]
+    local ej: [u8; 16] = [0; 16]
     aesEncrypt(rk, rounds, &j0[0], &ej[0])
-    local gb: [u8; 16]
+    local gb: [u8; 16] = [0; 16]
     store64(&gb[0], g.yh)
     store64(&gb[8], g.yl)
     i = 0
@@ -162,7 +162,7 @@ fn startCounter(nonce: *u8, ctr: *u8) {
 
 /// Block cipher check value: `out[0..16] = AES-128(key, in[0..16])` (exported for known-answer tests).
 export fn aes128EncryptBlock(key: *u8, in: *u8, out: *u8) {
-    local rk: [u8; 176]
+    local rk: [u8; 176] = [0; 176]
     aesKeyExpand(key, 16, &rk[0])
     aesEncrypt(&rk[0], 10, in, out)
 }
@@ -172,9 +172,9 @@ export fn aes128EncryptBlock(key: *u8, in: *u8, out: *u8) {
 export fn aesGcmSeal(key: *u8, keyLen: usize, nonce: *u8, aad: *u8, alen: usize, pt: *u8, n: usize, ct: *u8, tag: *u8) {
     local rounds: usize = aesRounds(keyLen)
     if rounds == 0 { panic("aesGcmSeal: the key must be 16, 24 or 32 bytes") }
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     aesKeyExpand(key, keyLen, &rk[0])
-    local ctr: [u8; 16]
+    local ctr: [u8; 16] = [0; 16]
     startCounter(nonce, &ctr[0])
     ctrXor(&rk[0], rounds, &ctr[0], pt, n, ct)
     tagFor(&rk[0], rounds, nonce, aad, alen, ct, n, tag)
@@ -184,9 +184,9 @@ export fn aesGcmSeal(key: *u8, keyLen: usize, nonce: *u8, aad: *u8, alen: usize,
 export fn aesGcmOpen(key: *u8, keyLen: usize, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8, pt: *u8) -> bool {
     local rounds: usize = aesRounds(keyLen)
     if rounds == 0 { panic("aesGcmOpen: the key must be 16, 24 or 32 bytes") }
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     aesKeyExpand(key, keyLen, &rk[0])
-    local want: [u8; 16]
+    local want: [u8; 16] = [0; 16]
     tagFor(&rk[0], rounds, nonce, aad, alen, ct, n, &want[0])
     local diff: u8 = 0
     local i: usize = 0
@@ -195,7 +195,7 @@ export fn aesGcmOpen(key: *u8, keyLen: usize, nonce: *u8, aad: *u8, alen: usize,
         i = i + 1
     }
     if diff != 0 { return false }
-    local ctr: [u8; 16]
+    local ctr: [u8; 16] = [0; 16]
     startCounter(nonce, &ctr[0])
     ctrXor(&rk[0], rounds, &ctr[0], ct, n, pt)
     return true

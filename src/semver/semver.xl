@@ -67,7 +67,7 @@ fn validIdentifiers(text: str, noLeadingZero: bool) -> bool {
 
 /// Parses a version string. The result has `valid` set to false when the text is not a SemVer 2.0.0 version.
 export fn semverParse(text: str) -> Semver {
-    local s: Semver
+    local s: Semver = Semver { }
     s.valid = false
     local end: usize = text.len
     local plus: i64 = -1

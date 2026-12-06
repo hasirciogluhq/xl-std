@@ -19,7 +19,7 @@ fn check(name: *u8, ok: bool) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "str and constants", checks)
     return suiteRun(&s)

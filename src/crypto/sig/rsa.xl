@@ -17,18 +17,18 @@ fn publicOp(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, slen: usize, out
     if k < 64 || k > RSA_MAX_BYTES || (mod[k - 1] & 1) == 0 { return 0 }
     if slen != k || elen == 0 || elen > 8 { return 0 }
     local limbs: usize = (k + 3) / 4
-    local m: [u32; 130]
-    local s: [u32; 130]
-    local ex: [u32; 130]
+    local m: [u32; 130] = [0; 130]
+    local s: [u32; 130] = [0; 130]
+    local ex: [u32; 130] = [0; 130]
     if !bnFromBytes(&m[0], limbs, mod, k) { return 0 }
     if !bnFromBytes(&s[0], limbs, sig, slen) { return 0 }
     if bnCmp(&s[0], &m[0], limbs) >= 0 { return 0 }
     bnZero(&ex[0], 130)
     if !bnFromBytes(&ex[0], 2, e, elen) { return 0 }
-    local c: Mont
+    local c: Mont = Mont { }
     montInit(&c, &m[0], limbs)
-    local sm: [u32; 130]
-    local rm: [u32; 130]
+    local sm: [u32; 130] = [0; 130]
+    local rm: [u32; 130] = [0; 130]
     montTo(&c, &sm[0], &s[0])
     montPow(&c, &rm[0], &sm[0], &ex[0], 2)
     montFrom(&c, &rm[0], &rm[0])
@@ -38,7 +38,7 @@ fn publicOp(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, slen: usize, out
 
 fn prefixFor(alg: i32, out: *u8) -> usize {
     // DigestInfo DER prefixes for SHA-256/384/512.
-    local p: [u8; 19]
+    local p: [u8; 19] = [0; 19]
     p[0] = 0x30
     p[2] = 0x30
     p[3] = 0x0d
@@ -79,10 +79,10 @@ fn prefixFor(alg: i32, out: *u8) -> usize {
 /// PKCS#1 v1.5: `hash[0..hlen]` is the digest of the signed data, computed with `alg` (DIGEST_*).
 export fn rsaVerifyPkcs1(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, slen: usize, alg: i32, hash: *u8, hlen: usize) -> bool {
     if digestLen(alg) != hlen { return false }
-    local em: [u8; 512]
+    local em: [u8; 512] = [0; 512]
     local k: usize = publicOp(n, nlen, e, elen, sig, slen, &em[0])
     if k == 0 { return false }
-    local pre: [u8; 19]
+    local pre: [u8; 19] = [0; 19]
     local pl: usize = prefixFor(alg, &pre[0])
     local tlen: usize = pl + hlen
     if k < tlen + 11 { return false }
@@ -111,7 +111,7 @@ export fn rsaVerifyPkcs1(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, sle
 /// signed data computed with `alg`.
 export fn rsaVerifyPss(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, slen: usize, alg: i32, hash: *u8, hlen: usize) -> bool {
     if digestLen(alg) != hlen { return false }
-    local em: [u8; 512]
+    local em: [u8; 512] = [0; 512]
     local k: usize = publicOp(n, nlen, e, elen, sig, slen, &em[0])
     if k == 0 { return false }
     // modBits from the top byte of the modulus
@@ -134,9 +134,9 @@ export fn rsaVerifyPss(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, slen:
     local dbLen: usize = emLen - hlen - 1
     local unused: usize = 8 * emLen - emBits
     if unused > 0 && (ep[0] >> ((8 - unused) as u8)) != 0 { return false }
-    local mask: [u8; 512]
+    local mask: [u8; 512] = [0; 512]
     mgf1(alg, &ep[dbLen], hlen, &mask[0], dbLen)
-    local db: [u8; 512]
+    local db: [u8; 512] = [0; 512]
     i = 0
     while i < dbLen {
         db[i] = ep[i] ^ mask[i]
@@ -151,7 +151,7 @@ export fn rsaVerifyPss(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, slen:
     }
     if db[ps] != 1 { return false }
     // H' = Hash(8 zero bytes || mHash || salt)
-    local mp: [u8; 8 + 64 + 64]
+    local mp: [u8; 8 + 64 + 64] = [0; 8 + 64 + 64]
     i = 0
     while i < 8 {
         mp[i] = 0
@@ -163,7 +163,7 @@ export fn rsaVerifyPss(n: *u8, nlen: usize, e: *u8, elen: usize, sig: *u8, slen:
         mp[8 + hlen + i] = db[ps + 1 + i]
         i = i + 1
     }
-    local hh: [u8; 64]
+    local hh: [u8; 64] = [0; 64]
     digest(alg, &mp[0], 8 + hlen * 2, &hh[0])
     local diff: u8 = 0
     i = 0
@@ -197,7 +197,7 @@ export fn rsaSignPss(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, hash: *
     local dbLen: usize = emLen - hlen - 1
 
     // H = Hash(8 zero bytes || mHash || salt)
-    local mp: [u8; 8 + 64 + 64]
+    local mp: [u8; 8 + 64 + 64] = [0; 8 + 64 + 64]
     local i: usize = 0
     while i < 8 {
         mp[i] = 0
@@ -209,11 +209,11 @@ export fn rsaSignPss(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, hash: *
         mp[8 + hlen + i] = salt[i]
         i = i + 1
     }
-    local hh: [u8; 64]
+    local hh: [u8; 64] = [0; 64]
     digest(alg, &mp[0], 8 + hlen * 2, &hh[0])
 
     // DB = PS || 0x01 || salt, masked with MGF1(H)
-    local db: [u8; 512]
+    local db: [u8; 512] = [0; 512]
     local ps: usize = dbLen - hlen - 1
     i = 0
     while i < ps {
@@ -226,7 +226,7 @@ export fn rsaSignPss(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, hash: *
         db[ps + 1 + i] = salt[i]
         i = i + 1
     }
-    local mask: [u8; 512]
+    local mask: [u8; 512] = [0; 512]
     mgf1(alg, &hh[0], hlen, &mask[0], dbLen)
     i = 0
     while i < dbLen {
@@ -237,7 +237,7 @@ export fn rsaSignPss(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, hash: *
     if unused > 0 { db[0] = db[0] & (0xff >> (unused as u8)) }
 
     // EM = maskedDB || H || 0xbc, right-aligned in k bytes
-    local em: [u8; 512]
+    local em: [u8; 512] = [0; 512]
     local lead: usize = k - emLen
     i = 0
     while i < lead {
@@ -269,11 +269,11 @@ export fn rsaSignPkcs1(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, hash:
     local mod: *u8 = &n[off]
     local k: usize = nlen - off
     if k < 64 || k > RSA_MAX_BYTES || (mod[k - 1] & 1) == 0 || dlen == 0 || dlen > k { return 0 }
-    local pre: [u8; 19]
+    local pre: [u8; 19] = [0; 19]
     local pl = prefixFor(alg, &pre[0])
     local tlen = pl + hlen
     if k < tlen + 11 { return 0 }
-    local em: [u8; 512]
+    local em: [u8; 512] = [0; 512]
     em[0] = 0
     em[1] = 1
     for i in 2..k - tlen - 1 { em[i] = 0xff }
@@ -287,18 +287,18 @@ export fn rsaSignPkcs1(n: *u8, nlen: usize, d: *u8, dlen: usize, alg: i32, hash:
 /// em >= n or a value does not parse.
 fn privateOp(mod: *u8, k: usize, d: *u8, dlen: usize, em: *u8, out: *u8) -> usize {
     local limbs: usize = (k + 3) / 4
-    local m: [u32; 130]
-    local x: [u32; 130]
-    local ex: [u32; 130]
+    local m: [u32; 130] = [0; 130]
+    local x: [u32; 130] = [0; 130]
+    local ex: [u32; 130] = [0; 130]
     if !bnFromBytes(&m[0], limbs, mod, k) { return 0 }
     if !bnFromBytes(&x[0], limbs, em, k) { return 0 }
     if bnCmp(&x[0], &m[0], limbs) >= 0 { return 0 }
     bnZero(&ex[0], 130)
     if !bnFromBytes(&ex[0], limbs, d, dlen) { return 0 }
-    local c: Mont
+    local c: Mont = Mont { }
     montInit(&c, &m[0], limbs)
-    local xm: [u32; 130]
-    local rm: [u32; 130]
+    local xm: [u32; 130] = [0; 130]
+    local rm: [u32; 130] = [0; 130]
     montTo(&c, &xm[0], &x[0])
     montPow(&c, &rm[0], &xm[0], &ex[0], limbs)
     montFrom(&c, &rm[0], &rm[0])

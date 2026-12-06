@@ -248,10 +248,10 @@ export class BigInt {
         // array by 10^9, and the quotient keeps the same or fewer limbs. 500 groups cover 4160 bits (1252 decimal
         // digits), the most a BigInt can hold.
         local n: usize = self.limbs.length()
-        local work: [u32; 130]
+        local work: [u32; 130] = [0; 130]
         bnZero(&work[0], BN_MAX)
         bnCopy(&work[0], self.limbs.get(0), n)
-        local parts: [u32; 500]
+        local parts: [u32; 500] = [0; 500]
         local pn: usize = 0
         while bigLen(&work[0], BN_MAX) != 0 {
             local rem: u64 = 0
@@ -338,11 +338,11 @@ export class BigInt {
         if n >= BN_MAX {
             panic("BigInt: result exceeds 4160 bits")
         }
-        local a: [u32; 130]
-        local b: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local b: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&b[0], &o.limbs)
-        local r: [u32; 130]
+        local r: [u32; 130] = [0; 130]
         local carry: u64 = 0
         local i: usize = 0
         while i < n {
@@ -367,11 +367,11 @@ export class BigInt {
             panic("BigInt: subtraction would go below zero")
         }
         local n: usize = self.limbs.length()
-        local a: [u32; 130]
-        local b: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local b: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&b[0], &o.limbs)
-        local r: [u32; 130]
+        local r: [u32; 130] = [0; 130]
         local borrow: u64 = 0
         local i: usize = 0
         while i < n {
@@ -394,11 +394,11 @@ export class BigInt {
         if na + nb > BN_MAX {
             panic("BigInt: result exceeds 4160 bits")
         }
-        local a: [u32; 130]
-        local b: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local b: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&b[0], &o.limbs)
-        local r: [u32; 260]
+        local r: [u32; 260] = [0; 260]
         bigMul(&a[0], na, &b[0], nb, &r[0])
         store(out, &r[0], na + nb)
     }
@@ -411,12 +411,12 @@ export class BigInt {
         if nb == 0 {
             return false
         }
-        local a: [u32; 130]
-        local b: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local b: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&b[0], &o.limbs)
-        local qq: [u32; 130]
-        local rr: [u32; 130]
+        local qq: [u32; 130] = [0; 130]
+        local rr: [u32; 130] = [0; 130]
         if !bigDivMod(&a[0], BN_MAX, &b[0], BN_MAX, &qq[0], &rr[0]) {
             return false
         }
@@ -438,9 +438,9 @@ export class BigInt {
     /// out = self ^ e by repeated squaring. Panics when the result exceeds 4160 bits.
     fn pow(self, e: u64, out: *BigInt) {
         local na: usize = self.limbs.length()
-        local a: [u32; 130]
+        local a: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
-        local r: [u32; 130]
+        local r: [u32; 130] = [0; 130]
         local ok: bool = bigintPow(&a[0], na, e, &r[0], BN_MAX)
         if !ok {
             panic("BigInt: result exceeds 4160 bits")
@@ -452,11 +452,11 @@ export class BigInt {
     fn gcd(self, o: *BigInt, out: *BigInt) {
         local na: usize = self.limbs.length()
         local nb: usize = o.limbs.length()
-        local a: [u32; 130]
-        local b: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local b: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&b[0], &o.limbs)
-        local g: [u32; 130]
+        local g: [u32; 130] = [0; 130]
         bigintGcd(&a[0], na, &b[0], nb, &g[0], BN_MAX)
         store(out, &g[0], BN_MAX)
     }
@@ -465,11 +465,11 @@ export class BigInt {
     fn lcm(self, o: *BigInt, out: *BigInt) {
         local na: usize = self.limbs.length()
         local nb: usize = o.limbs.length()
-        local a: [u32; 130]
-        local b: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local b: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&b[0], &o.limbs)
-        local l: [u32; 130]
+        local l: [u32; 130] = [0; 130]
         if !bigintLcm(&a[0], na, &b[0], nb, &l[0], BN_MAX) {
             panic("BigInt: result exceeds 4160 bits")
         }
@@ -485,13 +485,13 @@ export class BigInt {
         local na: usize = self.limbs.length()
         local ne: usize = e.limbs.length()
         local nm: usize = m.limbs.length()
-        local a: [u32; 130]
-        local ex: [u32; 130]
-        local md: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local ex: [u32; 130] = [0; 130]
+        local md: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&ex[0], &e.limbs)
         load(&md[0], &m.limbs)
-        local r: [u32; 130]
+        local r: [u32; 130] = [0; 130]
         if !bigintModPow(&a[0], na, &ex[0], ne, &md[0], nm, &r[0]) {
             return false
         }
@@ -507,11 +507,11 @@ export class BigInt {
         }
         local na: usize = self.limbs.length()
         local nm: usize = m.limbs.length()
-        local a: [u32; 130]
-        local md: [u32; 130]
+        local a: [u32; 130] = [0; 130]
+        local md: [u32; 130] = [0; 130]
         load(&a[0], &self.limbs)
         load(&md[0], &m.limbs)
-        local r: [u32; 130]
+        local r: [u32; 130] = [0; 130]
         if !bigintModInverse(&a[0], na, &md[0], nm, &r[0]) {
             return false
         }
@@ -540,7 +540,7 @@ export class BigInt {
         if need > BN_MAX {
             panic("BigInt: result exceeds 4160 bits")
         }
-        local r: [u32; 130]
+        local r: [u32; 130] = [0; 130]
         bnZero(&r[0], BN_MAX)
         local i: usize = 0
         while i < na {
@@ -567,7 +567,7 @@ export class BigInt {
             out.limbs.clear()
             return
         }
-        local r: [u32; 130]
+        local r: [u32; 130] = [0; 130]
         bnZero(&r[0], BN_MAX)
         local count: usize = na - limb_shift
         local i: usize = 0
@@ -636,7 +636,7 @@ fn appendU32(out: *String, v: u32) {
         out.push(48)
         return
     }
-    local buf: [u8; 16]
+    local buf: [u8; 16] = [0; 16]
     local at: usize = 0
     local x: u32 = v
     while x != 0 {

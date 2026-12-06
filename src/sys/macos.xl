@@ -98,7 +98,7 @@ export fn sysThreadCreate(entry: fn(*void), arg: *void, stack: *void, size: usiz
     block[1] = arg as usize
     block[2] = ctid as usize
     // pthread_attr_t is 64 bytes on arm64 and x86-64 macOS; 128 bytes of u64 leave room for the opaque layout
-    local attr: [u64; 16]
+    local attr: [u64; 16] = [0; 16]
     if pthread_attr_init(&attr[0] as *void) != 0 { return -1 }
     // Darwin takes the TOP (highest address) of a caller-provided stack: stacks grow down from it
     // pthread allocates the thread stack itself; the caller region only carries the argument block until the join
@@ -133,7 +133,7 @@ export fn sysPollCreate() -> i32 {
 
 export fn sysPollWatch(pfd: i32, fd: i32, write: bool, token: usize) -> i32 {
     // struct kevent: ident u64, filter i16, flags u16, fflags u32, data i64, udata u64 (32 bytes)
-    local ev: [usize; 4]
+    local ev: [usize; 4] = [0; 4]
     ev[0] = fd as usize
     ev[1] = 0
     ev[2] = 0
@@ -149,8 +149,8 @@ export fn sysPollWatch(pfd: i32, fd: i32, write: bool, token: usize) -> i32 {
 
 export fn sysPollWait(pfd: i32, tokens: *usize, max: i32, timeoutMs: i32) -> i32 {
     if max > 16 { max = 16 }
-    local buf: [usize; 64]
-    local ts: [usize; 2]
+    local buf: [usize; 64] = [0; 64]
+    local ts: [usize; 2] = [0; 2]
     local tsp: *usize = nil
     if timeoutMs >= 0 {
         ts[0] = (timeoutMs / 1000) as usize
@@ -260,7 +260,7 @@ export fn sysChmod(path: *u8, mode: u32) -> i32 {
 /// Sets the access and modification times of `path` in whole seconds since 1970, following symbolic links; 0 on success, -1 on
 /// failure. `times` is two `struct timespec`, each seconds then nanoseconds as `i64`.
 export fn sysSetTimes(path: *u8, accessSec: i64, modifySec: i64) -> i32 {
-    local times: [i64; 4]
+    local times: [i64; 4] = [0; 4]
     times[0] = accessSec
     times[1] = 0
     times[2] = modifySec
@@ -319,7 +319,7 @@ export fn sysRandom(buf: *u8, n: usize) -> bool {
 
 /// Seconds since 1970-01-01 UTC (gettimeofday); negative on failure.
 export fn sysClockSeconds() -> i64 {
-    local tv: [i64; 2]
+    local tv: [i64; 2] = [0; 2]
     tv[0] = -1
     if syscall(SYS_GETTIMEOFDAY, &tv[0], 0, 0) < 0 { return -1 }
     return tv[0]
@@ -328,7 +328,7 @@ export fn sysClockSeconds() -> i64 {
 /// Nanoseconds since 1970-01-01 UTC, with microsecond resolution: gettimeofday fills `struct timeval` (tv_sec i64 at 0, tv_usec
 /// i32 at 8, bsd/sys/time.h user64_timeval); negative on failure.
 export fn sysClockNanos() -> i64 {
-    local tv: [i64; 2]
+    local tv: [i64; 2] = [0; 2]
     return syscall(SYS_GETTIMEOFDAY, &tv[0], 0, 0) < 0 ? -1 : tv[0] * 1000000000 + (tv[1] & 0xffffffff) * 1000
 }
 

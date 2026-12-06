@@ -24,7 +24,7 @@ fn schedule(key: *u8, keyLen: usize, rk: *u8) -> usize {
 /// ECB encryption of `n` bytes (a multiple of 16) from `in` into `out`.
 export fn aesEcbEncrypt(key: *u8, keyLen: usize, in: *u8, n: usize, out: *u8) {
     if n % 16 != 0 { panic("aesEcbEncrypt: the length must be a multiple of 16") }
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key, keyLen, &rk[0])
     local i: usize = 0
     while i < n {
@@ -36,7 +36,7 @@ export fn aesEcbEncrypt(key: *u8, keyLen: usize, in: *u8, n: usize, out: *u8) {
 /// ECB decryption of `n` bytes (a multiple of 16).
 export fn aesEcbDecrypt(key: *u8, keyLen: usize, in: *u8, n: usize, out: *u8) {
     if n % 16 != 0 { panic("aesEcbDecrypt: the length must be a multiple of 16") }
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key, keyLen, &rk[0])
     local i: usize = 0
     while i < n {
@@ -48,15 +48,15 @@ export fn aesEcbDecrypt(key: *u8, keyLen: usize, in: *u8, n: usize, out: *u8) {
 /// CBC encryption of `n` bytes (a multiple of 16) with the 16-byte `iv`.
 export fn aesCbcEncrypt(key: *u8, keyLen: usize, iv: *u8, in: *u8, n: usize, out: *u8) {
     if n % 16 != 0 { panic("aesCbcEncrypt: the length must be a multiple of 16") }
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key, keyLen, &rk[0])
-    local prev: [u8; 16]
+    local prev: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         prev[i] = iv[i]
         i = i + 1
     }
-    local blk: [u8; 16]
+    local blk: [u8; 16] = [0; 16]
     local b: usize = 0
     while b < n {
         i = 0
@@ -77,15 +77,15 @@ export fn aesCbcEncrypt(key: *u8, keyLen: usize, iv: *u8, in: *u8, n: usize, out
 /// CBC decryption of `n` bytes (a multiple of 16) with the 16-byte `iv`.
 export fn aesCbcDecrypt(key: *u8, keyLen: usize, iv: *u8, in: *u8, n: usize, out: *u8) {
     if n % 16 != 0 { panic("aesCbcDecrypt: the length must be a multiple of 16") }
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key, keyLen, &rk[0])
-    local prev: [u8; 16]
+    local prev: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         prev[i] = iv[i]
         i = i + 1
     }
-    local blk: [u8; 16]
+    local blk: [u8; 16] = [0; 16]
     local b: usize = 0
     while b < n {
         aesDecrypt(&rk[0], rounds, &in[b], &blk[0])
@@ -111,15 +111,15 @@ fn incrementCounter(ctr: *u8) {
 
 /// CTR keystream XOR: `out[i] = in[i] xor AES(counter blocks)`, for any length. Encryption and decryption are the same.
 export fn aesCtrXor(key: *u8, keyLen: usize, iv: *u8, in: *u8, n: usize, out: *u8) {
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key, keyLen, &rk[0])
-    local ctr: [u8; 16]
+    local ctr: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         ctr[i] = iv[i]
         i = i + 1
     }
-    local ks: [u8; 16]
+    local ks: [u8; 16] = [0; 16]
     local b: usize = 0
     while b < n {
         aesEncrypt(&rk[0], rounds, &ctr[0], &ks[0])
@@ -154,7 +154,7 @@ fn encodeAadLength(alen: usize, out: *u8) -> usize {
 fn ccmMac(rk: *u8, rounds: usize, nonce: *u8, nlen: usize, aad: *u8, alen: usize, pt: *u8, n: usize,
           tlen: usize, mac: *u8) {
     local L: usize = 15 - nlen
-    local b0: [u8; 16]
+    local b0: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         b0[i] = 0
@@ -177,12 +177,12 @@ fn ccmMac(rk: *u8, rounds: usize, nonce: *u8, nlen: usize, aad: *u8, alen: usize
         q = q >> 8
         i = i + 1
     }
-    local x: [u8; 16]
+    local x: [u8; 16] = [0; 16]
     aesEncrypt(rk, rounds, &b0[0], &x[0])
-    local blk: [u8; 16]
+    local blk: [u8; 16] = [0; 16]
     // additional data: encoded length followed by the data, in blocks
     if alen > 0 {
-        local enc: [u8; 6]
+        local enc: [u8; 6] = [0; 6]
         local encLen: usize = encodeAadLength(alen, &enc[0])
         local total: usize = encLen + alen
         local done: usize = 0
@@ -264,20 +264,20 @@ fn ccmCounter(nonce: *u8, nlen: usize, counter: usize, ctr: *u8) {
 export fn aesCcmSeal(key: *u8, keyLen: usize, nonce: *u8, nlen: usize, aad: *u8, alen: usize, pt: *u8, n: usize,
                      ct: *u8, tlen: usize, tag: *u8) {
     ccmCheck(nlen, tlen)
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key, keyLen, &rk[0])
-    local mac: [u8; 16]
+    local mac: [u8; 16] = [0; 16]
     ccmMac(&rk[0], rounds, nonce, nlen, aad, alen, pt, n, tlen, &mac[0])
-    local ctr: [u8; 16]
+    local ctr: [u8; 16] = [0; 16]
     ccmCounter(nonce, nlen, 0, &ctr[0])
-    local s0: [u8; 16]
+    local s0: [u8; 16] = [0; 16]
     aesEncrypt(&rk[0], rounds, &ctr[0], &s0[0])
     local i: usize = 0
     while i < tlen {
         tag[i] = mac[i] ^ s0[i]
         i = i + 1
     }
-    local ks: [u8; 16]
+    local ks: [u8; 16] = [0; 16]
     local b: usize = 0
     local counter: usize = 1
     while b < n {
@@ -297,13 +297,13 @@ export fn aesCcmSeal(key: *u8, keyLen: usize, nonce: *u8, nlen: usize, aad: *u8,
 export fn aesCcmOpen(key: *u8, keyLen: usize, nonce: *u8, nlen: usize, aad: *u8, alen: usize, ct: *u8, n: usize,
                      tag: *u8, tlen: usize, pt: *u8) -> bool {
     ccmCheck(nlen, tlen)
-    local rk: [u8; 240]
+    local rk: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key, keyLen, &rk[0])
-    local ctr: [u8; 16]
-    local ks: [u8; 16]
+    local ctr: [u8; 16] = [0; 16]
+    local ks: [u8; 16] = [0; 16]
     local b: usize = 0
     local counter: usize = 1
-    local plain: [u8; 16]
+    local plain: [u8; 16] = [0; 16]
     // decrypt into `pt` first, then check the tag over the recovered plaintext (the MAC is over the plaintext)
     while b < n {
         ccmCounter(nonce, nlen, counter, &ctr[0])
@@ -316,7 +316,7 @@ export fn aesCcmOpen(key: *u8, keyLen: usize, nonce: *u8, nlen: usize, aad: *u8,
         b = b + 16
         counter = counter + 1
     }
-    local mac: [u8; 16]
+    local mac: [u8; 16] = [0; 16]
     ccmMac(&rk[0], rounds, nonce, nlen, aad, alen, pt, n, tlen, &mac[0])
     ccmCounter(nonce, nlen, 0, &ctr[0])
     aesEncrypt(&rk[0], rounds, &ctr[0], &plain[0])
@@ -349,18 +349,18 @@ fn xtsNext(t: *u8) {
 /// (16 bytes) into the first tweak. Both keys have `keyLen` bytes; the total key is 2 * keyLen.
 fn xtsRun(key1: *u8, key2: *u8, keyLen: usize, dataUnit: *u8, in: *u8, n: usize, out: *u8, decrypt: bool) {
     if n % 16 != 0 { panic("aesXts: the data unit must be a multiple of 16 bytes (no ciphertext stealing)") }
-    local rk1: [u8; 240]
-    local rk2: [u8; 240]
+    local rk1: [u8; 240] = [0; 240]
+    local rk2: [u8; 240] = [0; 240]
     local rounds: usize = schedule(key1, keyLen, &rk1[0])
     local rounds2: usize = schedule(key2, keyLen, &rk2[0])
-    local t: [u8; 16]
+    local t: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         t[i] = dataUnit[i]
         i = i + 1
     }
     aesEncrypt(&rk2[0], rounds2, &t[0], &t[0])
-    local blk: [u8; 16]
+    local blk: [u8; 16] = [0; 16]
     local b: usize = 0
     while b < n {
         i = 0

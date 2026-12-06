@@ -42,7 +42,7 @@ fn ra(flags: u8) -> String {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "SLAAC messages and state machine", checks)
     return suiteRun(&s)

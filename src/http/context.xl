@@ -168,7 +168,7 @@ export class Context {
 
     fn WriteChunk(self, data: str) {
         if !self.streaming || self.isHead || data.len == 0 { return }
-        local hex: [u8; 16]
+        local hex: [u8; 16] = [0; 16]
         local n: usize = hexLength(data.len, &hex[0])
         self.writeBytes(&hex[0], n)
         self.writeRaw("\r\n")
@@ -247,7 +247,7 @@ export class Context {
     fn respond(self, code: i32, contentType: str, body: str) {
         if self.responded { return }
         self.writeHead(code, contentType)
-        local num: [u8; 24]
+        local num: [u8; 24] = [0; 24]
         local len: usize = formatUInt(body.len, &num[0])
         self.writeRaw("Content-Length: ")
         self.writeBytes(&num[0], len)
@@ -259,7 +259,7 @@ export class Context {
     }
 
     fn writeHead(self, code: i32, contentType: str) {
-        local num: [u8; 24]
+        local num: [u8; 24] = [0; 24]
         local len: usize = formatUInt(code as usize, &num[0])
         self.writeRaw("HTTP/1.1 ")
         self.writeBytes(&num[0], len)
@@ -268,7 +268,7 @@ export class Context {
         self.writeRaw("\r\nContent-Type: ")
         self.writeBytes(contentType.ptr, contentType.len)
         self.writeRaw("\r\nDate: ")
-        local dateBuf: [u8; 40]
+        local dateBuf: [u8; 40] = [0; 40]
         local dl: usize = httpDate(&dateBuf[0])
         self.writeBytes(&dateBuf[0], dl)
         self.writeRaw("\r\n")
@@ -306,7 +306,7 @@ export class Context {
 
 /// Hex digits of `v` followed by nothing (chunk size line, RFC 9112 section 7.1); returns the length written.
 fn hexLength(v: usize, out: *u8) -> usize {
-    local digits: [u8; 16]
+    local digits: [u8; 16] = [0; 16]
     local n: usize = 0
     local x: usize = v
     while true {

@@ -26,7 +26,7 @@ export fn base85Encode(data: *u8, n: usize, out: *u8) -> usize {
             if k < group { v = v | (data[i + k] as u64) }
             k = k + 1
         }
-        local digits: [u8; 5]
+        local digits: [u8; 5] = [0; 5]
         k = 5
         while k > 0 {
             k = k - 1
@@ -105,7 +105,7 @@ export fn ascii85Encode(data: *u8, n: usize, out: *u8) -> usize {
                 if k < group { v = v | (data[i + k] as u64) }
                 k = k + 1
             }
-            local digits: [u8; 5]
+            local digits: [u8; 5] = [0; 5]
             k = 5
             while k > 0 {
                 k = k - 1
@@ -130,7 +130,7 @@ export fn ascii85Encode(data: *u8, n: usize, out: *u8) -> usize {
 export fn ascii85Decode(text: *u8, n: usize, out: *u8) -> isize {
     local o: usize = 0
     local i: usize = 0
-    local group: [i64; 5]
+    local group: [i64; 5] = [0; 5]
     local count: usize = 0
     while i < n {
         local c: u8 = text[i]

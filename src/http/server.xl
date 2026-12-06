@@ -351,7 +351,7 @@ export fn routerServeTls(r: *void, serve: fn(*void, *Context), ip: u32, port: u1
     }
     onListen()
     while true {
-        local c: TlsConn
+        local c: TlsConn = TlsConn { }
         if tlsAccept(fd, cr, &c) == 0 {
             serveConnection(r, serve, c.fd, &c)
             tlsClose(&c)

@@ -78,7 +78,7 @@ export fn udpBuild4(src4: *u8, dst4: *u8, sport: u16, dport: u16, payload: *u8, 
         out[8 + i] = payload[i]
         i = i + 1
     }
-    local ph: [u8; 12]
+    local ph: [u8; 12] = [0; 12]
     pseudo4(src4, dst4, 17, len, &ph[0])
     local c: u16 = checksumWith(&ph[0], 12, out, len)
     if c == 0 { c = 0xffff }
@@ -111,7 +111,7 @@ export fn tcpBuild4(src4: *u8, dst4: *u8, sport: u16, dport: u16, seq: u32, ack:
         out[20 + i] = payload[i]
         i = i + 1
     }
-    local ph: [u8; 12]
+    local ph: [u8; 12] = [0; 12]
     pseudo4(src4, dst4, 6, len, &ph[0])
     putBe16(out, 16, checksumWith(&ph[0], 12, out, len))
     return len
@@ -132,7 +132,7 @@ export fn icmpv6Echo(src: *u8, dst: *u8, reply: bool, id: u16, seq: u16, payload
         i = i + 1
     }
     // pseudo-header: source (16), destination (16), length (32), zeros (3), next header (1)
-    local ph: [u8; 40]
+    local ph: [u8; 40] = [0; 40]
     i = 0
     while i < 16 {
         ph[i] = src[i]

@@ -63,7 +63,7 @@ export struct SocksReply {
 }
 
 export fn socks5ParseReply(buf: *u8, n: usize) -> SocksReply {
-    local r: SocksReply
+    local r: SocksReply = SocksReply { }
     if n < 4 || buf[0] != SOCKS_VERSION { return r }
     r.rep = buf[1]
     local addrLen: usize = 0

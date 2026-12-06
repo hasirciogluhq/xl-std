@@ -35,7 +35,7 @@ fn certificate12(cr: *TlsCredentials, out: *u8) -> usize {
 }
 
 export fn server12(c: *TlsConn, h: *Hs, cr: *TlsCredentials, s: *ServerHs, tmp: *u8) -> i32 {
-    local random: [u8; 32]
+    local random: [u8; 32] = [0; 32]
     if !sysRandom(&random[0], 32) { return TLS_ERR_ENTROPY }
     if cr.maxVersion >= TLS_1_3 { copyBytes(&random[24], &DOWNGRADE_12[0], 8) }
 
@@ -74,9 +74,9 @@ export fn server12(c: *TlsConn, h: *Hs, cr: *TlsCredentials, s: *ServerHs, tmp: 
 
     // ---- ServerKeyExchange: params = curve_type 3 (named_curve) || group || point; the signature covers
     //      client_random || server_random || params (RFC 8422 section 5.4)
-    local k: Kex
+    local k: Kex = Kex { }
     if !kexNew(&k, s.group) { return TLS_ERR_ENTROPY }
-    local signed: [u8; 64 + 4 + 97]
+    local signed: [u8; 64 + 4 + 97] = [0; 64 + 4 + 97]
     copyBytes(&signed[0], &s.random[0], 32)
     copyBytes(&signed[32], &random[0], 32)
     local pl: usize = 64
@@ -84,7 +84,7 @@ export fn server12(c: *TlsConn, h: *Hs, cr: *TlsCredentials, s: *ServerHs, tmp: 
     emit16(&signed[0], &pl, s.group)
     emit(&signed[0], &pl, k.pubLen as u8)
     emitBytes(&signed[0], &pl, &k.pub[0], k.pubLen)
-    local sig: [u8; 512]
+    local sig: [u8; 512] = [0; 512]
     local sigLen = signWith(&cr.key, s.scheme, &signed[0], pl, &sig[0])
     if sigLen == 0 { return TLS_ERR_SIGNATURE }
     n = 0
@@ -104,14 +104,14 @@ export fn server12(c: *TlsConn, h: *Hs, cr: *TlsCredentials, s: *ServerHs, tmp: 
     if m == nil { return err }
     local bl = h.msgLen - 4
     if m[0] != 16 || bl < 1 || 1 + (m[4] as usize) != bl { return TLS_ERR_PROTOCOL }
-    local pms: [u8; 48]
+    local pms: [u8; 48] = [0; 48]
     local pmsLen = kexShared(&k, &m[5], bl - 1, &pms[0])
     if pmsLen == 0 { return TLS_ERR_PROTOCOL }
     trUpdate(&h.th, m, h.msgLen)
 
-    local th: [u8; 48]
+    local th: [u8; 48] = [0; 48]
     trHash(&h.th, &th[0])
-    local master: [u8; 48]
+    local master: [u8; 48] = [0; 48]
     master12(c.hashAlg, &pms[0], pmsLen, s.ems, &th[0], &s.random[0], &random[0], &master[0])
     local ivLen: usize = suiteChacha(c.suite as usize) ? 12 : 4
     keyBlock12(c.hashAlg, &master[0], &s.random[0], &random[0], c.keyLen, ivLen,
@@ -122,7 +122,7 @@ export fn server12(c: *TlsConn, h: *Hs, cr: *TlsCredentials, s: *ServerHs, tmp: 
     m = nextHs(c, h, &err)
     if m == nil { return err }
     if m[0] != 20 || h.msgLen != 16 || !c.rEnc { return TLS_ERR_PROTOCOL }
-    local want: [u8; 12]
+    local want: [u8; 12] = [0; 12]
     trHash(&h.th, &th[0])
     finished12(c.hashAlg, &master[0], true, &th[0], &want[0])
     if !ctEq(&want[0], &m[4], 12) { return TLS_ERR_FINISHED }

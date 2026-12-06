@@ -56,7 +56,7 @@ fn blockLen(timeSize: usize, timecnt: usize, typecnt: usize, charcnt: usize, lea
 
 /// Parses a TZif file held in `data[0..n)`. `ok` is false when the magic, the counts or the sizes are inconsistent.
 export fn tzifParse(data: *u8, n: usize) -> TzFile {
-    local f: TzFile
+    local f: TzFile = TzFile { }
     f.data = data
     f.n = n
     if n < 44 { return f }
@@ -126,7 +126,7 @@ export struct PosixFixed {
 
 /// The local time at the instant `t` (seconds since the Unix epoch), per the lookup rules of RFC 8536 section 3.2.
 export fn tzLocalAt(f: *TzFile, t: i64) -> TzLocal {
-    local r: TzLocal
+    local r: TzLocal = TzLocal { }
     if !f.ok { return r }
     local ti: usize = 0
     if f.timeCount > 0 && t >= transitionAt(f, 0) {
@@ -169,7 +169,7 @@ export fn tzLocalAt(f: *TzFile, t: i64) -> TzLocal {
 /// Reads the footer TZ string `data[off..off+len)` (POSIX.1 section 8.3). ok is true only when it names a standard time and no
 /// daylight saving name follows the offset.
 export fn posixFixed(data: *u8, off: usize, len: usize) -> PosixFixed {
-    local r: PosixFixed
+    local r: PosixFixed = PosixFixed { }
     if len == 0 { return r }
     local p: usize = 0
     local name: str = fromParts(&data[off], 0)

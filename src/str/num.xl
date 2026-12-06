@@ -100,7 +100,7 @@ export fn toF64(text: *String, out: *f64) -> bool {
     }
     // The digits themselves, so the exact path keeps every one of them; `significand` is the fast path's 19-digit
     // value and is only consulted while `significant` is under that bound.
-    local digits: [u8; MAX_DIGITS]
+    local digits: [u8; MAX_DIGITS] = [0; MAX_DIGITS]
     local kept: usize = 0
     local significand: u64 = 0
     local significant: usize = 0   // digits, counted without leading zeros

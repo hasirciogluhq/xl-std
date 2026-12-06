@@ -58,9 +58,9 @@ export fn pkceChallengeS256(verifier: str) -> String {
         if !isUnreserved(verifier[i]) { return String() }
         i = i + 1
     }
-    local h: [u8; 32]
+    local h: [u8; 32] = [0; 32]
     if !digest(DIGEST_SHA256, verifier.ptr, verifier.len, &h[0]) { return String() }
-    local enc: [u8; 64]
+    local enc: [u8; 64] = [0; 64]
     local n: usize = base64UrlEncodeRaw(&h[0], 32, &enc[0])
     local out: String = String()
     out.append(fromParts(&enc[0], n))

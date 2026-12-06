@@ -34,7 +34,7 @@ export fn stackPointer() -> usize {
 /// Number of logical CPUs available to the process (>= 1).
 export fn cpuCount() -> i32 {
 #if os == "linux"
-    local mask: [u64; 16]
+    local mask: [u64; 16] = [0; 16]
     local i: i32 = 0
     while i < 16 {
         mask[i as usize] = 0
@@ -56,7 +56,7 @@ export fn cpuCount() -> i32 {
     return n
 #elif os == "macos"
     // sysctl({CTL_HW, HW_NCPU})
-    local mib: [i32; 2]
+    local mib: [i32; 2] = [0; 2]
     mib[0] = 6
     mib[1] = 3
     local count: i32 = 0

@@ -25,7 +25,7 @@ fn rotl(x: u32, n: u32) -> u32 {
 
 /// Compresses one 64-byte block into `h[0..4]`.
 fn block(h: *u32, p: *u8) {
-    local m: [u32; 16]
+    local m: [u32; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         m[i] = (p[i * 4] as u32) | ((p[i * 4 + 1] as u32) << 8) |
@@ -133,7 +133,7 @@ export fn md5Final(s: *Md5, out: *u8) {
 
 /// MD5 of `data[0..n]` into the 16 bytes at `out`.
 export fn md5(data: *u8, n: usize, out: *u8) {
-    local s: Md5
+    local s: Md5 = Md5 { }
     md5Init(&s)
     md5Update(&s, data, n)
     md5Final(&s, out)

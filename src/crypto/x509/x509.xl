@@ -162,7 +162,7 @@ export fn parseTime(t: *Tlv) -> i64 {
 // ---- parsing -----------------------------------------------------------------------------------
 
 export fn sigAlgOf(oid: *Tlv) -> i32 {
-    local rsa: [u8; 8]
+    local rsa: [u8; 8] = [0; 8]
     rsa[0] = 0x2a
     rsa[1] = 0x86
     rsa[2] = 0x48
@@ -179,7 +179,7 @@ export fn sigAlgOf(oid: *Tlv) -> i32 {
         if last == 13 { return SIG_RSA_PKCS1_SHA512 }
         return SIG_NONE
     }
-    local ec: [u8; 7]
+    local ec: [u8; 7] = [0; 7]
     ec[0] = 0x2a
     ec[1] = 0x86
     ec[2] = 0x48
@@ -199,19 +199,19 @@ export fn sigAlgOf(oid: *Tlv) -> i32 {
 
 /// SubjectPublicKeyInfo: the algorithm, and the key bytes.
 export fn parseSpki(c: *Cert, spki: *Tlv) -> bool {
-    local algSeq: Tlv
-    local bits: Tlv
+    local algSeq: Tlv = Tlv { }
+    local bits: Tlv = Tlv { }
     if !derRead(spki.body, spki.len, &algSeq) || algSeq.tag != 0x30 { return false }
     if !derRead(&spki.body[algSeq.total], spki.len - algSeq.total, &bits) || bits.tag != 0x03 { return false }
     if bits.len < 1 || bits.body[0] != 0 { return false }
     local key: *u8 = &bits.body[1]
     local keyLen: usize = bits.len - 1
 
-    local alg: Tlv
+    local alg: Tlv = Tlv { }
     if !derRead(algSeq.body, algSeq.len, &alg) || alg.tag != 0x06 { return false }
 
     // rsaEncryption 1.2.840.113549.1.1.1
-    local rsaOid: [u8; 9]
+    local rsaOid: [u8; 9] = [0; 9]
     rsaOid[0] = 0x2a
     rsaOid[1] = 0x86
     rsaOid[2] = 0x48
@@ -222,9 +222,9 @@ export fn parseSpki(c: *Cert, spki: *Tlv) -> bool {
     rsaOid[7] = 0x01
     rsaOid[8] = 0x01
     if oidIs(&alg, &rsaOid[0], 9) {
-        local seq: Tlv
-        local n: Tlv
-        local e: Tlv
+        local seq: Tlv = Tlv { }
+        local n: Tlv = Tlv { }
+        local e: Tlv = Tlv { }
         if !derRead(key, keyLen, &seq) || seq.tag != 0x30 { return false }
         if !derRead(seq.body, seq.len, &n) || n.tag != 0x02 { return false }
         if !derRead(&seq.body[n.total], seq.len - n.total, &e) || e.tag != 0x02 { return false }
@@ -237,7 +237,7 @@ export fn parseSpki(c: *Cert, spki: *Tlv) -> bool {
     }
 
     // id-ecPublicKey 1.2.840.10045.2.1 with a namedCurve parameter
-    local ecOid: [u8; 7]
+    local ecOid: [u8; 7] = [0; 7]
     ecOid[0] = 0x2a
     ecOid[1] = 0x86
     ecOid[2] = 0x48
@@ -246,9 +246,9 @@ export fn parseSpki(c: *Cert, spki: *Tlv) -> bool {
     ecOid[5] = 0x02
     ecOid[6] = 0x01
     if oidIs(&alg, &ecOid[0], 7) {
-        local curve: Tlv
+        local curve: Tlv = Tlv { }
         if !derRead(&algSeq.body[alg.total], algSeq.len - alg.total, &curve) || curve.tag != 0x06 { return false }
-        local p256: [u8; 8]
+        local p256: [u8; 8] = [0; 8]
         p256[0] = 0x2a
         p256[1] = 0x86
         p256[2] = 0x48
@@ -257,7 +257,7 @@ export fn parseSpki(c: *Cert, spki: *Tlv) -> bool {
         p256[5] = 0x03
         p256[6] = 0x01
         p256[7] = 0x07
-        local p384: [u8; 5]
+        local p384: [u8; 5] = [0; 5]
         p384[0] = 0x2b
         p384[1] = 0x81
         p384[2] = 0x04
@@ -281,13 +281,13 @@ fn parseExtensions(c: *Cert, exts: *Tlv) -> bool {
     // basicConstraints 2.5.29.19, keyUsage 2.5.29.15, subjectAltName 2.5.29.17
     local pos: usize = 0
     while pos < exts.len {
-        local ext: Tlv
+        local ext: Tlv = Tlv { }
         if !derRead(&exts.body[pos], exts.len - pos, &ext) || ext.tag != 0x30 { return false }
         pos = pos + ext.total
-        local oid: Tlv
+        local oid: Tlv = Tlv { }
         if !derRead(ext.body, ext.len, &oid) || oid.tag != 0x06 { return false }
         local at: usize = oid.total
-        local f: Tlv
+        local f: Tlv = Tlv { }
         if !derRead(&ext.body[at], ext.len - at, &f) { return false }
         if f.tag == 0x01 {              // critical BOOLEAN
             at = at + f.total
@@ -299,13 +299,13 @@ fn parseExtensions(c: *Cert, exts: *Tlv) -> bool {
         if oid.len == 3 && oid.body[0] == 0x55 && oid.body[1] == 0x1d {
             local which: u8 = oid.body[2]
             if which == 19 {
-                local bc: Tlv
+                local bc: Tlv = Tlv { }
                 if !derRead(val, vlen, &bc) || bc.tag != 0x30 { return false }
                 c.hasBasic = true
                 c.isCa = false
                 c.pathLen = -1
                 local q: usize = 0
-                local item: Tlv
+                local item: Tlv = Tlv { }
                 if bc.len > 0 && derRead(bc.body, bc.len, &item) && item.tag == 0x01 {
                     c.isCa = item.len == 1 && item.body[0] != 0
                     q = item.total
@@ -314,13 +314,13 @@ fn parseExtensions(c: *Cert, exts: *Tlv) -> bool {
                     c.pathLen = item.body[0] as i32
                 }
             } else if which == 15 {
-                local ku: Tlv
+                local ku: Tlv = Tlv { }
                 if !derRead(val, vlen, &ku) || ku.tag != 0x03 || ku.len < 2 { return false }
                 c.hasKeyUsage = true
                 // bit 5 (keyCertSign) is bit 2 of the first content byte, MSB-first numbering
                 c.keyCertSign = (ku.body[1] & (0x80 >> KU_KEY_CERT_SIGN)) != 0
             } else if which == 17 {
-                local gn: Tlv
+                local gn: Tlv = Tlv { }
                 if !derRead(val, vlen, &gn) || gn.tag != 0x30 { return false }
                 c.san = gn.body
                 c.sanLen = gn.len
@@ -346,23 +346,23 @@ export fn x509Parse(c: *Cert, der: *u8, len: usize) -> bool {
     c.ecPoint = nil
     c.ecPointLen = 0
 
-    local cert: Tlv
+    local cert: Tlv = Tlv { }
     if !derRead(der, len, &cert) || cert.tag != 0x30 || cert.total != len { return false }
-    local tbs: Tlv
+    local tbs: Tlv = Tlv { }
     if !derRead(cert.body, cert.len, &tbs) || tbs.tag != 0x30 { return false }
     c.tbs = cert.body
     c.tbsLen = tbs.total
 
     local at: usize = tbs.total
-    local alg: Tlv
-    local sigBits: Tlv
+    local alg: Tlv = Tlv { }
+    local sigBits: Tlv = Tlv { }
     if !derRead(&cert.body[at], cert.len - at, &alg) || alg.tag != 0x30 { return false }
     at = at + alg.total
     if !derRead(&cert.body[at], cert.len - at, &sigBits) || sigBits.tag != 0x03 { return false }
     if sigBits.len < 1 || sigBits.body[0] != 0 { return false }
     c.sig = &sigBits.body[1]
     c.sigLen = sigBits.len - 1
-    local algOid: Tlv
+    local algOid: Tlv = Tlv { }
     if !derRead(alg.body, alg.len, &algOid) { return false }
     c.sigAlg = sigAlgOf(&algOid)
 
@@ -370,7 +370,7 @@ export fn x509Parse(c: *Cert, der: *u8, len: usize) -> bool {
     local p: *u8 = tbs.body
     local n: usize = tbs.len
     local pos: usize = 0
-    local f: Tlv
+    local f: Tlv = Tlv { }
     if !derRead(&p[pos], n - pos, &f) { return false }
     if f.tag == 0xa0 { pos = pos + f.total }                    // version
     if !derRead(&p[pos], n - pos, &f) || f.tag != 0x02 { return false }
@@ -384,8 +384,8 @@ export fn x509Parse(c: *Cert, der: *u8, len: usize) -> bool {
     if !derRead(&p[pos], n - pos, &f) || f.tag != 0x30 { return false }
     pos = pos + f.total
     local validity: Tlv = f
-    local nb: Tlv
-    local na: Tlv
+    local nb: Tlv = Tlv { }
+    local na: Tlv = Tlv { }
     if !derRead(validity.body, validity.len, &nb) { return false }
     if !derRead(&validity.body[nb.total], validity.len - nb.total, &na) { return false }
     c.notBefore = parseTime(&nb)
@@ -403,7 +403,7 @@ export fn x509Parse(c: *Cert, der: *u8, len: usize) -> bool {
         if !derRead(&p[pos], n - pos, &f) { return false }
         pos = pos + f.total
         if f.tag == 0xa3 {
-            local seq: Tlv
+            local seq: Tlv = Tlv { }
             if !derRead(f.body, f.len, &seq) || seq.tag != 0x30 { return false }
             if !parseExtensions(c, &seq) { return false }
         }
@@ -456,7 +456,7 @@ export fn x509VerifySignature(key: *Cert, alg: i32, msg: *u8, mlen: usize, sig: 
     local h: i32 = hashOf(alg)
     if h == 0 { return false }
     local hl: usize = digestLen(h)
-    local hash: [u8; 64]
+    local hash: [u8; 64] = [0; 64]
     if !digest(h, msg, mlen, &hash[0]) { return false }
 
     if isEcdsa(alg) {
@@ -471,15 +471,15 @@ export fn x509VerifySignature(key: *Cert, alg: i32, msg: *u8, mlen: usize, sig: 
         } else {
             return false
         }
-        local seq: Tlv
-        local r: Tlv
-        local s: Tlv
+        local seq: Tlv = Tlv { }
+        local r: Tlv = Tlv { }
+        local s: Tlv = Tlv { }
         if !derRead(sig, slen, &seq) || seq.tag != 0x30 || seq.total != slen { return false }
         if !derRead(seq.body, seq.len, &r) { return false }
         if !derRead(&seq.body[r.total], seq.len - r.total, &s) { return false }
         if r.total + s.total != seq.len { return false }
-        local rb: [u8; 48]
-        local sb: [u8; 48]
+        local rb: [u8; 48] = [0; 48]
+        local sb: [u8; 48] = [0; 48]
         if !intToFixed(&r, &rb[0], size) || !intToFixed(&s, &sb[0], size) { return false }
         return ecdsaVerify(curve, &key.ecPoint[1], &key.ecPoint[1 + size], &hash[0], hl, &rb[0], &sb[0])
     }
@@ -538,7 +538,7 @@ export fn x509MatchesHost(c: *Cert, host: *u8) -> bool {
     while host[hlen] != 0 { hlen = hlen + 1 }
     local pos: usize = 0
     while pos < c.sanLen {
-        local e: Tlv
+        local e: Tlv = Tlv { }
         if !derRead(&c.san[pos], c.sanLen - pos, &e) { return false }
         pos = pos + e.total
         if e.tag == 0x82 && dnsMatch(e.body, e.len, host, hlen) { return true }

@@ -19,7 +19,7 @@ fn rotr(x: u32, n: u32) -> u32 {
 
 /// Compresses one 64-byte block into `h[0..8]`.
 fn block(h: *u32, p: *u8) {
-    local w: [u32; 64]
+    local w: [u32; 64] = [0; 64]
     local i: usize = 0
     while i < 16 {
         w[i] = ((p[i * 4] as u32) << 24) | ((p[i * 4 + 1] as u32) << 16) |
@@ -139,7 +139,7 @@ export fn sha256Final(s: *Sha256, out: *u8) {
 
 /// SHA-256 of `data[0..n]` into the 32 bytes at `out`.
 export fn sha256(data: *u8, n: usize, out: *u8) {
-    local s: Sha256
+    local s: Sha256 = Sha256 { }
     sha256Init(&s)
     sha256Update(&s, data, n)
     sha256Final(&s, out)
@@ -149,7 +149,7 @@ export fn sha256(data: *u8, n: usize, out: *u8) {
 /// initial value of section 5.3.2 and the digest cut to its first 224 bits.
 /// Test vector: SHA-224("abc") = 23097d22 3405d822 8642a477 bda255b3 2aadbce4 bda0b3f7 e36c9da7.
 export fn sha224(data: *u8, n: usize, out: *u8) {
-    local s: Sha256
+    local s: Sha256 = Sha256 { }
     sha256Init(&s)
     s.h[0] = 0xc1059ed8
     s.h[1] = 0x367cd507
@@ -160,7 +160,7 @@ export fn sha224(data: *u8, n: usize, out: *u8) {
     s.h[6] = 0x64f98fa7
     s.h[7] = 0xbefa4fa4
     sha256Update(&s, data, n)
-    local full: [u8; 32]
+    local full: [u8; 32] = [0; 32]
     sha256Final(&s, &full[0])
     local i: usize = 0
     while i < 28 {

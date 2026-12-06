@@ -82,7 +82,7 @@ impl Transport for NetConn {
 
     fn read(self, into: *String) -> isize {
         if self.fd < 0 { return -1 }
-        local chunk: [u8; READ_CHUNK]
+        local chunk: [u8; READ_CHUNK] = [0; READ_CHUNK]
         local got = self.https ? tlsRead(&self.tls, &chunk[0], READ_CHUNK) : sysRead(self.fd, &chunk[0], READ_CHUNK)
         if got > 0 { into.append(fromParts(&chunk[0], got as usize)) }
         return got

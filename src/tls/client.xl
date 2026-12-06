@@ -162,10 +162,10 @@ fn readServerHello(c: *TlsConn, ch: *ClientHs, body: *u8, blen: usize, sid: *u8,
 }
 
 fn clientHandshake(c: *TlsConn, h: *Hs, ch: *ClientHs, hostLen: usize, min: u16, max: u16) -> i32 {
-    local sid: [u8; 32]
+    local sid: [u8; 32] = [0; 32]
     if !sysRandom(&ch.random[0], 32) || !sysRandom(&sid[0], 32) { return TLS_ERR_ENTROPY }
     if max >= TLS_1_3 && !kexNew(&ch.x, GROUP_X25519) { return TLS_ERR_ENTROPY }
-    local hello: [u8; 768]
+    local hello: [u8; 768] = [0; 768]
     local hn = buildHello(ch, hostLen, &sid[0], min, max, &hello[0])
     trInit(&h.th)
     if !sendHs(c, h, &hello[0], hn) { return TLS_ERR_IO }
@@ -197,13 +197,13 @@ export fn tlsConnectVersions(c: *TlsConn, ip: u32, port: u16, host: *u8, min: u1
     local hostLen: usize = 0
     while host[hostLen] != 0 { hostLen++ }
     if hostLen == 0 || hostLen > 253 { return fail(c, TLS_ERR_PROTOCOL) }
-    local hs: Hs
+    local hs: Hs = Hs { }
     hs.buf = sysMap(HS_BUF) as *u8
     if hs.buf == nil { return fail(c, TLS_ERR_MEMORY) }
     hs.len = 0
     hs.pos = 0
     hs.ccsOk = false
-    local ch: ClientHs
+    local ch: ClientHs = ClientHs { }
     ch.host = host
     r = clientHandshake(c, &hs, &ch, hostLen, min, max)
     sysUnmap(hs.buf as *void, HS_BUF)

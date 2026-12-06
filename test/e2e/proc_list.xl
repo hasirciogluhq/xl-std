@@ -11,7 +11,7 @@ define MAX_PROCS = 512
 
 @entry fn main() -> i32 {
     // ProcInfo holds a 256-byte name, so the table is a stack array of 512 records (about 140 KiB).
-    local table: [ProcInfo; MAX_PROCS]
+    local table: [ProcInfo; MAX_PROCS] = [ProcInfo { }; MAX_PROCS]
     local n: usize = procList(&table[0], MAX_PROCS)
     if n == 0 {
         println("no processes reported (the OS call failed)")

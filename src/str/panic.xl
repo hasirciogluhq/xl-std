@@ -31,7 +31,7 @@ impl PanicText {
 
     /// Appends the decimal digits of `v`.
     fn number(self: *PanicText, v: u64) {
-        local digits: [u8; 20]
+        local digits: [u8; 20] = [0; 20]
         local n: usize = 0
         for local t: u64 = v; n == 0 || t > 0; t /= 10 {
             digits[n] = (t % 10) as u8 + b'0'

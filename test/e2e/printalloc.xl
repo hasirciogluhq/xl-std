@@ -36,7 +36,7 @@ fn check(name: *u8, ok: bool) {
 
 @entry fn main() -> i32 {
     local owned: String = String("owned")
-    local buf: [u8; 8]
+    local buf: [u8; 8] = [0; 8]
 
     local before: i32 = allocs
     print("plain ")

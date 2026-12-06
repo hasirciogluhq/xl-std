@@ -32,13 +32,13 @@ fn fail(what: *u8, text: *u8) {
 
 /// Encodes `input` with `enc`-style call `encName`, checks the text and the decode back to the input.
 fn checkBase64(input: *u8, n: usize, want: *u8) {
-    local out: [u8; 64]
+    local out: [u8; 64] = [0; 64]
     local len: usize = base64Encode(input, n, &out[0])
     out[len] = 0
     if len != base64EncodedLen(n) || !same(&out[0], len, want) {
         fail("base64Encode", &out[0])
     }
-    local back: [u8; 16]
+    local back: [u8; 16] = [0; 16]
     local got: isize = base64Decode(want, strlen(want), &back[0])
     if got != n as isize || (n > 0 && !sameN(&back[0], input, n)) {
         fail("base64Decode", want)
@@ -46,13 +46,13 @@ fn checkBase64(input: *u8, n: usize, want: *u8) {
 }
 
 fn checkBase64Url(input: *u8, n: usize, want: *u8) {
-    local out: [u8; 64]
+    local out: [u8; 64] = [0; 64]
     local len: usize = base64UrlEncode(input, n, &out[0])
     out[len] = 0
     if !same(&out[0], len, want) {
         fail("base64UrlEncode", &out[0])
     }
-    local back: [u8; 16]
+    local back: [u8; 16] = [0; 16]
     local got: isize = base64UrlDecode(want, strlen(want), &back[0])
     if got != n as isize || (n > 0 && !sameN(&back[0], input, n)) {
         fail("base64UrlDecode", want)
@@ -60,7 +60,7 @@ fn checkBase64Url(input: *u8, n: usize, want: *u8) {
 }
 
 fn checkHex(input: *u8, n: usize, lower: *u8, upper: *u8) {
-    local out: [u8; 64]
+    local out: [u8; 64] = [0; 64]
     local len: usize = hexEncode(input, n, &out[0])
     out[len] = 0
     if len != hexEncodedLen(n) || !same(&out[0], len, lower) {
@@ -71,7 +71,7 @@ fn checkHex(input: *u8, n: usize, lower: *u8, upper: *u8) {
     if !same(&out[0], len, upper) {
         fail("base16Encode", &out[0])
     }
-    local back: [u8; 16]
+    local back: [u8; 16] = [0; 16]
     if hexDecode(lower, strlen(lower), &back[0]) != n as isize || (n > 0 && !sameN(&back[0], input, n)) {
         fail("hexDecode", lower)
     }
@@ -88,7 +88,7 @@ fn rejected(what: *u8, got: isize, text: *u8) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "base64 and base16", checks)
     return suiteRun(&s)
@@ -118,7 +118,7 @@ fn checks(t: *T) {
     checkHex(&bin[0], 2, "00ff", "00FF")
 
     // Strict decoders reject what RFC 4648 forbids.
-    local buf: [u8; 16]
+    local buf: [u8; 16] = [0; 16]
     rejected("base64Decode length", base64Decode("Zm9", 3, &buf[0]), "Zm9")
     rejected("base64Decode pad middle", base64Decode("Zm=v", 4, &buf[0]), "Zm=v")
     rejected("base64Decode pad then data", base64Decode("Zg==Zg==", 8, &buf[0]), "Zg==Zg==")

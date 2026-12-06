@@ -239,7 +239,7 @@ fn fractionEnd(s: *String) -> usize {
 /// The `{}` form of a non-zero, non-negative finite `x`: the shortest digit string that parses back to the same bits,
 /// in plain or scientific notation by `PLAIN_MIN_EXP`/`PLAIN_MAX_EXP`.
 fn putShortest(out: *String, x: f64) {
-    local buf: [u8; FLOAT_BUF]
+    local buf: [u8; FLOAT_BUF] = [0; FLOAT_BUF]
     local at: usize = 0
     if putShortestExact(&buf[0], FLOAT_BUF, &at, x) {
         for i in 0..at { out.push(buf[i]) }
@@ -295,14 +295,14 @@ export fn putShortestExact(buf: *u8, cap: usize, at: *usize, x: f64) -> bool {
         digits *= factor
     }
     // The decimal digits of `digits`, most significant first; the value is `digits * 10^min(biased, 0)`.
-    local rev: [u8; 24]
+    local rev: [u8; 24] = [0; 24]
     local len: usize = 0
     for local v: u64 = digits; v > 0; v /= 10 {
         rev[len] = (v % 10) as u8 + b'0'
         len++
     }
     if len > 15 { return false }
-    local text: [u8; 24]
+    local text: [u8; 24] = [0; 24]
     for i in 0..len { text[i] = rev[len - 1 - i] }
     local kept: usize = len
     while kept > 1 && text[kept - 1] == b'0' { kept-- }

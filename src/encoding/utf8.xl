@@ -150,7 +150,7 @@ export fn utf8Count(s: *String) -> i64 {
 /// @ownership `s` is borrowed and grows by at most four bytes.
 /// @cost one grow of at most four bytes.
 export fn utf8PushChar(s: *String, cp: i32) -> usize {
-    local buf: [u8; 4]
+    local buf: [u8; 4] = [0; 4]
     local k: usize = utf8Encode(cp, &buf[0])
     for j in 0..k {
         s.push(buf[j])

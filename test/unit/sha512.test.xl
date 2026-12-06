@@ -39,7 +39,7 @@ fn fail(name: *u8, got: *u8) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "SHA-512 and SHA-384 vectors", checks)
     test(&s, "streaming state", streaming)
@@ -47,8 +47,8 @@ fn fail(name: *u8, got: *u8) {
 }
 
 fn checks(t: *T) {
-    local d: [u8; 64]
-    local hex: [u8; 129]
+    local d: [u8; 64] = [0; 64]
+    local hex: [u8; 129] = [0; 129]
     sha512("abc", 3, &d[0])
     toHex(&d[0], 64, &hex[0])
     if !same(&hex[0], "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f") { fail("sha512 abc", &hex[0]) }
@@ -68,13 +68,13 @@ fn checks(t: *T) {
 // The streaming state, fed in uneven pieces across the 128-byte block edge, matches the one-shot digest; a final in
 // the middle leaves the state running.
 fn streaming(t: *T) {
-    local buf: [u8; 300]
+    local buf: [u8; 300] = [0; 300]
     for i in 0..300 { buf[i] = (i * 7) as u8 }
     local m: *u8 = &buf[0]
     local n: usize = 300
-    local want: [u8; 64]
-    local got: [u8; 64]
-    local s: Sha512
+    local want: [u8; 64] = [0; 64]
+    local got: [u8; 64] = [0; 64]
+    local s: Sha512 = Sha512 { }
     sha512(m, n, &want[0])
     sha512Init(&s)
     sha512Update(&s, m, 5)

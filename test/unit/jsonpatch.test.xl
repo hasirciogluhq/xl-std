@@ -37,7 +37,7 @@ fn merge(name: str, doc: str, p: str, want: str) {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "RFC 6902 and RFC 7396 examples", checks)
     return suiteRun(&s)

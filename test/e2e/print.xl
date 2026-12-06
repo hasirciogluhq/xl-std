@@ -41,7 +41,7 @@ fn check(name: *u8, ok: bool) {
     fprintln(1, "fprintln {}", -1)
     printEndl()
 
-    local buf: [u8; 4]
+    local buf: [u8; 4] = [0; 4]
     local n: usize = snprintf(&buf[0], 4 as usize, "hello")
     check("snprintf returns the full length", n == 5)
     check("snprintf keeps the prefix", buf[0] == 104 && buf[2] == 108)

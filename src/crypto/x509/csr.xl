@@ -22,23 +22,23 @@ export struct Csr {
 
 /// Parses a DER certification request.
 export fn csrParse(der: *u8, len: usize) -> Csr {
-    local c: Csr
+    local c: Csr = Csr { }
     c.key.keyType = KEY_NONE
-    local outer: Tlv
+    local outer: Tlv = Tlv { }
     if !derRead(der, len, &outer) || outer.tag != 0x30 { return c }
     local body: *u8 = outer.body
     local avail: usize = outer.len
-    local info: Tlv
+    local info: Tlv = Tlv { }
     if !derRead(body, avail, &info) || info.tag != 0x30 { return c }
     local off: usize = info.total
     if off > avail { return c }
-    local alg: Tlv
+    local alg: Tlv = Tlv { }
     if !derRead(&body[off], avail - off, &alg) || alg.tag != 0x30 { return c }
-    local oid: Tlv
+    local oid: Tlv = Tlv { }
     if !derRead(alg.body, alg.len, &oid) || oid.tag != 0x06 { return c }
     c.sigAlg = sigAlgOf(&oid)
     off = off + alg.total
-    local sigTlv: Tlv
+    local sigTlv: Tlv = Tlv { }
     if off > avail || !derRead(&body[off], avail - off, &sigTlv) || sigTlv.tag != 0x03 { return c }
     if sigTlv.len < 1 || sigTlv.body[0] != 0 { return c }
     c.sig = &sigTlv.body[1]
@@ -48,15 +48,15 @@ export fn csrParse(der: *u8, len: usize) -> Csr {
     c.infoLen = info.total
     local iBody: *u8 = info.body
     local iLen: usize = info.len
-    local v: Tlv
+    local v: Tlv = Tlv { }
     if !derRead(iBody, iLen, &v) || v.tag != 0x02 || v.len != 1 || v.body[0] != 0 { return c }
     local io: usize = v.total
-    local subj: Tlv
+    local subj: Tlv = Tlv { }
     if io > iLen || !derRead(&iBody[io], iLen - io, &subj) || subj.tag != 0x30 { return c }
     c.subject = &iBody[io]
     c.subjectLen = subj.total
     io = io + subj.total
-    local spki: Tlv
+    local spki: Tlv = Tlv { }
     if io > iLen || !derRead(&iBody[io], iLen - io, &spki) || spki.tag != 0x30 { return c }
     if !parseSpki(&c.key, &spki) { return c }
     c.ok = true

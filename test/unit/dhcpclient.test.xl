@@ -46,7 +46,7 @@ fn serverMsg(kind: u8, xid: u32) -> String {
 }
 
 @entry fn main() -> i32 {
-    local s: Suite
+    local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "DHCPv4 client state machine", checks)
     return suiteRun(&s)

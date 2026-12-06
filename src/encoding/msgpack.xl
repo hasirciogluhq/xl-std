@@ -186,7 +186,7 @@ fn getBe(buf: *u8, at: usize, width: usize) -> u64 {
 
 /// Reads an unsigned integer value at `pos` (positive fixint or uint 8 to 64). `ok` is false for any other value.
 export fn msgpackReadUint(buf: *u8, n: usize, pos: usize) -> MsgpackUint {
-    local r: MsgpackUint
+    local r: MsgpackUint = MsgpackUint { }
     if pos >= n { return r }
     local f: u8 = buf[pos]
     if f < 0x80 {

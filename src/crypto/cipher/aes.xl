@@ -113,8 +113,8 @@ export fn aesKeyExpand(key: *u8, keyLen: usize, rk: *u8) {
 /// Encrypts one 16-byte block: `out[0..16) = AES(rk, rounds, in[0..16))`. `in` and `out` may be the same buffer.
 export fn aesEncrypt(rk: *u8, rounds: usize, in: *u8, out: *u8) {
     ensureTables()
-    local s: [u8; 16]
-    local t: [u8; 16]
+    local s: [u8; 16] = [0; 16]
+    local t: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         s[i] = in[i] ^ rk[i]
@@ -169,8 +169,8 @@ export fn aesEncrypt(rk: *u8, rounds: usize, in: *u8, out: *u8) {
 /// Decrypts one 16-byte block with the inverse cipher (FIPS 197 section 5.3): `out = AESInv(rk, rounds, in)`.
 export fn aesDecrypt(rk: *u8, rounds: usize, in: *u8, out: *u8) {
     ensureTables()
-    local s: [u8; 16]
-    local t: [u8; 16]
+    local s: [u8; 16] = [0; 16]
+    local t: [u8; 16] = [0; 16]
     local i: usize = 0
     while i < 16 {
         s[i] = in[i] ^ rk[rounds * 16 + i]

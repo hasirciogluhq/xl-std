@@ -12,7 +12,7 @@ from "../../mem/mem" import currentAllocator
 export fn hkdfExtractAlg(alg: i32, salt: *u8, slen: usize, ikm: *u8, ilen: usize, prk: *u8) -> bool {
     local hl: usize = digestLen(alg)
     if hl == 0 { return false }
-    local zeros: [u8; 64]
+    local zeros: [u8; 64] = [0; 64]
     local i: usize = 0
     while i < 64 {
         zeros[i] = 0
@@ -30,7 +30,7 @@ export fn hkdfExpandAlg(alg: i32, prk: *u8, info: *u8, ilen: usize, okm: *u8, le
     if hl == 0 || len > 255 * hl { return false }
     local buf: *u8 = currentAllocator.alloc(hl + ilen + 1, 1) as *u8
     if buf == nil { panic("hkdfExpandAlg: out of memory") }
-    local t: [u8; 64]
+    local t: [u8; 64] = [0; 64]
     local tlen: usize = 0
     local done: usize = 0
     local counter: u32 = 1

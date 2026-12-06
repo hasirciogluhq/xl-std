@@ -46,7 +46,7 @@ fn curveOf(t: *Tlv) -> i32 {
 
 /// Reads an INTEGER into `out` without its leading zero bytes; returns its length (0 on error).
 fn readInt(p: *u8, avail: usize, out: *u8, cap: usize, used: *usize) -> usize {
-    local t: Tlv
+    local t: Tlv = Tlv { }
     if !derRead(p, avail, &t) || t.tag != 0x02 { return 0 }
     *used = t.total
     local off: usize = 0
@@ -59,17 +59,17 @@ fn readInt(p: *u8, avail: usize, out: *u8, cap: usize, used: *usize) -> usize {
 
 /// RSAPrivateKey (PKCS#1): SEQUENCE { version, n, e, d, p, q, dp, dq, qinv }.
 fn rsaFromPkcs1(der: *u8, len: usize, k: *PrivKey) -> bool {
-    local seq: Tlv
+    local seq: Tlv = Tlv { }
     if !derRead(der, len, &seq) || seq.tag != 0x30 { return false }
     local p: usize = 0
     local used: usize = 0
-    local ver: [u8; 4]
+    local ver: [u8; 4] = [0; 4]
     if readInt(seq.body, seq.len, &ver[0], 4, &used) == 0 { return false }
     p = used
     local nl: usize = readInt(&seq.body[p], seq.len - p, &k.n[0], 512, &used)
     if nl == 0 { return false }
     p = p + used
-    local e: [u8; 16]
+    local e: [u8; 16] = [0; 16]
     if readInt(&seq.body[p], seq.len - p, &e[0], 16, &used) == 0 { return false }
     p = p + used
     local dl: usize = readInt(&seq.body[p], seq.len - p, &k.d[0], 512, &used)
@@ -83,19 +83,19 @@ fn rsaFromPkcs1(der: *u8, len: usize, k: *PrivKey) -> bool {
 /// ECPrivateKey (SEC1): SEQUENCE { 1, OCTET STRING privateKey, [0] parameters, [1] publicKey }.
 /// `hint` is the curve from a PKCS#8 wrapper, or KEY_NONE.
 fn ecFromSec1(der: *u8, len: usize, hint: i32, k: *PrivKey) -> bool {
-    local seq: Tlv
+    local seq: Tlv = Tlv { }
     if !derRead(der, len, &seq) || seq.tag != 0x30 { return false }
-    local ver: Tlv
+    local ver: Tlv = Tlv { }
     if !derRead(seq.body, seq.len, &ver) || ver.tag != 0x02 { return false }
     local p: usize = ver.total
-    local priv: Tlv
+    local priv: Tlv = Tlv { }
     if !derRead(&seq.body[p], seq.len - p, &priv) || priv.tag != 0x04 { return false }
     p = p + priv.total
     local curve: i32 = hint
     if p < seq.len {
-        local params: Tlv
+        local params: Tlv = Tlv { }
         if derRead(&seq.body[p], seq.len - p, &params) && params.tag == 0xa0 {
-            local oid: Tlv
+            local oid: Tlv = Tlv { }
             if derRead(params.body, params.len, &oid) { curve = curveOf(&oid) }
         }
     }
@@ -120,17 +120,17 @@ fn ecFromSec1(der: *u8, len: usize, hint: i32, k: *PrivKey) -> bool {
 fn fromPkcs8(der: *u8, len: usize, k: *PrivKey) -> bool {
     local rsaOid: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]
     local ecOid: [u8; 7] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]
-    local seq: Tlv
+    local seq: Tlv = Tlv { }
     if !derRead(der, len, &seq) || seq.tag != 0x30 { return false }
-    local ver: Tlv
+    local ver: Tlv = Tlv { }
     if !derRead(seq.body, seq.len, &ver) || ver.tag != 0x02 { return false }
     local p: usize = ver.total
-    local alg: Tlv
+    local alg: Tlv = Tlv { }
     if !derRead(&seq.body[p], seq.len - p, &alg) || alg.tag != 0x30 { return false }
     p = p + alg.total
-    local key: Tlv
+    local key: Tlv = Tlv { }
     if !derRead(&seq.body[p], seq.len - p, &key) || key.tag != 0x04 { return false }
-    local oid: Tlv
+    local oid: Tlv = Tlv { }
     if !derRead(alg.body, alg.len, &oid) || oid.tag != 0x06 { return false }
     if oid.len == 9 && same(oid.body, &rsaOid[0], 9) {
         return rsaFromPkcs1(key.body, key.len, k)
@@ -139,7 +139,7 @@ fn fromPkcs8(der: *u8, len: usize, k: *PrivKey) -> bool {
         local curve: i32 = KEY_NONE
         local q: usize = oid.total
         if q < alg.len {
-            local param: Tlv
+            local param: Tlv = Tlv { }
             if derRead(&alg.body[q], alg.len - q, &param) { curve = curveOf(&param) }
         }
         return ecFromSec1(key.body, key.len, curve, k)
@@ -150,7 +150,7 @@ fn fromPkcs8(der: *u8, len: usize, k: *PrivKey) -> bool {
 /// Parses the first private key in the PEM `text[0..len]`. False when none is found or it is
 /// unsupported (encrypted, Ed25519, other curves).
 export fn privKeyParsePem(text: *u8, len: usize, k: *PrivKey) -> bool {
-    local der: [u8; 4608]
+    local der: [u8; 4608] = [0; 4608]
     k.keyType = KEY_NONE
     local pos: usize = 0
     local n: usize = pemNext(text, len, &pos, "PRIVATE KEY", &der[0], MAX_DER)

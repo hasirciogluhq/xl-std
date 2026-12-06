@@ -187,7 +187,7 @@ fn childMain(spec: *SpawnSpec, report: i32) {
 
 export fn sysSpawn(spec: *SpawnSpec, out: *SysChild) -> i32 {
     *out = SysChild { pid: -1, handle: 0, error: 0 }
-    local report: [i32; 2]
+    local report: [i32; 2] = [0; 2]
     local r: i64 = syscall(SYS_PIPE2, &report[0], O_CLOEXEC)
     if r < 0 {
         out.error = -(r as i32)
@@ -272,7 +272,7 @@ export fn sysIsElevated() -> bool {
 /// Waits until one of the `n` (at most 4) descriptors can be read without blocking, or has reached end-of-file or failed.
 /// Returns its index, -1 on timeout, -2 on error. `timeoutMs` < 0 waits for ever.
 export fn sysPollIn(fds: *i32, n: usize, timeoutMs: i32) -> i32 {
-    local pfd: [i32; 8]       // struct pollfd { int fd; short events; short revents; } per entry
+    local pfd: [i32; 8] = [0; 8]       // struct pollfd { int fd; short events; short revents; } per entry
     for i in 0..n {
         pfd[2 * i] = fds[i]
         pfd[2 * i + 1] = 1    // POLLIN
@@ -446,7 +446,7 @@ export fn sysIsElevated() -> bool {
 
 /// See the Linux body.
 export fn sysPollIn(fds: *i32, n: usize, timeoutMs: i32) -> i32 {
-    local pfd: [i32; 8]
+    local pfd: [i32; 8] = [0; 8]
     for i in 0..n {
         pfd[2 * i] = fds[i]
         pfd[2 * i + 1] = 1    // POLLIN
@@ -526,7 +526,7 @@ fn putArg(out: *u16, at: usize, arg: *u8) -> usize {
     for i in 0..n {
         if arg[i] == b' ' || arg[i] == b'\t' || arg[i] == b'\n' || arg[i] == 11 || arg[i] == b'"' { plain = false }
     }
-    local wide: [u16; 4096]
+    local wide: [u16; 4096] = [0; 4096]
     local w: usize = fromUtf8(arg, n, &wide[0], 4096, false)
     local p: usize = at
     if p + 2 * w + 3 >= COMMAND_CHARS { return 0 }
@@ -611,12 +611,12 @@ fn inheritable(fd: i32, which: i32) -> i64 {
 
 export fn sysSpawn(spec: *SpawnSpec, out: *SysChild) -> i32 {
     *out = SysChild { pid: -1, handle: 0, error: 0 }
-    local cmd: [u16; COMMAND_CHARS]
+    local cmd: [u16; COMMAND_CHARS] = [0; COMMAND_CHARS]
     if !commandLine(spec.argv, &cmd[0]) {
         out.error = 206                                 // ERROR_FILENAME_EXCED_RANGE
         return -1
     }
-    local wcwd: [u16; 1024]
+    local wcwd: [u16; 1024] = [0; 1024]
     local dir: *u16 = nil                               // nil keeps the current directory
     if spec.cwd != nil {
         dir = &wcwd[0]
@@ -637,7 +637,7 @@ export fn sysSpawn(spec: *SpawnSpec, out: *SysChild) -> i32 {
     }
     // The handle list holds each distinct handle once: a duplicate makes CreateProcessW fail with ERROR_INVALID_PARAMETER.
     local std: [i64; 3] = [inheritable(spec.stdin, 0), inheritable(spec.stdout, 1), inheritable(spec.stderr, 2)]
-    local list: [i64; 3]
+    local list: [i64; 3] = [0; 3]
     local count: u32 = 0
     for i in 0..3 {
         local seen: bool = std[i] == 0 || std[i] == -1
@@ -649,13 +649,13 @@ export fn sysSpawn(spec: *SpawnSpec, out: *SysChild) -> i32 {
     }
     // STARTUPINFOEXW (x64): STARTUPINFOW is 104 bytes (cb @0, dwFlags @60, hStdInput @80, hStdOutput @88, hStdError @96), then
     // lpAttributeList @104; 112 bytes in all. https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-startupinfoexw
-    local si: [u64; 14]
+    local si: [u64; 14] = [0; 14]
     si[0] = 112
     si[7] = (STARTF_USESTDHANDLES as u64) << 32
     si[10] = std[0] as u64
     si[11] = std[1] as u64
     si[12] = std[2] as u64
-    local attrs: [u64; 32]                              // the attribute list for one attribute is about 48 bytes
+    local attrs: [u64; 32] = [0; 32]                              // the attribute list for one attribute is about 48 bytes
     local size: usize = 0
     InitializeProcThreadAttributeList(nil, 1, 0, &size)  // fails with ERROR_INSUFFICIENT_BUFFER and reports the size
     local ok: bool = size <= 256 && InitializeProcThreadAttributeList(&attrs[0], 1, 0, &size) != 0
@@ -663,7 +663,7 @@ export fn sysSpawn(spec: *SpawnSpec, out: *SysChild) -> i32 {
     if ok {
         defer DeleteProcThreadAttributeList(&attrs[0])
         si[13] = &attrs[0] as u64
-        local pi: [u64; 3]                              // PROCESS_INFORMATION: hProcess @0, hThread @8, dwProcessId @16
+        local pi: [u64; 3] = [0; 3]                              // PROCESS_INFORMATION: hProcess @0, hThread @8, dwProcessId @16
         if count > 0 && UpdateProcThreadAttribute(&attrs[0], 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &list[0], count * 8, nil, nil) == 0 {
             failed = GetLastError()
         } else if CreateProcessW(nil, &cmd[0], nil, nil, 1, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env,
@@ -727,7 +727,7 @@ export fn sysProcRelease(c: *SysChild) {
 /// The path of the running executable, UTF-8, NUL-terminated, in `buf` (capacity `cap`). Its length, or -1 when it does not fit.
 /// https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-getmodulefilenamew (a full buffer means truncation)
 export fn sysExePath(buf: *u8, cap: usize) -> isize {
-    local wide: [u16; 2048]
+    local wide: [u16; 2048] = [0; 2048]
     local n: u32 = GetModuleFileNameW(0, &wide[0], 2048)
     if n == 0 || n >= 2048 { return -1 }
     local bytes: usize = toUtf8(&wide[0], n as usize, buf, cap, true)
