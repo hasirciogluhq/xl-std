@@ -79,15 +79,8 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
+      # xlc links every executable itself, for every CPU: the runners need no linker.
       - run: .github/scripts/install-xlc.sh
-      # xlc links Mach-O executables with LLVM's `ld64.lld`, which the macOS runners do not have.
-      - name: Linker (macOS)
-        if: runner.os == 'macOS'
-        run: brew install lld
-      # The container legs link the other CPU's executables on the host: only LLVM's `ld.lld` links every CPU.
-      - name: Linker (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld
       - name: Emulation for the foreign-architecture container legs
         if: runner.os == 'Linux'
         uses: docker/setup-qemu-action@v3
