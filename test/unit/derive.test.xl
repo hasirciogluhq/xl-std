@@ -1,0 +1,122 @@
+// std/meta and std/derive: the description of a declaration parsed into records, and the code `equality`,
+// `display` and `hashKey` write for a struct, a class and a generic struct.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq, expectTrue, expectFalse
+from "std" import String
+from "std/meta" import Decl, parseDecl, Source
+from "std/derive" import equality, display, hashKey
+
+@equality @display @hashKey
+struct Point {
+    x: i32
+    y: u8
+    name: str
+    on: bool
+}
+
+@equality @display @hashKey
+class Named {
+    label: String
+    at: Point
+
+    fn init(self, label: str, at: Point) {
+        self.label = String(label)
+        self.at = at
+    }
+}
+
+@equality @display
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+fn parsed(t: *T) {
+    local d = parseDecl("struct Pair\nattr repr c\ngeneric A\ngeneric B\nfield a A\nattr skip\nfield b *u8\nattr rename \"the \\\"b\\\"\" short=2\nmethod get\n")
+    expectTrue(t, d.kind.asStr() == "struct")
+    expectTrue(t, d.name.asStr() == "Pair")
+    expectTrue(t, d.has("repr"))
+    expectFalse(t, d.has("skip"))
+    expectTrue(t, d.typeName().asStr() == "Pair<A, B>")
+    expectTrue(t, d.genericParams().asStr() == "<A, B>")
+    expectEq(t, d.fields.length() as i64, 2)
+    expectTrue(t, d.fields.get(0).has("skip"))
+    expectTrue(t, d.fields.get(1).ty.asStr() == "*u8")
+    local rename = d.fields.get(1).attrs.get(0)
+    expectTrue(t, rename.args.get(0).asStr() == "the \"b\"")
+    expectTrue(t, rename.args.get(1).asStr() == "short=2")
+    expectTrue(t, d.fields.get(1).attrArg("rename", &d.fields.get(1).name).asStr() == "the \"b\"")
+    expectTrue(t, d.methods.get(0).asStr() == "get")
+}
+
+fn parsedFunction(t: *T) {
+    local d = parseDecl("fn f\nparam self\nparam n i32\nreturns bool\n")
+    expectEq(t, d.params.length() as i64, 2)
+    expectTrue(t, d.params.get(0).name.asStr() == "self")
+    expectTrue(t, d.params.get(1).ty.asStr() == "i32")
+    expectTrue(t, d.returns.asStr() == "bool")
+}
+
+fn built(t: *T) {
+    local s = Source()
+    s.open("fn f() {")
+    s.line("return")
+    s.close()
+    local q = String("a\"b\n")
+    s.quoted(&q)
+    expectTrue(t, s.text.asStr() == "fn f() {\n    return\n}\n\"a\\\"b\\n\"")
+}
+
+fn equal(t: *T) {
+    local a = Point { x: -3, y: 7, name: "p", on: true }
+    local b = Point { x: -3, y: 7, name: "p", on: true }
+    local c = Point { x: -3, y: 7, name: "q", on: true }
+    expectTrue(t, a == b)
+    expectFalse(t, a == c)
+    local n = Named("n", a)
+    local m = Named("n", b)
+    local o = Named("o", b)
+    expectTrue(t, n == m)
+    expectFalse(t, n == o)
+    local p = Pair<i32, bool> { a: 1, b: true }
+    local q = Pair<i32, bool> { a: 1, b: true }
+    local r = Pair<i32, bool> { a: 2, b: true }
+    expectTrue(t, p == q)
+    expectFalse(t, p == r)
+}
+
+fn shown(t: *T) {
+    local a = Point { x: -3, y: 7, name: "p", on: true }
+    local out = String()
+    a.display(&out)
+    expectTrue(t, out.asStr() == "Point { x: -3, y: 7, name: p, on: true }")
+    local n = Named("n", a)
+    local o2 = String()
+    n.display(&o2)
+    expectTrue(t, o2.asStr() == "Named { label: n, at: Point { x: -3, y: 7, name: p, on: true } }")
+}
+
+fn hashed(t: *T) {
+    local a = Point { x: -3, y: 7, name: "p", on: true }
+    local b = Point { x: -3, y: 7, name: "p", on: true }
+    local c = Point { x: -3, y: 8, name: "p", on: true }
+    expectTrue(t, a.hashKey(5) == b.hashKey(5))
+    expectTrue(t, a.hashKey(5) != c.hashKey(5))
+    expectTrue(t, a.equalsKey(&b as *void))
+    expectFalse(t, a.equalsKey(&c as *void))
+    local n = Named("n", a)
+    local m = Named("n", b)
+    expectTrue(t, n.hashKey(1) == m.hashKey(1))
+    expectTrue(t, n.equalsKey(&m as *void))
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "parseDecl reads a struct", parsed)
+    test(&s, "parseDecl reads a function", parsedFunction)
+    test(&s, "Source builds indented text", built)
+    test(&s, "@equality compares the fields", equal)
+    test(&s, "@display writes the fields", shown)
+    test(&s, "@hashKey hashes and compares the fields", hashed)
+    return suiteRun(&s)
+}
