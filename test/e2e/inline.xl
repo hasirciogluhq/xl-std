@@ -1,0 +1,30 @@
+// e2e: the inline test runner (std/testing/inline), built with `xlc --test` and run with
+// `--format=json`. Two tests pass and two fail (a failed `assert!`, an index out of bounds); the
+// runner catches each panic, goes on and exits 1. `main` is not the entry of a test build.
+from "std/testing" import assert
+from "std/io" import print
+
+fn add(a: i32, b: i32) -> i32 { return a + b }
+
+@test fn addWorks() {
+    assert!(add(1, 2) == 3)
+}
+
+@test fn addBroken() {
+    assert!(add(2, 2) == 5)
+}
+
+@test fn outOfBounds() {
+    local a: [i32; 3] = [1, 2, 3]
+    local i = 5
+    print(a[i])
+}
+
+@test fn afterFailures() {
+    assert!(add(-1, 1) == 0)
+}
+
+@entry fn main() -> i32 {
+    print("main is not the test entry\n")
+    return 7
+}

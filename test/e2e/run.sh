@@ -209,6 +209,23 @@ if [ "${XLANG_E2E_S3:-}" = 1 ] && wantName s3; then
   fi
 fi
 
+# The inline test runner, native only: built with `--test` when the compiler has it (xlc docs/tests.md),
+# run with `--format=json`; two tests fail, so the exit is 1, and every result line is checked.
+if wantName inline && "$xlc" --help 2>/dev/null | grep -q -- '--test '; then
+  if "$xlang" build "$here/inline.xl" --test -o "$work/inline" 2>"$work/inline.err"; then
+    out=$("$work/inline" --format=json 2>&1); code=$?
+    if [ "$code" = 1 ] && grep -qF '"event":"pass","index":0,"name":"addWorks"' <<<"$out" &&
+      grep -qF '"message":"assertion failed"' <<<"$out" && grep -qF '"name":"outOfBounds"' <<<"$out" &&
+      grep -qF '"event":"done","passed":2,"failed":2' <<<"$out" && ! grep -qF 'main is not' <<<"$out"; then
+      okLine "$host_os/inline"
+    else
+      failLine "$host_os/inline" "exit $code (want 1)" "$out"
+    fi
+  else
+    failLine "$host_os/inline" "build" "$(cat "$work/inline.err")"
+  fi
+fi
+
 for t in "${tests[@]}"; do
   IFS='|' read -r name want text threads win <<<"$t"
   wantName "$name" || continue
