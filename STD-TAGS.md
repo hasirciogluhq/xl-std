@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (55)
+### @contract (59)
 
 ```
 ./collections/arc.xl:19:/// @contract `inner` is non-nil and `inner.strong` counts the live `Arc` handles on it.
@@ -218,8 +218,12 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:86:/// @contract `text` as the nearest `f64`, ties to even. Returns false, and leaves `out` alone, when `text` is not a
 ./str/num.xl:87:/// @contract number in the grammar the file header states, or when it rounds past DBL_MAX; a value under half the
 ./str/num.xl:88:/// @contract smallest subnormal gives a signed zero.
-./sys/sock.xl:351:/// @contract `fd` was created for the version of `ip` (`sysTcpSocket(ip.v6)`).
-./sys/sock.xl:371:/// @contract `fd` was created for the version of `ip`. A listener on `::` takes IPv4 connections too.
+./sys/poll.xl:153:    /// @contract `unwatch` both directions of a watched descriptor before closing it.
+./sys/poll.xl:270:    /// @contract publish the work (into a locked queue, say) before calling, and look for it after every `wait`.
+./sys/sock.xl:401:/// @contract `fd` was created for the version of `ip` (`sysTcpSocket(ip.v6)`).
+./sys/sock.xl:421:/// @contract `fd` was created for the version of `ip`. A listener on `::` takes IPv4 connections too.
+./sys/sock.xl:552:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
+./sys/sock.xl:553:/// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
 ```
 
@@ -311,17 +315,22 @@ which keeps the view in the same commit as the tag it came from.
 ### @errno (2)
 
 ```
-./sys/sock.xl:235:/// @errno a host without IPv6 answers `v6` with `-EAFNOSUPPORT` (97 on Linux, 47 on macOS; WSAEAFNOSUPPORT 10047 on Windows,
-./sys/sock.xl:236:/// @errno reported as -1), so a caller that can use IPv4 falls back on any negative result.
+./sys/sock.xl:284:/// @errno a host without IPv6 answers `v6` with `-EAFNOSUPPORT` (97 on Linux, 47 on macOS; WSAEAFNOSUPPORT 10047 on Windows,
+./sys/sock.xl:285:/// @errno reported as -1), so a caller that can use IPv4 falls back on any negative result.
 ```
 
-### @platform (6)
+### @platform (11)
 
 ```
-./sys/sock.xl:372:/// @platform IPV6_V6ONLY is on by default on Windows, off on macOS, and a sysctl decides on Linux (net.ipv6.bindv6only), so it is
-./sys/sock.xl:373:/// @platform always cleared here (https://learn.microsoft.com/en-us/windows/win32/winsock/dual-stack-sockets).
-./sys/windows.xl:217:/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
-./sys/windows.xl:218:/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
+./sys/poll.xl:154:    /// @platform Linux refuses regular files (they are always ready); Windows watches only sockets.
+./sys/sock.xl:422:/// @platform IPV6_V6ONLY is on by default on Windows, off on macOS, and a sysctl decides on Linux (net.ipv6.bindv6only), so it is
+./sys/sock.xl:423:/// @platform always cleared here (https://learn.microsoft.com/en-us/windows/win32/winsock/dual-stack-sockets).
+./sys/sock.xl:503:/// @platform a connection taken with `sysTcpAccept` inherits the mode of its listener on macOS and Windows and is blocking on
+./sys/sock.xl:504:/// @platform Linux, so set the mode of an accepted connection explicitly.
+./sys/sock.xl:579:/// @platform Windows fails with WSAEMSGSIZE (10040) for a datagram longer than `n`, and with WSAECONNRESET (10054) when an earlier
+./sys/sock.xl:580:/// @platform send reached a closed port; the socket stays usable after both.
+./sys/windows.xl:220:/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
+./sys/windows.xl:221:/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
 ./thread/thread.xl:30:/// @platform on Linux it is the stack itself, with a guard page below it. macOS and Windows make their own guarded stack of the same
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
@@ -513,5 +522,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 310 tag lines.
+Total: 319 tag lines.
 <!-- END COLLECTED TAGS -->

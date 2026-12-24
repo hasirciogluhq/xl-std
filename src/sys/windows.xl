@@ -12,6 +12,8 @@ define CURRENT_PROCESS = -1
 define STATUS_PENDING = 0x103
 define STATUS_END_OF_FILE = 0xC0000011
 define STATUS_PIPE_BROKEN = 0xC000014B
+define STATUS_PIPE_EMPTY = 0xC00000D9    // a read of an empty PIPE_NOWAIT pipe
+define WOULD_BLOCK = -10035              // the negated WSAEWOULDBLOCK, what a socket reports (`sysWouldBlock`)
 
 @library("ntdll") declare fn NtWriteFile(h: i64, event: i64, apc: *void, apcCtx: *void, iosb: *i64, buf: *u8, len: u32, offset: *i64, key: *u32) -> i32
 @library("ntdll") declare fn NtReadFile(h: i64, event: i64, apc: *void, apcCtx: *void, iosb: *i64, buf: *u8, len: u32, offset: *i64, key: *u32) -> i32
@@ -76,6 +78,7 @@ export fn sysRead(fd: i32, buf: *u8, n: usize) -> isize {
     if n > 1073741824 { len = 1073741824 }
     local st: i32 = finish(h, NtReadFile(h, 0, nil, nil, &io[0], buf, len, nil, nil), &io[0])
     if st == (STATUS_END_OF_FILE as i32) || st == (STATUS_PIPE_BROKEN as i32) { return 0 }
+    if st == (STATUS_PIPE_EMPTY as i32) { return WOULD_BLOCK }
     if st < 0 { return -1 }
     return io[1] as isize
 }
