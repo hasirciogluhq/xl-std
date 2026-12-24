@@ -163,15 +163,17 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (72)
+### @contract (75)
 
 ```
 ./collections/arc.xl:19:/// @contract `inner` is non-nil and `inner.strong` counts the live `Arc` handles on it.
 ./collections/binaryheap.xl:9:/// @contract for every `i`, `cmp(parent(i), i) >= 0`, so the greatest element is at index `0`.
+./collections/bitset.xl:9:/// @contract the bits past `size` in the last word are always zero, so counts and comparisons work on whole words.
 ./collections/box.xl:6:/// @contract `ptr` points to one live `T` (or the `Box` was moved out and is never used again).
 ./collections/btreemap.xl:22:/// @contract `entries` is sorted by `cmp` and holds no two keys that compare `0`.
 ./collections/deque.xl:11:/// @contract `len` elements live in the `cap` slots of `slots` starting at `head`, wrapping once.
 ./collections/deque.xl:12:/// @contract `cap` is a power of two or `0`, so the wrap is a mask.
+./collections/graph.xl:29:/// @contract parallel edges and self-loops are allowed.
 ./collections/hash.xl:88:/// @contract every byte of `data` and both key words affect the tag; the same input and key give
 ./collections/hash.xl:89:/// @contract the same tag, and a different key gives an unrelated one.
 ./collections/hash.xl:163:/// @contract a fresh `SipHash13` keyed from OS entropy, so two calls (and so two tables) almost
@@ -207,6 +209,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/sort.xl:242:/// @contract equal elements may change their relative order.
 ./collections/sort.xl:252:/// @contract the two sides are in no particular order.
 ./collections/sort.xl:339:/// @contract an input that is not sorted gives a permutation in no particular order.
+./collections/unionfind.xl:7:/// @contract every element is in exactly one group, and `find` names the group by one of its elements.
 ./collections/vec.xl:233:    /// @contract the relative order of elements that compare equal is kept, so a `sort` after a
 ./collections/vec.xl:234:    /// @contract `sortBy` on another field uses that field as the tiebreak.
 ./collections/vec.xl:246:    /// @contract `cmp` must be a consistent total order; an order that is not transitive leaves the
@@ -240,7 +243,7 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
 ```
 
-### @ownership (93)
+### @ownership (94)
 
 ```
 ./collections/arc.xl:20:/// @ownership dropping the last handle drops the value and frees the block.
@@ -258,6 +261,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/deque.xl:80:    /// @ownership `v` is moved in.
 ./collections/deque.xl:94:    /// @ownership the caller owns the returned element and drops it.
 ./collections/deque.xl:103:    /// @ownership the caller owns the returned element and drops it.
+./collections/graph.xl:86:    /// @ownership the iterator borrows the graph; adding an edge may move the edge it points to.
 ./collections/hash.xl:53:    /// @ownership `data` is borrowed for the call only and is never freed here.
 ./collections/hash.xl:92:/// @ownership `data` is borrowed for the call; it is never NUL-terminated, copied or freed.
 ./collections/hash.xl:129:/// @ownership `s` is borrowed; its bytes are hashed in place.
@@ -361,10 +365,14 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
 
-### @spec (26)
+### @spec (30)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
+./collections/graph.xl:141:    /// @spec Kahn, Topological sorting of large networks, CACM 5(11), 1962.
+./collections/graph.xl:206:    /// @spec Tarjan, Depth-First Search and Linear Graph Algorithms, SIAM J. Comput. 1(2), 1972.
+./collections/graph.xl:267:    /// @spec Dijkstra, A Note on Two Problems in Connexion with Graphs, Numerische Mathematik 1, 1959.
+./collections/graph.xl:293:    /// @spec Kruskal, On the Shortest Spanning Subtree of a Graph, Proc. AMS 7, 1956.
 ./collections/hash.xl:58:// @spec https://www.aumasson.jp/siphash/siphash.pdf section 2.3 for the four initial values.
 ./collections/hash.xl:90:/// @spec https://www.aumasson.jp/siphash/siphash.pdf section 2 for the construction; the test
 ./collections/hash.xl:91:/// @spec suite checks the output against the reference implementation's SipHash-1-3 vectors.
@@ -392,7 +400,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
 ```
 
-### @cost (151)
+### @cost (164)
 
 ```
 ./collections/arc.xl:21:/// @cost `O(1)` clone and drop, one allocation.
@@ -410,6 +418,9 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/binaryheap.xl:82:    /// @cost `O(log n)`.
 ./collections/binaryheap.xl:93:    /// @cost `O(n)` drops.
 ./collections/binaryheap.xl:100:    /// @cost `O(n)` comparisons, cheaper than `n` pushes.
+./collections/bitset.xl:10:/// @cost `size / 8` bytes, whatever the number of elements.
+./collections/bitset.xl:61:    /// @cost one bit count per 64 integers of the range.
+./collections/bitset.xl:132:    /// @cost one step per 64 integers skipped.
 ./collections/box.xl:8:/// @cost `O(1)` to create and to drop, one allocation.
 ./collections/box.xl:28:    /// @cost one allocation on the first `set`; the raw storage is reused after that.
 ./collections/box.xl:37:    /// @cost `O(1)`.
@@ -439,6 +450,15 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/deque.xl:114:    /// @cost `O(1)`.
 ./collections/deque.xl:122:    /// @cost `O(1)`.
 ./collections/deque.xl:130:    /// @cost `O(n)` drops.
+./collections/graph.xl:30:/// @cost four words per edge and two per node, in three arrays.
+./collections/graph.xl:62:    /// @cost amortized `O(1)`.
+./collections/graph.xl:93:    /// @cost `O(nodes + edges)`.
+./collections/graph.xl:113:    /// @cost `O(nodes + edges)`.
+./collections/graph.xl:140:    /// @cost `O(nodes + edges)`.
+./collections/graph.xl:166:    /// @cost `O(nodes + edges)`.
+./collections/graph.xl:205:    /// @cost `O(nodes + edges)`.
+./collections/graph.xl:266:    /// @cost `O(edges log edges)`.
+./collections/graph.xl:292:    /// @cost `O(edges log edges)`.
 ./collections/hash.xl:93:/// @cost one pass over the input with one round per 8-byte block, then three finalization rounds;
 ./collections/hash.xl:94:/// @cost no allocation.
 ./collections/hash.xl:165:/// @cost one entropy read.
@@ -499,6 +519,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/sort.xl:294:/// @cost one counting pass, then one pass per byte in which the values differ (at most 8), and a buffer of `n`
 ./collections/sort.xl:295:/// @cost words.
 ./collections/sort.xl:341:/// @cost at most `a.length() + b.length() - 1` calls to `cmp` and one allocation.
+./collections/unionfind.xl:8:/// @cost two words per element.
 ./collections/vec.xl:101:    /// @cost `O(1)`; `reserve` is called only when the slots are full, so the usual push is one
 ./collections/vec.xl:102:    /// @cost comparison and one write.
 ./collections/vec.xl:236:    /// @cost `n log n` comparisons and one auxiliary buffer of `n` elements; a run of 8 or fewer
@@ -582,5 +603,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 379 tag lines.
+Total: 400 tag lines.
 <!-- END COLLECTED TAGS -->
