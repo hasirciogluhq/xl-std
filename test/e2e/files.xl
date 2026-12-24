@@ -1,7 +1,7 @@
 // files: directories and renames on the real file system (mkdir -p, rename, rm -rf, the current directory, the console check).
 // The work directory is created under the current directory and removed at the end.
-from "std" import String, print, fsWrite, fsExists, fsReadAllString
-from "std/io/files" import makeDir, makeDirAll, removeAll, rename, currentDir, absolute, exists, isDir, isTerminal, enableEscapes
+from "std" import String, print, format, fsWrite, fsExists, fsReadAllString
+from "std/io/files" import listDir, makeDir, makeDirAll, removeAll, rename, currentDir, absolute, exists, isDir, isTerminal, enableEscapes
 
 fn fail(msg: str) -> i32 {
     print("FAIL ")
@@ -34,6 +34,13 @@ fn fail(msg: str) -> i32 {
     local abs: String = absolute(&moved)
     if abs.length() <= moved.length() { return fail("absolute") }
     if !abs.endsWith("xl_files_e2e/a/d/g.txt") { return fail("absolute tail") }
+
+    // A directory larger than one listing buffer is listed completely.
+    for i in 0..300 {
+        local one: String = format("xl_files_e2e/a/b/c/{}", i)
+        if !fsWrite(one.cstr(), "") { return fail("write many") }
+    }
+    if listDir(&deep).length() != 300 { return fail("listDir of 300 files") }
 
     if !removeAll(&root) { return fail("removeAll") }
     if exists(&root) { return fail("removeAll left the root") }
