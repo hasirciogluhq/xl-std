@@ -217,7 +217,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:88:/// @contract smallest subnormal gives a signed zero.
 ```
 
-### @ownership (78)
+### @ownership (80)
 
 ```
 ./collections/arc.xl:20:/// @ownership dropping the last handle drops the value and frees the block.
@@ -279,6 +279,8 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/vec.xl:334:    /// @ownership each removed element is dropped in place, so every element is dropped once.
 ./encoding/utf8.xl:113:/// @ownership `s` is borrowed; nothing is copied.
 ./encoding/utf8.xl:150:/// @ownership `s` is borrowed and grows by at most four bytes.
+./meta/source.xl:68:    /// @ownership the bytes are copied into a `String` that is never freed, so the result stays valid after the
+./meta/source.xl:69:    /// @ownership attribute function returns; call it once, at the end, in compile-time code only.
 ./str/dec.xl:23:/// @ownership owns its digit text; nothing is borrowed.
 ./str/fmt.xl:35:/// @ownership `s` is borrowed for the call only: the writer copies what it keeps and never frees or keeps it.
 ./str/fmt.xl:50:/// @ownership `out` is borrowed and grows; `self` is borrowed for the call.
@@ -484,5 +486,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 291 tag lines.
+Total: 293 tag lines.
 <!-- END COLLECTED TAGS -->
