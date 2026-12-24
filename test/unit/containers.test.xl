@@ -328,6 +328,17 @@ fn sliceChecks(t: *T) {
     sl.dedupSlice<i32>(a[0..8])
     check("dedupSlice keeps the length of a distinct run", a[0] == 1 && a[7] == 9)
     check("Vec<String>.sortBy keeps a custom order", twoOrdered())
+    local runs: [i32; 7] = [1, 1, 2, 3, 3, 3, 1]
+    check("dedupSlice counts the runs", sl.dedupSlice<i32>(runs[0..7]) == 4)
+    check("dedupSlice keeps the first of each run", runs[0] == 1 && runs[1] == 2 && runs[2] == 3 && runs[3] == 1)
+    // A droppable element is swapped in place, so the vector still owns each one exactly once.
+    local names: Vec<String> = Vec<String>()
+    for n in ["b", "b", "a", "a", "c"] { names.push(String(*n)) }
+    sl.reverseSlice<String>(names.asMutSlice())
+    check("reverseSlice<String>", names.get(0).equals("c") && names.get(4).equals("b"))
+    local kept: usize = sl.dedupSlice<String>(names.asMutSlice())
+    names.truncate(kept)
+    check("dedupSlice<String>", kept == 3 && names.get(1).equals("a") && names.get(2).equals("b"))
 }
 
 fn iterChecks(t: *T) {
