@@ -47,24 +47,36 @@ export fn sysUnmap(p: *void, size: usize) {
     syscall(SYS_MUNMAP, p, size)
 }
 
-// No yield call yet: the XNU table read for this work has no `sched_yield` entry, and the number once
-// used here (331) was not verified against `bsd/kern/syscalls.master`. Callers spin instead (see xlang-docs/syscalls/macos-xnu.md).
+// sched_yield(2) and pthread_threadid_np(3) are libSystem functions; XNU has no system call of its own for either.
+@library("System") declare fn sched_yield() -> i32
+@library("System") declare fn pthread_threadid_np(thread: *void, id: *u64) -> i32
+
 export fn sysYield() {
+    sched_yield()
 }
 
 export fn sysThreadId() -> i64 {
-    return 0
+    local id: u64 = 0
+    pthread_threadid_np(nil, &id)        // nil: the calling thread
+    return id as i64
 }
 
-/// macOS has no futex: waiting spins on the scheduler yield (psynch needs mutex/cond structures).
+// The futex of XNU: ulock_wait and ulock_wake, the calls under libc++'s atomic wait and libplatform's locks. Operation
+// UL_COMPARE_AND_WAIT compares 32 bits; a timeout of 0 waits for ever.
+// https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/ulock.h and bsd/kern/syscalls.master
+define SYS_ULOCK_WAIT = 515
+define SYS_ULOCK_WAKE = 516
+define UL_COMPARE_AND_WAIT = 1
+define ULF_WAKE_ALL = 0x100
+
+/// Blocks while `*addr == expected` (may return spuriously).
 export fn sysWait(addr: *u32, expected: u32) {
-    local spins: i32 = 0
-    while __builtin_atomicLoad(addr, MemoryOrder.acquire) == expected && spins < 64 {
-        spins = spins + 1
-    }
+    syscall(SYS_ULOCK_WAIT, UL_COMPARE_AND_WAIT, addr, expected as u64, 0)
 }
 
+/// Wakes one waiter on `addr` when `count` is 1, all of them otherwise.
 export fn sysWake(addr: *u32, count: i32) {
+    syscall(SYS_ULOCK_WAKE, count == 1 ? UL_COMPARE_AND_WAIT : UL_COMPARE_AND_WAIT | ULF_WAKE_ALL, addr, 0)
 }
 
 // ---- threads: libSystem pthreads ------------------------------------------------------------------------
@@ -80,7 +92,8 @@ export fn sysWake(addr: *u32, count: i32) {
 @library("System") declare fn pthread_attr_destroy(attr: *void) -> i32
 @library("System") declare fn pthread_detach(th: u64) -> i32
 
-/// Runs on the new pthread: the user entry, then the exit word is cleared (the join protocol of std/thread).
+/// Runs on the new pthread: the user entry, then the exit word is cleared and its waiters woken (the join protocol of
+/// std/thread; macOS has no CLONE_CHILD_CLEARTID).
 fn threadTrampoline(p: *void) -> *void {
     local words: *usize = p as *usize
     local entry: fn(*void) = words[0] as fn(*void)
@@ -88,6 +101,7 @@ fn threadTrampoline(p: *void) -> *void {
     local ctid: *u32 = words[2] as *u32
     entry(arg)
     __builtin_atomicStore(ctid, 0, MemoryOrder.release)
+    sysWake(ctid, 2)
     return nil
 }
 
