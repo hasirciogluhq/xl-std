@@ -5,6 +5,7 @@ from "../mem/mem" import allocate, free
 from "../mem/memory" import memcpy
 from "../collections/vec" import Vec
 from "str" import fromParts, view, eq, find, findLast, contains, startsWith, endsWith
+from "search" import findFrom
 from "chars" import isSpace, toLower, toUpper
 from "compare" import compare, equalIgnoreCase, globMatch
 from "fmt" import Writer, Display
@@ -324,15 +325,11 @@ export fn split(s: str, sep: str) -> Vec<String> {
     }
     local parts: Vec<String> = Vec<String>()
     local start: usize = 0
-    local i: usize = 0
-    while i + sep.len <= s.len {
-        if eq(view(s, i, sep.len), sep) {
-            parts.push(slice(s, start, i - start))
-            i = i + sep.len
-            start = i
-        } else {
-            i = i + 1
-        }
+    local at: i64 = find(s, sep)
+    while at >= 0 {
+        parts.push(slice(s, start, at as usize - start))
+        start = at as usize + sep.len
+        at = findFrom(s, sep, start)
     }
     parts.push(slice(s, start, s.len - start))
     return parts
@@ -469,16 +466,15 @@ export fn replaceAll(s: str, needle: str, replacement: str) -> String {
         panic("replaceAll: the pattern is empty")
     }
     local out: String = String()
-    local i: usize = 0
-    while i < s.len {
-        if i + needle.len <= s.len && eq(view(s, i, needle.len), needle) {
-            out.append(replacement)
-            i = i + needle.len
-        } else {
-            out.push(s[i])
-            i = i + 1
-        }
+    local start: usize = 0
+    local at: i64 = find(s, needle)
+    while at >= 0 {
+        out.append(view(s, start, at as usize - start))
+        out.append(replacement)
+        start = at as usize + needle.len
+        at = findFrom(s, needle, start)
     }
+    out.append(view(s, start, s.len - start))
     return out
 }
 
