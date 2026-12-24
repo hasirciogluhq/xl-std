@@ -53,13 +53,14 @@ impl<T> HashSet<T> {
         return self.map.remove(k).isSome()
     }
 
-    /// The keys, in slot order (not sorted).
+    /// A copy of the keys, in slot order (not sorted).
+    /// @ownership the set keeps its keys: a key that needs drop is copied with its own `clone`, any other bitwise.
     /// @cost `O(capacity)` to walk the slots, `O(n)` keys copied out.
     fn toVec(self: *HashSet<T>) -> Vec<T> {
         local out: Vec<T> = Vec<T>()
         for kv in self.map {
             local (k, v) = kv
-            out.push(__builtin_read(k))
+            if __builtin_needsDrop<T>() { out.push(k.clone()) } else { out.push(__builtin_read(k)) }
         }
         return out
     }
