@@ -34,6 +34,7 @@ from "../crypto/hash/sha256" import sha256
 from "../str/str" import fromParts
 from "../encoding/hex" import hexEncode
 from "../str/string" import String
+from "../thread/sync" import Once, onceRun
 
 // ---- shared helpers ------------------------------------------------------------------------------
 
@@ -179,18 +180,15 @@ export class UlidGen {
 
 // ---- cuid v1 and v2 ------------------------------------------------------------------------------
 
-/// The per-process cuid state: counter and fingerprint, set on first use.
+/// The per-process cuid state: the counter, and the fingerprint set on first use. Threads share both.
 global cuidCounter: u64
 global cuidFingerprint: [u8; 4]
-global cuidReady: bool
-global cuidSeed: [u8; 64]
-global cuidUsed: usize = 64
+global cuidOnce: Once
 
-fn cuidInit() {
-    if cuidReady { return }
-    cuidReady = true
-    randomBytes(&cuidFingerprint[0], 4)
-    cuidCounter = 0
+/// Sets the fingerprint up and returns the counter of a new id.
+fn cuidNext() -> u64 {
+    onceRun(&cuidOnce, fn() { randomBytes(&cuidFingerprint[0], 4) })
+    return __builtin_atomicAdd(&cuidCounter, 1, MemoryOrder.relaxed)
 }
 
 /// Writes `width` base36 characters of `value` (left-padded with '0') at `out`.
@@ -207,12 +205,13 @@ fn base36Pad(value: u64, width: usize, out: *u8) {
 /// A cuid v1 for `unixMillis`: 25 characters, starting with 'c'. Counter and fingerprint are per process; the
 /// fingerprint is 4 random base36 characters instead of the reference's host hash (no hostname without OS calls).
 export fn cuidV1(unixMillis: u64) -> String {
-    cuidInit()
+    local counter = cuidNext() % (CUID_COUNTER_MOD as u64)
+    local seed: [u8; 64] = [0; 64]
+    local used: usize = 64
     local text: [u8; 25] = [0; 25]
     text[0] = 99                           // 'c'
     base36Pad(unixMillis, 8, &text[1])
-    base36Pad(cuidCounter, 4, &text[9])
-    cuidCounter = (cuidCounter + 1) % (CUID_COUNTER_MOD as u64)
+    base36Pad(counter, 4, &text[9])
     local k: usize = 0
     while k < 4 {
         text[13 + k] = BASE36[(cuidFingerprint[k] % 36) as usize]
@@ -220,7 +219,7 @@ export fn cuidV1(unixMillis: u64) -> String {
     }
     k = 0
     while k < 8 {
-        text[17 + k] = BASE36[randomBelow(36, &cuidSeed[0], &cuidUsed) as usize]
+        text[17 + k] = BASE36[randomBelow(36, &seed[0], &used) as usize]
         k = k + 1
     }
     local out: String = String()
@@ -231,11 +230,12 @@ export fn cuidV1(unixMillis: u64) -> String {
 /// A cuid v2 of 24 characters (the reference default): a random lowercase letter, then 23 base36 digits of the
 /// SHA-256 of (milliseconds, counter, fingerprint, 16 random bytes). See the file header for the deviation.
 export fn cuidV2(unixMillis: u64) -> String {
-    cuidInit()
+    local counter = cuidNext()
+    local seed: [u8; 64] = [0; 64]
+    local used: usize = 64
     local input: [u8; 8 + 8 + 4 + 16] = [0; 8 + 8 + 4 + 16]
     putBE(&input[0], unixMillis, 8)
-    putBE(&input[8], cuidCounter, 8)
-    cuidCounter = cuidCounter + 1
+    putBE(&input[8], counter, 8)
     local k: usize = 0
     while k < 4 {
         input[16 + k] = cuidFingerprint[k]
@@ -245,7 +245,7 @@ export fn cuidV2(unixMillis: u64) -> String {
     local digest: [u8; 32] = [0; 32]
     sha256(&input[0], 36, &digest[0])
     local text: [u8; 24] = [0; 24]
-    text[0] = (97 + randomBelow(26, &cuidSeed[0], &cuidUsed)) as u8
+    text[0] = (97 + randomBelow(26, &seed[0], &used)) as u8
     toDigits(&digest[0], 32, 36, BASE36, &text[1], 23)
     local out: String = String()
     out.append(fromParts(&text[0], 24))

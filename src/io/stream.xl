@@ -7,6 +7,7 @@ from "../sys" import sysRead, sysWrite, sysClose
 from "../str/str" import fromParts
 from "../str/string" import String
 from "../collections/option" import Option
+from "../thread/sync" import Once, onceRun
 
 define CHUNK = 4096
 
@@ -93,11 +94,10 @@ export class Stream {
 
 // The shared stream of standard input, made on first use and never freed (fd 0 is not owned).
 global stdinShared: *Stream = nil
+global stdinOnce: Once
 
 /// Standard input, shared by every caller.
 export fn stdin() -> *Stream {
-    if stdinShared == nil {
-        stdinShared = new Stream(0, false)
-    }
+    onceRun(&stdinOnce, fn() { stdinShared = new Stream(0, false) })
     return stdinShared
 }

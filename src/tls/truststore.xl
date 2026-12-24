@@ -17,6 +17,7 @@ from "../str/string" import String
 from "../collections/option" import Option
 from "../io/fs" import fsSize, fsReadAll
 from "../sys" import sysMap
+from "../thread/sync" import Mutex, mutexLock, mutexUnlock
 
 export define TRUST_OK = 0
 export define TRUST_NO_ROOTS = 1
@@ -33,6 +34,7 @@ global bundle: *u8
 global bundleCap: usize
 global bundleLen: usize
 global bundleTried: bool
+global bundleLock: Mutex
 global bundleOverride: *u8
 /// The bundle is a PEM text (false) or a list of `[u32 length, DER bytes]` records (true, Windows).
 global bundleDer: bool
@@ -126,9 +128,15 @@ fn loadFile(path: *u8) -> bool {
     return true
 }
 
+/// Loads the bundle on first use. Several threads can verify at once: one loads, the others wait for it.
 fn load() {
-    if bundleTried { return }
+    mutexLock(&bundleLock)
+    if !bundleTried { loadBundle() }
     bundleTried = true
+    mutexUnlock(&bundleLock)
+}
+
+fn loadBundle() {
     if bundleOverride != nil {
         loadFile(bundleOverride)
         return
