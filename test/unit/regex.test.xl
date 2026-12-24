@@ -1,0 +1,269 @@
+// std/regex. The match table gives, for a pattern and a text, the leftmost match with its groups as "start-end" pairs ("?" for a group
+// that took no part), or "none"; the expected values are those of Perl, Python and Go, which agree on all of them.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEqStr, expectTrue, expectEq
+from "std" import String, Vec, Option, Result, Regex, Captures, RegexError, RegexErrorKind, regexCompile, regexEscape, regexErrorText
+from "std" import format, join
+
+/// The groups of the first match of `pattern` in `text`, as in the table above.
+fn show(pattern: str, text: str) -> String {
+    local s = String(text)
+    switch regexCompile(&String(pattern)) {
+        case Result.Ok(re) {
+            local whole = re.captures(&s)
+            // The three questions run with different slots; they must agree.
+            if re.isMatch(&s) != whole.isSome() || re.find(&s).isSome() != whole.isSome() { return String("inconsistent") }
+            switch whole {
+                case Option.Some(c) {
+                    local parts = Vec<String>()
+                    for i in 0 as usize..c.length() {
+                        switch c.group(i) {
+                            case Option.Some(m) { parts.push(format("{}-{}", m.start as u64, m.end as u64)) }
+                            case Option.None { parts.push(String("?")) }
+                        }
+                    }
+                    return join(&parts, " ")
+                }
+                case Option.None { return String("none") }
+            }
+        }
+        case Result.Err(e) { return format("{} at {}", regexErrorText(e.kind).asStr(), e.at as u64) }
+    }
+    return String()
+}
+
+fn compiled(pattern: str) -> Regex {
+    return regexCompile(&String(pattern)).unwrap()
+}
+
+struct Row {
+    pattern: str
+    text: str
+    want: str
+}
+
+fn table(t: *T, rows: []Row) {
+    for r in rows {
+        local got = show(r.pattern, r.text)
+        if !got.equals(r.want) { expectEqStr(t, format("{} on {}: {}", r.pattern, r.text, got.asStr()).asStr(), r.want) }
+    }
+}
+
+fn basics(t: *T) {
+    local rows = [
+        Row { pattern: "", text: "", want: "0-0" },
+        Row { pattern: "", text: "abc", want: "0-0" },
+        Row { pattern: "abc", text: "xxabcabc", want: "2-5" },
+        Row { pattern: "abc", text: "ababd", want: "none" },
+        Row { pattern: "a.c", text: "a\nc abc", want: "4-7" },
+        Row { pattern: "(?s)a.c", text: "a\nc", want: "0-3" },
+        Row { pattern: "a|ab", text: "ab", want: "0-1" },
+        Row { pattern: "ab|a", text: "ab", want: "0-2" },
+        Row { pattern: "a||b", text: "b", want: "0-0" },
+        Row { pattern: "(a)|(b)", text: "b", want: "0-1 ? 0-1" },
+        Row { pattern: "(a+)(b+)", text: "xaabbb", want: "1-6 1-3 3-6" },
+        Row { pattern: "(?:a|b)+c", text: "zabac", want: "1-5" },
+        Row { pattern: "x*", text: "aaa", want: "0-0" },
+        Row { pattern: "a{,2}", text: "a{,2}", want: "0-5" },
+        Row { pattern: "a{", text: "a{", want: "0-2" },
+        Row { pattern: "\\x41\\x{1F600}", text: "A\xf0\x9f\x98\x80", want: "0-5" },
+        Row { pattern: "\\.\\$\\\\", text: "a.$\\", want: "1-4" },
+        Row { pattern: "\\t\\n", text: "x\t\n", want: "1-3" }
+    ]
+    table(t, rows[0..rows.len])
+}
+
+fn quantifiers(t: *T) {
+    local rows = [
+        Row { pattern: "a*", text: "aaab", want: "0-3" },
+        Row { pattern: "a*?", text: "aaab", want: "0-0" },
+        Row { pattern: "a+?", text: "aaab", want: "0-1" },
+        Row { pattern: "a+?b", text: "aaab", want: "0-4" },
+        Row { pattern: "a??b", text: "ab", want: "0-2" },
+        Row { pattern: "<.+>", text: "<a><b>", want: "0-6" },
+        Row { pattern: "<.+?>", text: "<a><b>", want: "0-3" },
+        Row { pattern: "a{2}", text: "aaaaa", want: "0-2" },
+        Row { pattern: "a{2,}", text: "aaaaa", want: "0-5" },
+        Row { pattern: "a{2,3}", text: "aaaaa", want: "0-3" },
+        Row { pattern: "a{2,3}?", text: "aaaaa", want: "0-2" },
+        Row { pattern: "a{0}b", text: "ab", want: "1-2" },
+        Row { pattern: "(ab){2}", text: "ababab", want: "0-4 2-4" },
+        Row { pattern: "(a|(b))+", text: "ba", want: "0-2 1-2 0-1" },
+        Row { pattern: "(a*)*", text: "b", want: "0-0 0-0" },
+        Row { pattern: "(a*)+", text: "b", want: "0-0 0-0" },
+        Row { pattern: "(\\w*?)+\\B", text: "1b1Ab", want: "0-1 0-1" },
+        Row { pattern: "(?:|a)*", text: "aaa", want: "0-0" },
+        Row { pattern: "(?:|a)+", text: "aaa", want: "0-0" },
+        Row { pattern: "^(?:a?){3}a{3}$", text: "aaa", want: "0-3" }
+    ]
+    table(t, rows[0..rows.len])
+}
+
+fn classes(t: *T) {
+    local rows = [
+        Row { pattern: "[b-d]+", text: "abcde", want: "1-4" },
+        Row { pattern: "[^b-d]+", text: "bcaed", want: "2-4" },
+        Row { pattern: "[]a]+", text: "x]a]", want: "1-4" },
+        Row { pattern: "[^]a]", text: "]ab", want: "2-3" },
+        Row { pattern: "[a-]+", text: "x-a-", want: "1-4" },
+        Row { pattern: "[\\]\\-]+", text: "a]-", want: "1-3" },
+        Row { pattern: "\\d+\\s\\w+", text: "x 42 a_1!", want: "2-8" },
+        Row { pattern: "\\D+", text: "12ab3", want: "2-4" },
+        Row { pattern: "[\\d.]+", text: "v1.25b", want: "1-5" },
+        Row { pattern: "[^\\W\\d]+", text: "12ab_3", want: "2-5" },
+        Row { pattern: "[[:alpha:]]+", text: "12ab3", want: "2-4" },
+        Row { pattern: "[[:^digit:]x]+", text: "12ab3", want: "2-4" },
+        Row { pattern: "[\xc3\xa0-\xc3\xbf]+", text: "caf\xc3\xa9\xc3\xa8s", want: "3-7" },
+        Row { pattern: "[^a]", text: "a\xe2\x82\xac", want: "1-4" },
+        Row { pattern: "a.b", text: "a\xe2\x82\xacb", want: "0-5" },
+        Row { pattern: "a.b", text: "a\xffb", want: "0-3" }
+    ]
+    table(t, rows[0..rows.len])
+}
+
+fn positions(t: *T) {
+    local rows = [
+        Row { pattern: "^b", text: "ab", want: "none" },
+        Row { pattern: "a$", text: "ab a", want: "3-4" },
+        Row { pattern: "^b$", text: "a\nb\nc", want: "none" },
+        Row { pattern: "(?m)^b$", text: "a\nb\nc", want: "2-3" },
+        Row { pattern: "(?m)\\Ab", text: "a\nb", want: "none" },
+        Row { pattern: "a$", text: "a\n", want: "none" },
+        Row { pattern: "\\bfoo\\b", text: "food foo", want: "5-8" },
+        Row { pattern: "\\Boo", text: "oo foo", want: "4-6" },
+        Row { pattern: "$^", text: "", want: "0-0" },
+        Row { pattern: "(?:^a|b)c", text: "xac bc", want: "4-6" },
+        Row { pattern: "^*a", text: "ba", want: "1-2" }
+    ]
+    table(t, rows[0..rows.len])
+}
+
+fn flags(t: *T) {
+    local rows = [
+        Row { pattern: "(?i)HeLLo", text: "say hEllO", want: "4-9" },
+        Row { pattern: "(?i)[a-c]+", text: "xABCd", want: "1-4" },
+        Row { pattern: "(?i)[^a]", text: "Ab", want: "1-2" },
+        Row { pattern: "(?i:a)b", text: "aB Ab", want: "3-5" },
+        Row { pattern: "a(?i)b|c", text: "C", want: "0-1" },
+        Row { pattern: "(a(?i)b)c", text: "aBC aBc", want: "4-7 4-6" },
+        Row { pattern: "(?i)a(?-i)b", text: "AB Ab", want: "3-5" },
+        Row { pattern: "(?ms)^.b", text: "x\na\nb", want: "none" }
+    ]
+    table(t, rows[0..rows.len])
+}
+
+fn errors(t: *T) {
+    local rows = [
+        Row { pattern: "a(b", text: "", want: "unbalanced parenthesis at 1" },
+        Row { pattern: "ab)", text: "", want: "unbalanced parenthesis at 2" },
+        Row { pattern: "[a", text: "", want: "unterminated or invalid character class at 0" },
+        Row { pattern: "[[:nope:]]", text: "", want: "unterminated or invalid character class at 1" },
+        Row { pattern: "[z-a]", text: "", want: "character range out of order at 1" },
+        Row { pattern: "\\", text: "", want: "invalid escape at 0" },
+        Row { pattern: "a\\q", text: "", want: "invalid escape at 1" },
+        Row { pattern: "\\x{110000}", text: "", want: "invalid escape at 0" },
+        Row { pattern: "*a", text: "", want: "quantifier with nothing to repeat at 0" },
+        Row { pattern: "a**", text: "", want: "quantifier with nothing to repeat at 2" },
+        Row { pattern: "(|+)", text: "", want: "quantifier with nothing to repeat at 2" },
+        Row { pattern: "a{3,2}", text: "", want: "invalid repeat count (at most 1000) at 1" },
+        Row { pattern: "a{1001}", text: "", want: "invalid repeat count (at most 1000) at 1" },
+        Row { pattern: "(?P<n>a)(?P<n>b)", text: "", want: "invalid group flags or name at 8" },
+        Row { pattern: "(?P<1>a)", text: "", want: "invalid group flags or name at 0" },
+        Row { pattern: "(?q)", text: "", want: "invalid group flags or name at 0" },
+        Row { pattern: "(a)\\1", text: "", want: "back-references, look-around and Unicode properties are not supported at 3" },
+        Row { pattern: "a(?=b)", text: "", want: "back-references, look-around and Unicode properties are not supported at 1" },
+        Row { pattern: "((a{1000}){1000}){1000}", text: "", want: "the pattern is too large at 0" },
+        Row { pattern: "(((?:){1000}){1000}){1000}", text: "", want: "the pattern is too large at 0" },
+        Row { pattern: "a\xff", text: "", want: "the pattern is not valid UTF-8 at 0" }
+    ]
+    table(t, rows[0..rows.len])
+    expectEqStr(t, show(String("(").repeat(5000).asStr(), "").asStr(), "the pattern is too large at 200")
+}
+
+/// The matches of `pattern` in `text`, joined by `|`.
+fn all(pattern: str, text: str) -> String {
+    local s = String(text)
+    local parts = Vec<String>()
+    for m in &compiled(pattern).findAll(&s) { parts.push(m.text(&s)) }
+    return join(&parts, "|")
+}
+
+fn pieces(pattern: str, text: str) -> String {
+    return join(&compiled(pattern).split(&String(text)), "|")
+}
+
+fn replaced(pattern: str, text: str, template: str) -> String {
+    return compiled(pattern).replaceAll(&String(text), &String(template))
+}
+
+fn iteration(t: *T) {
+    expectEqStr(t, all("\\d+", "a1b22c333").asStr(), "1|22|333")
+    expectEqStr(t, all("a*", "baac").asStr(), "|aa|")
+    expectEq(t, compiled("").findAll(&String("\xe2\x82\xacb")).length() as i64, 3)          // never inside a character
+    expectEqStr(t, all("^a", "aaa").asStr(), "a")
+    expectEqStr(t, all("\\bw", "ww w").asStr(), "w|w")
+    expectEqStr(t, pieces(",\\s*", "a, b,c,").asStr(), "a|b|c|")
+    expectEqStr(t, pieces("", "abc").asStr(), "a|b|c")
+    expectEqStr(t, pieces("x", "").asStr(), "")
+    expectTrue(t, compiled("b").findFrom(&String("abab"), 2).unwrap().start == 3)
+    expectTrue(t, compiled("^").findFrom(&String("ab"), 1).isNone())
+    expectTrue(t, compiled("a").findFrom(&String("a"), 2).isNone())
+}
+
+fn replacing(t: *T) {
+    expectEqStr(t, replaced("a(x*)b", "-ab-axxb-", "T").asStr(), "-T-T-")
+    expectEqStr(t, replaced("a(x*)b", "-ab-axxb-", "$1").asStr(), "--xx-")
+    expectEqStr(t, replaced("a(x*)b", "-ab-axxb-", "$1W").asStr(), "---")
+    expectEqStr(t, replaced("a(x*)b", "-ab-axxb-", "${1}W").asStr(), "-W-xxW-")
+    expectEqStr(t, replaced("(?P<k>\\w+)=(?<v>\\w+)", "a=1 b=2", "$v=${k}").asStr(), "1=a 2=b")
+    expectEqStr(t, replaced("a", "ab", "$$ $ ${ $9 $0$").asStr(), "$ $ ${  a$b")
+    expectEqStr(t, replaced("", "ab", "-").asStr(), "-a-b-")
+    expectEqStr(t, compiled("b+").replace(&String("abbcb"), &String("<$0>")).asStr(), "a<bb>cb")
+    local text = String("3 apples, 12 pears")
+    local digits = 0
+    local out = compiled("\\d+").replaceWith(&text, |c: *Captures| {
+        digits += c.text(&text, 0).length() as i32
+        return c.text(&text, 0).repeat(2)
+    })
+    expectEqStr(t, out.asStr(), "33 apples, 1212 pears")
+    expectEq(t, digits as i64, 3)
+}
+
+fn groups(t: *T) {
+    local re = compiled("(?P<year>\\d{4})-(\\d\\d)")
+    local text = String("on 2026-12")
+    local c = re.captures(&text).unwrap()
+    expectEq(t, re.groupCount() as i64, 3)
+    expectEq(t, re.groupIndex(&String("year")).unwrap() as i64, 1)
+    expectTrue(t, re.groupIndex(&String("month")).isNone() && re.groupIndex(&String()).isNone())
+    expectEqStr(t, c.text(&text, 1).asStr(), "2026")
+    expectEqStr(t, c.text(&text, 9).asStr(), "")
+    expectEq(t, re.capturesAll(&String("2026-12 2027-01")).length() as i64, 2)
+    expectEqStr(t, re.pattern().asStr(), "(?P<year>\\d{4})-(\\d\\d)")
+    local raw = String("a.b*[c]{1}(^$|\\)+?")
+    local own = regexCompile(&regexEscape(&raw)).unwrap()
+    expectTrue(t, own.find(&raw).unwrap().length() == raw.length())
+}
+
+/// Patterns that take a backtracking engine exponential time.
+fn linear(t: *T) {
+    local many = String("a").repeat(20000)
+    expectTrue(t, !compiled("(a*)*$b").isMatch(&many))
+    expectTrue(t, !compiled("(a|a)*b").isMatch(&many))
+    expectTrue(t, compiled("^(?:a?){100}a{100}$").isMatch(&String("a").repeat(100)))
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "literals and alternation", basics)
+    test(&s, "quantifiers", quantifiers)
+    test(&s, "classes", classes)
+    test(&s, "positions", positions)
+    test(&s, "flags", flags)
+    test(&s, "errors", errors)
+    test(&s, "iteration and split", iteration)
+    test(&s, "replacing", replacing)
+    test(&s, "groups", groups)
+    test(&s, "linear time", linear)
+    return suiteRun(&s)
+}
