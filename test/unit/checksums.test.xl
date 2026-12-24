@@ -1,9 +1,13 @@
 // std/checksum known-answer tests: the CRC-32 and CRC-32C check value of "123456789" (the value every CRC
 // catalogue lists), the Adler-32 example from Wikipedia's Adler-32 article, FNV reference values for "a"
-// (Fowler, Noll, Vo draft), and incremental use.
+// (Fowler, Noll, Vo draft), and incremental use. The values of the long input come from zlib, the xxHash reference
+// library and a bit-at-a-time CRC.
 from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq
-from "std/checksum" import crc32, crc32c, crc32Update, crc32cUpdate, adler32, adler32Update, fnv1a32, fnv1_32, fnv1a64
-from "std" import print
+from "std/checksum" import crc32, crc32c, crc32Update, crc32cUpdate, adler32, adler32Update, fnv1a32, fnv1_32, fnv1a64,
+    crc64, crc64Update, xxh64
+from "std" import print, Vec
+
+define LONG = 20000
 
 global failures: i32 = 0
 
@@ -20,6 +24,7 @@ fn check(ok: bool, what: *u8) {
     local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "check values", checks)
+    test(&s, "long inputs", longInputs)
     return suiteRun(&s)
 }
 
@@ -43,5 +48,38 @@ fn checks(t: *T) {
     check(fnv1a32(a, 0) == 0x811C9DC5, "fnv1a32 empty is the offset basis")
     check(fnv1a64(a, 1) == 0xAF63DC4C8601EC8C, "fnv1a64 'a'")
 
+    expectEq(t, failures as i64, 0)
+}
+
+fn longInputs(t: *T) {
+    failures = 0
+    local d: Vec<u8> = Vec<u8>()
+    for i in 0..LONG { d.push(((i * 7 + i / 256) & 255) as u8) }
+    local p: *u8 = d.first()
+    check(crc32(p, LONG) == 0xca2cd333, "crc32 of 20000 bytes")
+    check(crc32c(p, LONG) == 0xd668dcd3, "crc32c of 20000 bytes")
+    check(crc64(p, LONG) == 0xb8c6fb627c00f0dc, "crc64 of 20000 bytes")
+    check(crc64("123456789", 9) == 0x995dc9bbdf1939fa, "crc64 check value")
+    // Every split, so the eight-byte steps start at every offset and end with every tail length.
+    for cut in 0..40 {
+        local k: usize = cut as usize
+        check(crc32Update(crc32(p, k), &p[k], 100 - k) == crc32(p, 100), "crc32 split")
+        check(crc64Update(crc64(p, k), &p[k], 100 - k) == crc64(p, 100), "crc64 split")
+    }
+    // All ones is the input that brings the Adler sums closest to overflow.
+    for x in d { *x = 255 }
+    check(adler32(p, LONG) == 0x9f51d664, "adler32 of 20000 bytes 0xff")
+
+    for x, i in d { *x = ((i * 7 + i / 256) & 255) as u8 }
+    local cases: [(usize, u64, u64); 7] = [
+        (0, 0xef46db3751d8e999, 0xac75fda2929b17ef), (1, 0xe934a84adb052768, 0x5014607643a9b4c3),
+        (14, 0x8b3c6f96512c86a1, 0x10370eadb9f796db), (31, 0x0f187c62b1e722b7, 0xa2ba2580312f0f94),
+        (32, 0x91b0cb0931a8c629, 0xba4945101354e701), (100, 0x8e2272c08247d5db, 0xac47104ac97e0bd1),
+        (222, 0x5772227269f0e2d8, 0xceda0b56db0e8e60),
+    ]
+    for c in cases {
+        check(xxh64(p, c.0, 0) == c.1, "xxh64 with seed 0")
+        check(xxh64(p, c.0, 2654435761) == c.2, "xxh64 with a seed")
+    }
     expectEq(t, failures as i64, 0)
 }
