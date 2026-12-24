@@ -11,6 +11,7 @@ from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montP
 from "../../math/bigint" import bigintAdd, bigintMul, bigintDivMod, bigintSub
 from "../hash/sha3" import shake256
 from "../../mem/mem" import currentAllocator
+from "../../thread/sync" import Once, onceRun
 
 // Constants, big-endian hex (57 bytes for the field; 56 digits per 448-bit value).
 define ED448_P = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
@@ -30,7 +31,7 @@ export struct Ed448Point {
 }
 
 global ed448F: Mont          // GF(p)
-global ed448Ready: bool
+global ed448Once: Once
 global ed448D: [u32; 14]    // d, Montgomery form
 global ed448Base: Ed448Point // B, Montgomery form
 global ed448L: [u32; 14]    // L as plain limbs (for the integer reductions)
@@ -100,8 +101,10 @@ fn feIsZero(a: *u32) -> bool {
 }
 
 fn edInit() {
-    if ed448Ready { return }
-    ed448Ready = true
+    onceRun(&ed448Once, edConstants)
+}
+
+fn edConstants() {
     local p: [u32; 14] = [0; 14]
     hexToLimbs(ED448_P, &p[0], 14)
     montInit(&ed448F, &p[0], 14)

@@ -5,10 +5,11 @@
 // The state is 16 bytes in column-major order (byte index = 4 * column + row).
 // Round count: 10, 12 or 14 for 16-, 24- and 32-byte keys. The round keys are 16 * (rounds + 1) bytes.
 // Table lookups depend on the data, so this implementation is not constant-time.
+from "../../thread/sync" import Once, onceRun
 
 global aesSbox: [u8; 256]
 global aesInvSbox: [u8; 256]
-global aesSboxReady: bool
+global aesTables: Once
 
 fn rotl8(x: u8, n: u8) -> u8 {
     return (x << n) | (x >> (8 - n))
@@ -54,11 +55,10 @@ fn buildSbox() {
         aesInvSbox[aesSbox[i]] = i as u8
         i = i + 1
     }
-    aesSboxReady = true
 }
 
 fn ensureTables() {
-    if !aesSboxReady { buildSbox() }
+    onceRun(&aesTables, buildSbox)
 }
 
 /// The number of rounds for a key of `keyLen` bytes (16, 24 or 32); 0 for any other length.

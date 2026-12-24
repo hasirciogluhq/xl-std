@@ -12,6 +12,7 @@
 from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montPow, modAdd, modSub, bnFromBytes, bnCmp, bnSub, bnAdd, bnZero, bnCopy
 from "../hash/sha512" import sha512
 from "../../mem/mem" import currentAllocator
+from "../../thread/sync" import Once, onceRun
 
 export struct EdPoint {
     x: [u32; 8]
@@ -22,7 +23,7 @@ export struct EdPoint {
 
 global edP: Mont            // the field GF(2^255 - 19)
 global edL: Mont            // the group order L
-global edReady: bool
+global edOnce: Once
 global edD: [u32; 8]       // d, Montgomery form
 global edD2: [u32; 8]      // 2d, Montgomery form
 global edSqrtM1: [u32; 8]  // sqrt(-1), Montgomery form
@@ -98,8 +99,10 @@ fn feIsOdd(a: *u32) -> bool {
 
 /// Computes the constants once: the field and order contexts, d, 2d, sqrt(-1) and the base point.
 fn edInit() {
-    if edReady { return }
-    edReady = true
+    onceRun(&edOnce, edConstants)
+}
+
+fn edConstants() {
     local pb: [u8; 32] = [0; 32]
     local i: usize = 0
     while i < 32 {
