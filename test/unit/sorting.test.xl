@@ -1,0 +1,235 @@
+// std/collections/sort: every ordering function against the definition of its result (sorted, and a permutation of
+// the input) on the input shapes that break sorts: random, sorted, reversed, equal keys, few keys and organ pipe.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue, expectEq, expectEqUInt
+from "std" import Vec, String, Xoshiro256
+from "std/str/string" import compareString
+from "std/collections/slice" import sortSlice
+from "std/collections/sort" import sortUnstableSlice, partialSortSlice, selectNthSlice, isSortedSlice,
+    radixSortU32, radixSortU64, mergeSorted
+
+fn cmpI32(a: *i32, b: *i32) -> i32 {
+    if *a < *b { return -1 }
+    return *a > *b ? 1 : 0
+}
+
+fn cmpU32(a: *u32, b: *u32) -> i32 {
+    if *a < *b { return -1 }
+    return *a > *b ? 1 : 0
+}
+
+fn cmpU64(a: *u64, b: *u64) -> i32 {
+    if *a < *b { return -1 }
+    return *a > *b ? 1 : 0
+}
+
+struct Pair { key: i32, seq: i32 }
+
+fn cmpPairKey(a: *Pair, b: *Pair) -> i32 { return cmpI32(&a.key, &b.key) }
+
+/// `n` values in one of six shapes.
+fn shaped(shape: i32, n: i32, r: *Xoshiro256) -> Vec<i32> {
+    local v: Vec<i32> = Vec<i32>()
+    for i in 0..n {
+        switch shape {
+            case 0 { v.push(r.between(-1000000, 1000000) as i32) }
+            case 1 { v.push(i) }
+            case 2 { v.push(n - i) }
+            case 3 { v.push(7) }
+            case 4 { v.push(r.below(4) as i32) }
+            default { v.push(i < n / 2 ? i : n - i) }
+        }
+    }
+    return v
+}
+
+/// A value that depends on the multiset of the elements and not on their order.
+fn fingerprint(v: *Vec<i32>) -> u64 {
+    local sum: u64 = 0
+    for x in v {
+        local h: u64 = (*x as i64 as u64 + 1) * 0x9e3779b97f4a7c15
+        sum += h ^ (h >> 29)
+    }
+    return sum
+}
+
+global sizes: [i32; 9] = [0, 1, 2, 3, 16, 17, 100, 1000, 5000]
+
+fn fullSorts(t: *T) {
+    local r: Xoshiro256 = Xoshiro256(1)
+    for n in sizes {
+        for shape in 0..6 {
+            local stable: Vec<i32> = shaped(shape, *n, &r)
+            local before: u64 = fingerprint(&stable)
+            local unstable: Vec<i32> = stable.clone()
+            sortSlice<i32>(stable.asMutSlice(), cmpI32)
+            expectTrue(t, isSortedSlice<i32>(stable.asSlice(), cmpI32))
+            expectEqUInt(t, fingerprint(&stable), before)
+            unstable.sortUnstableBy(cmpI32)
+            expectTrue(t, isSortedSlice<i32>(unstable.asSlice(), cmpI32))
+            expectEqUInt(t, fingerprint(&unstable), before)
+        }
+    }
+}
+
+fn stability(t: *T) {
+    local r: Xoshiro256 = Xoshiro256(2)
+    local v: Vec<Pair> = Vec<Pair>()
+    for i in 0..3000 { v.push(Pair { key: r.below(10) as i32, seq: i }) }
+    sortSlice<Pair>(v.asMutSlice(), cmpPairKey)
+    for i in 1..v.length() {
+        local a: *Pair = v.get(i - 1)
+        local b: *Pair = v.get(i)
+        expectTrue(t, a.key < b.key || (a.key == b.key && a.seq < b.seq))
+    }
+}
+
+fn selection(t: *T) {
+    local r: Xoshiro256 = Xoshiro256(3)
+    for shape in 0..6 {
+        local v: Vec<i32> = shaped(shape, 1000, &r)
+        local want: Vec<i32> = v.clone()
+        want.sort()
+        for k in [0, 1, 499, 500, 998, 999] {
+            local w: Vec<i32> = v.clone()
+            local at: usize = *k as usize
+            selectNthSlice<i32>(w.asMutSlice(), at, cmpI32)
+            expectEq(t, *w.get(at) as i64, *want.get(at) as i64)
+            for i in 0..w.length() {
+                expectTrue(t, i < at ? *w.get(i) <= *w.get(at) : *w.get(i) >= *w.get(at))
+            }
+        }
+        for k in [0, 1, 10, 999, 1000, 2000] {
+            local w: Vec<i32> = v.clone()
+            partialSortSlice<i32>(w.asMutSlice(), *k as usize, cmpI32)
+            expectEqUInt(t, fingerprint(&w), fingerprint(&v))
+            for i in 0..w.length() {
+                if i < *k as usize { expectEq(t, *w.get(i) as i64, *want.get(i) as i64) }
+            }
+        }
+    }
+}
+
+// A comparator that answers so as to make a quicksort pick bad pivots (McIlroy, "A Killer Adversary for Quicksort",
+// 1999): a value is fixed only when it has to be, always as the smallest one left.
+global gas: i32 = 0
+global solid: i32 = 0
+global candidate: i32 = 0
+global compares: i64 = 0
+global vals: [i32; 4096] = [0; 4096]
+
+fn cmpAdversary(a: *i32, b: *i32) -> i32 {
+    compares++
+    local x: i32 = *a
+    local y: i32 = *b
+    if vals[x] == gas && vals[y] == gas {
+        local fixed: i32 = x == candidate ? x : y
+        vals[fixed] = solid
+        solid++
+    }
+    if vals[x] == gas { candidate = x } else if vals[y] == gas { candidate = y }
+    return cmpI32(&vals[x], &vals[y])
+}
+
+fn hostileOrder(t: *T) {
+    local n: i32 = 4096
+    gas = n
+    local v: Vec<i32> = Vec<i32>()
+    for i in 0..n {
+        vals[i] = gas
+        v.push(i)
+    }
+    v.sortUnstableBy(cmpAdversary)
+    // n^2 / 4 would be four million; the heapsort fallback keeps it within a small multiple of n log2 n (49152).
+    expectTrue(t, compares < 300000)
+    for i in 1..v.length() { expectTrue(t, vals[*v.get(i - 1)] <= vals[*v.get(i)]) }
+}
+
+fn radix(t: *T) {
+    local r: Xoshiro256 = Xoshiro256(4)
+    for shift in [0, 20, 50, 63] {
+        local a: Vec<u64> = Vec<u64>()
+        local b: Vec<u32> = Vec<u32>()
+        for i in 0..2000 {
+            local x: u64 = r.next() >> *shift as u64
+            a.push(x)
+            b.push(x as u32)
+        }
+        local wantA: Vec<u64> = a.clone()
+        local wantB: Vec<u32> = b.clone()
+        wantA.sortBy(cmpU64)
+        wantB.sortBy(cmpU32)
+        radixSortU64(a.asMutSlice())
+        radixSortU32(b.asMutSlice())
+        for i in 0..a.length() {
+            expectEqUInt(t, *a.get(i), *wantA.get(i))
+            expectEqUInt(t, *b.get(i) as u64, *wantB.get(i) as u64)
+        }
+    }
+}
+
+global made: i32 = 0
+global gone: i32 = 0
+
+class Tracked {
+    id: i32
+
+    fn init(self, id: i32) {
+        self.id = id
+        made++
+    }
+
+    fn drop(self) { gone++ }
+}
+
+fn cmpTracked(a: *Tracked, b: *Tracked) -> i32 { return cmpI32(&a.id, &b.id) }
+
+fn owned(t: *T) {
+    {
+        local r: Xoshiro256 = Xoshiro256(5)
+        local a: Vec<Tracked> = Vec<Tracked>()
+        local b: Vec<Tracked> = Vec<Tracked>()
+        for i in 0..200 {
+            a.push(Tracked(r.below(1000) as i32))
+            b.push(Tracked(r.below(1000) as i32))
+        }
+        sortSlice<Tracked>(a.asMutSlice(), cmpTracked)
+        b.sortUnstableBy(cmpTracked)
+        partialSortSlice<Tracked>(b.asMutSlice(), 20, cmpTracked)
+        b.sortUnstableBy(cmpTracked)
+        local all: Vec<Tracked> = mergeSorted<Tracked>(a, b, cmpTracked)
+        expectEqUInt(t, all.length() as u64, 400)
+        expectTrue(t, isSortedSlice<Tracked>(all.asSlice(), cmpTracked))
+        expectEq(t, gone as i64, 0)
+    }
+    expectEq(t, gone as i64, made as i64)
+
+    local names: Vec<String> = Vec<String>()
+    for s in ["pear", "fig", "apple", "kiwi"] { names.push(String(*s)) }
+    names.sortUnstableBy(compareString)
+    expectTrue(t, names.get(0).equals("apple") && names.get(3).equals("pear"))
+}
+
+fn merging(t: *T) {
+    local a: Vec<i32> = Vec<i32>()
+    local b: Vec<i32> = Vec<i32>()
+    for x in [1, 4, 9] { a.push(*x) }
+    for x in [2, 3, 10, 11] { b.push(*x) }
+    local m: Vec<i32> = mergeSorted<i32>(a, b, cmpI32)
+    expectEqUInt(t, m.length() as u64, 7)
+    expectTrue(t, isSortedSlice<i32>(m.asSlice(), cmpI32) && *m.first() == 1 && *m.last() == 11)
+    local e: Vec<i32> = mergeSorted<i32>(Vec<i32>(), Vec<i32>(), cmpI32)
+    expectTrue(t, e.isEmpty())
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "stable and unstable sorts order every shape", fullSorts)
+    test(&s, "sortSlice is stable", stability)
+    test(&s, "selectNth and partialSort", selection)
+    test(&s, "sortUnstable stays n log n on hostile input", hostileOrder)
+    test(&s, "radix sorts", radix)
+    test(&s, "droppable elements are moved, not dropped", owned)
+    test(&s, "mergeSorted", merging)
+    return suiteRun(&s)
+}

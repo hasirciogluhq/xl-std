@@ -7,6 +7,7 @@ from "../mem/memory" import memcpy
 from "../str/panic" import fmtIndexPanic
 from "../str/string" import String
 from "option" import Option
+from "sort" import mergeSort, sortUnstableSlice
 
 export class Vec<T> {
     data: *T      // nil when cap == 0
@@ -249,45 +250,30 @@ impl<T> Vec<T> {
     /// @cost `n log n` calls to `cmp` and one buffer of `n` elements; nothing is allocated for a
     /// @cost vector of 8 or fewer elements.
     fn sortBy(self: *Vec<T>, cmp: fn(*T, *T) -> i32) {
-        if self.len < 2 { return }
-        // Runs of 8 are insertion-sorted in place: fewer passes than merging them, still stable,
-        // because a swap only happens between strictly out-of-order neighbours.
-        local run: usize = 0
-        while run < self.len {
-            local end: usize = run + 8
-            if end > self.len { end = self.len }
-            local i: usize = run + 1
-            while i < end {
-                local j: usize = i
-                while j > run && cmp(self.slot(j), self.slot(j - 1)) < 0 {
-                    self.swap(j, j - 1)
-                    j--
-                }
-                i++
-            }
-            run = end
-        }
-        if self.len <= 8 { return }
-        // Merge passes alternate the data between `self` and one buffer, so each element moves once
-        // per pass and the final pass leaves the sorted run in `self` or in `buf`.
-        local buf: *T = allocate(self.len * sizeOf(T), alignOf(T)) as *T
-        local width: usize = 8
-        local inSelf: bool = true
-        while width < self.len {
-            local lo: usize = 0
-            while lo < self.len {
-                local mid: usize = lo + width
-                if mid > self.len { mid = self.len }
-                local hi: usize = mid + width
-                if hi > self.len { hi = self.len }
-                mergeRun(self, buf, lo, mid, hi, inSelf, cmp)
-                lo = hi
-            }
-            inSelf = !inSelf
-            width *= 2
-        }
-        if !inSelf { memcpy(self.data as *void, buf as *void, self.len * sizeOf(T)) }
-        free(buf as *void)
+        mergeSort<T>(self.data, self.len, cmp)
+    }
+
+    /// Sorts with `cmp` in place and without allocating; equal elements may change their relative order.
+    /// @contract `cmp` must be a consistent total order, as for `sortBy`.
+    /// @ownership elements are moved, never cloned; `cmp` only borrows them.
+    /// @cost `n log n` calls to `cmp` in the worst case.
+    fn sortUnstableBy(self: *Vec<T>, cmp: fn(*T, *T) -> i32) {
+        sortUnstableSlice<T>(self.asMutSlice(), cmp)
+    }
+
+    /// The elements as a read-only slice, for the functions of `slice`, `sort` and `search`.
+    /// @ownership the slice borrows the vector and is invalidated by anything that grows, shrinks or drops it.
+    fn asSlice(self: *Vec<T>) -> []T {
+        local parts: SliceParts<T> = SliceParts<T> { ptr: self.data, len: self.len }
+        return *(&parts as *[]T)
+    }
+
+    /// The elements as a writable slice. The caller may reorder the elements, but every slot must still hold one
+    /// element of its own when the slice is done with.
+    /// @ownership the slice borrows the vector and is invalidated by anything that grows, shrinks or drops it.
+    fn asMutSlice(self: *Vec<T>) -> []mut T {
+        local parts: SliceParts<T> = SliceParts<T> { ptr: self.data, len: self.len }
+        return *(&parts as *[]mut T)
     }
 
     /// `binarySearch` against the vector's own `fn <`, which must be the order it is sorted in. Both sides are compared
@@ -353,6 +339,13 @@ impl<T> Vec<T> {
     }
 }
 
+/// The two words of a slice: the language slices an array, a `str` and a slice, but not a raw pointer, so a view of
+/// the vector's storage is built from its parts, as `str/str.fromParts` does for a `str`.
+@repr(c) struct SliceParts<T> {
+    ptr: *T
+    len: usize
+}
+
 /// The three-way comparator `sort` and `binarySearch` use: the element's own `fn <`, read through the pointers it
 /// takes (E0779). No operand is moved or dropped, so an element type with a drop glue (`String`, a `class`) is safe
 /// here — the same `sort` and `binarySearch` work for it as for an integer.
@@ -360,46 +353,6 @@ fn compareDefault<T>(a: *T, b: *T) -> i32 {
     if *a < *b { return -1 }
     if *b < *a { return 1 }
     return 0
-}
-/// @safety `i` must be within the array `p` points to; the merge below bounds it by the run end.
-fn atPtr<T>(p: *T, i: usize) -> *T {
-    return (p as usize + i * sizeOf(T)) as *T
-}
-
-/// Merges the two runs `[lo, mid)` and `[mid, hi)` of `self` into `buf` (or, when `inSelf` is
-/// false, from `buf` into `self`), keeping equal elements in their original order.
-/// @safety `lo <= mid <= hi <= len`; `sortBy` computes the three from the pass width.
-fn mergeRun<T>(v: *Vec<T>, buf: *T, lo: usize, mid: usize, hi: usize, inSelf: bool, cmp: fn(*T, *T) -> i32) {
-    local src: *T = v.data
-    local dst: *T = buf
-    if !inSelf {
-        src = buf
-        dst = v.data
-    }
-    local i: usize = lo
-    local j: usize = mid
-    local k: usize = lo
-    while i < mid && j < hi {
-        // Take from the left run on a tie, which is what makes the sort stable.
-        if cmp(atPtr(src, i), atPtr(src, j)) <= 0 {
-            __builtin_write(atPtr(dst, k), __builtin_read(atPtr(src, i)))
-            i++
-        } else {
-            __builtin_write(atPtr(dst, k), __builtin_read(atPtr(src, j)))
-            j++
-        }
-        k++
-    }
-    while i < mid {
-        __builtin_write(atPtr(dst, k), __builtin_read(atPtr(src, i)))
-        i++
-        k++
-    }
-    while j < hi {
-        __builtin_write(atPtr(dst, k), __builtin_read(atPtr(src, j)))
-        j++
-        k++
-    }
 }
 
 /// Walks a Vec front to back; `next` is the protocol of the iterating `for`.

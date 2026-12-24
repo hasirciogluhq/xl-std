@@ -4,6 +4,7 @@
 // `deque`, `binaryheap` and `btreemap` are the containers built on them.
 export * from "vec"
 export * from "slice"
+export * from "sort"
 export * from "iter"
 export * from "option"
 export * from "result"
