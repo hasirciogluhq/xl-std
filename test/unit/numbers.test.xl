@@ -1,0 +1,115 @@
+// std/math bits, integer square root, modular products over the whole 64-bit range, the sieve and the factorization.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue, expectFalse, expectEqUInt
+from "std" import Vec, Xoshiro256
+from "std/math" import popCount, leadingZeros, trailingZeros, rotateLeft, rotateRight, swapBytes, reverseBits,
+    isPowerOfTwo, nextPowerOfTwo, log2Floor, isqrt, mulMod, modPow, isPrime, primesUpTo, factorize
+
+define MAX = 18446744073709551615
+
+fn bitCounts(t: *T) {
+    expectEqUInt(t, popCount(0) as u64, 0)
+    expectEqUInt(t, popCount(MAX) as u64, 64)
+    expectEqUInt(t, leadingZeros(0) as u64, 64)
+    expectEqUInt(t, trailingZeros(0) as u64, 64)
+    for i in 0..64 {
+        local bit: u64 = (1 as u64) << i as u32
+        expectEqUInt(t, leadingZeros(bit) as u64, 63 - i as u64)
+        expectEqUInt(t, trailingZeros(bit) as u64, i as u64)
+        expectEqUInt(t, log2Floor(bit | 1) as u64, i as u64)
+        expectEqUInt(t, reverseBits(bit), (1 as u64) << (63 - i) as u32)
+        expectEqUInt(t, rotateLeft(1, i as u32), bit)
+        expectEqUInt(t, rotateRight(bit, i as u32), 1)
+        expectTrue(t, isPowerOfTwo(bit))
+        expectEqUInt(t, nextPowerOfTwo(bit), bit)
+    }
+    local r: Xoshiro256 = Xoshiro256(1)
+    for i in 0..200 {
+        local x: u64 = r.next() & r.next()
+        local ones: u64 = 0
+        for b in 0..64 { ones += (x >> b as u32) & 1 }
+        expectEqUInt(t, popCount(x) as u64, ones)
+        expectEqUInt(t, reverseBits(reverseBits(x)), x)
+    }
+    expectEqUInt(t, swapBytes(0x0102030405060708), 0x0807060504030201)
+    expectFalse(t, isPowerOfTwo(0) || isPowerOfTwo(12))
+    expectEqUInt(t, nextPowerOfTwo(0), 1)
+    expectEqUInt(t, nextPowerOfTwo(1025), 2048)
+}
+
+fn roots(t: *T) {
+    for i in 0..2000 {
+        local r: u64 = isqrt(i as u64)
+        expectTrue(t, r * r <= i as u64 && (r + 1) * (r + 1) > i as u64)
+    }
+    expectEqUInt(t, isqrt(MAX), 4294967295)
+    // The squares at the top of the range, where a double rounds up.
+    expectEqUInt(t, isqrt(18446744065119617025), 4294967295)
+    expectEqUInt(t, isqrt(18446744065119617024), 4294967294)
+}
+
+fn modular(t: *T) {
+    // Moduli above 2^63: the sums inside double and add pass 2^64.
+    expectEqUInt(t, mulMod(MAX - 1, MAX - 1, MAX), 1)
+    expectEqUInt(t, mulMod(MAX - 60, 2, MAX - 58), MAX - 62)
+    // Fermat's little theorem for the largest 64-bit prime.
+    local p: u64 = 18446744073709551557
+    expectEqUInt(t, modPow(2, p - 1, p), 1)
+    expectTrue(t, isPrime(p))
+    expectTrue(t, isPrime(9223372036854775837))
+    // (2^32 - 5) * (2^32 - 17), both prime.
+    expectFalse(t, isPrime(4294967291 * 4294967279))
+}
+
+fn sieve(t: *T) {
+    expectTrue(t, primesUpTo(0).isEmpty() && primesUpTo(1).isEmpty())
+    local small: Vec<u64> = primesUpTo(29)
+    local want: [u64; 10] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+    expectEqUInt(t, small.length() as u64, 10)
+    for i in 0..small.length() { expectEqUInt(t, *small.get(i), want[i]) }
+    // pi(100000) = 9592.
+    local many: Vec<u64> = primesUpTo(100000)
+    expectEqUInt(t, many.length() as u64, 9592)
+    local next: usize = 0
+    for n in 0..5000 {
+        local listed: bool = *many.get(next) == n as u64
+        if listed { next++ }
+        expectTrue(t, listed == isPrime(n as u64))
+    }
+}
+
+/// `factorize(n)` must be ascending primes whose product is `n`.
+fn checkFactors(t: *T, n: u64, count: u64) {
+    local f: Vec<u64> = factorize(n)
+    local product: u64 = 1
+    local last: u64 = 0
+    for p in f {
+        expectTrue(t, isPrime(*p) && *p >= last)
+        product *= *p
+        last = *p
+    }
+    expectEqUInt(t, product, n)
+    if count > 0 { expectEqUInt(t, f.length() as u64, count) }
+}
+
+fn factors(t: *T) {
+    expectTrue(t, factorize(0).isEmpty() && factorize(1).isEmpty())
+    for n in 2..3000 { checkFactors(t, n as u64, 0) }
+    checkFactors(t, (1 as u64) << 63, 63)
+    checkFactors(t, MAX, 7)                                  // 3 5 17 257 641 65537 6700417
+    checkFactors(t, 257 * 257, 2)
+    checkFactors(t, 1000003 * 1000003, 2)
+    checkFactors(t, 4294967291 * 4294967279, 2)
+    checkFactors(t, 4294967291 * 4294967291, 2)
+    checkFactors(t, 18446744073709551557, 1)
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "bit counts, scans and moves", bitCounts)
+    test(&s, "isqrt", roots)
+    test(&s, "mulMod and isPrime above 2^63", modular)
+    test(&s, "primesUpTo", sieve)
+    test(&s, "factorize", factors)
+    return suiteRun(&s)
+}

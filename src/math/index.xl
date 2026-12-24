@@ -5,6 +5,8 @@
 //   matrix2, matrix3, matrix4, quaternion, transform: fixed-size f64 value classes (Mat2/Mat3/Mat4, Quat,
 //   Transform) with no heap; their named constructors are free functions because the language has no static fn.
 //   trig, float, math, integer: scalar functions.
+//   bits: bit counts, scans, rotations and powers of two on a u64.
+//   primes: a sieve and the factorization of a u64.
 //   bignum, bigdiv, bigint: fixed-capacity multi-limb arithmetic for the crypto modules.
 //   big: the owning `BigInt` class on top of those.
 export * from "math"
@@ -20,7 +22,9 @@ export * from "matrix4"
 export * from "quaternion"
 export * from "transform"
 export * from "bignum"
+export * from "bits"
 export * from "integer"
+export * from "primes"
 export * from "float"
 export * from "trig"
 export * from "bigdiv"
