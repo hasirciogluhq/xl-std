@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (75)
+### @contract (82)
 
 ```
 ./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
@@ -224,6 +224,12 @@ which keeps the view in the same commit as the tag it came from.
 ./net/addr.xl:34:/// @contract `raw` holds at least `at + 16` bytes.
 ./str/dec.xl:21:/// @contract `digits` has no leading zero and no trailing zero, and `point` places them so that the value is
 ./str/dec.xl:22:/// @contract `0.<digits> * 10^point`; a zero value has no digits and a zero point.
+./str/diff.xl:20:/// @contract `oldLine` counts the old lines before this step and `newLine` the new ones, from 0; so they index the
+./str/diff.xl:21:/// @contract line itself in the text or texts that have it.
+./str/diff.xl:131:/// @contract neither side of `q` is empty, and its first lines differ and its last lines differ, so a shortest path
+./str/diff.xl:132:/// @contract has at least two edits and both halves are smaller than `q`.
+./str/distance.xl:32:/// @contract no part of the text is edited twice (the "optimal string alignment" form), so the triangle inequality
+./str/distance.xl:33:/// @contract does not hold: do not build a metric tree on it.
 ./str/fmt.xl:33:/// @contract `write` reports the count of bytes it accepted — the length of `s` for a writer that never fills up — and
 ./str/fmt.xl:34:/// @contract a negative return means closed or failed; the caller does not retry a partial accept.
 ./str/fmt.xl:48:/// @contract `display` appends the whole text of `self` and nothing else, allocates only if the type's own text does,
@@ -244,7 +250,7 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
 ```
 
-### @ownership (94)
+### @ownership (96)
 
 ```
 ./collections/arc.xl:20:/// @ownership dropping the last handle drops the value and frees the block.
@@ -322,7 +328,9 @@ which keeps the view in the same commit as the tag it came from.
 ./encoding/utf8.xl:150:/// @ownership `s` is borrowed and grows by at most four bytes.
 ./meta/source.xl:68:    /// @ownership the bytes are copied into a `String` that is never freed, so the result stays valid after the
 ./meta/source.xl:69:    /// @ownership attribute function returns; call it once, at the end, in compile-time code only.
+./str/ahocorasick.xl:33:    /// @ownership `words` is borrowed for the call.
 ./str/dec.xl:23:/// @ownership owns its digit text; nothing is borrowed.
+./str/diff.xl:30:/// @ownership the views borrow the bytes of `s`.
 ./str/fmt.xl:35:/// @ownership `s` is borrowed for the call only: the writer copies what it keeps and never frees or keeps it.
 ./str/fmt.xl:50:/// @ownership `out` is borrowed and grows; `self` is borrowed for the call.
 ./str/fmt.xl:58:/// @ownership `p` is borrowed for the call; the writer copies what it keeps.
@@ -335,9 +343,9 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:51:/// @ownership `text` is borrowed; the result is written through `out`.
 ./str/num.xl:70:/// @ownership `text` is borrowed; a negative value's digits are copied into one short `String`.
 ./str/num.xl:89:/// @ownership `text` is borrowed; the result is written through `out`.
-./str/string.xl:364:/// @ownership `parts` is borrowed; the result is a fresh String that the caller frees.
-./str/string.xl:397:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
-./str/string.xl:409:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:361:/// @ownership `parts` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:394:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:406:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
 ./str/unicode.xl:83:/// @ownership the iterator borrows the bytes of `s`; `s` must outlive the loop and must not change while it runs.
 ./str/unicode.xl:101:/// @ownership `s` is borrowed for the loop; the iterator never outlives it.
 ./str/unicode.xl:110:/// @ownership `s` is borrowed and grows by at most four bytes.
@@ -366,7 +374,7 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
 
-### @spec (31)
+### @spec (35)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
@@ -391,6 +399,10 @@ which keeps the view in the same commit as the tag it came from.
 ./str/chars.xl:63:/// @spec https://www.rfc-editor.org/rfc/rfc8259#section-7 for the control-byte rule.
 ./str/chars.xl:75:/// @spec https://www.rfc-editor.org/rfc/rfc4648#section-8 for the uppercase-only base16 alphabet.
 ./str/dec.xl:15:// @spec https://www.rfc-editor.org/rfc/rfc8259#section-6 for the round-trip rule a shortest form must satisfy.
+./str/diff.xl:172:/// @spec https://pubs.opengroup.org/onlinepubs/9799919799/utilities/diff.html "Diff -u or -U Output Format".
+./str/distance.xl:26:/// @spec Wagner and Fischer, The String-to-String Correction Problem, JACM 21(1), 1974.
+./str/distance.xl:70:/// @spec Winkler, String Comparator Metrics and Enhanced Decision Rules in the Fellegi-Sunter Model of Record Linkage,
+./str/distance.xl:71:/// @spec 1990: prefix weight 0.1 over at most 4 code points.
 ./str/fmtfloat.xl:18:// @spec https://tc39.es/ecma262/#sec-number.prototype.tostring for the shortest form and its two notations.
 ./str/fmtfloat.xl:19:// @spec https://www.rfc-editor.org/rfc/rfc8259#section-6 for the round-trip rule a shortest form satisfies.
 ./str/fmtfloat.xl:212:/// @spec https://pubs.opengroup.org/onlinepubs/9799919799/functions/printf.html for the `g` conversion.
@@ -402,7 +414,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
 ```
 
-### @cost (165)
+### @cost (176)
 
 ```
 ./checksum/xxhash.xl:33:/// @cost one pass, no allocation.
@@ -544,11 +556,19 @@ which keeps the view in the same commit as the tag it came from.
 ./math/primes.xl:39:/// @cost about the fourth root of `n` steps, each two modular products: at worst a few hundred thousand of them.
 ./net/dns.xl:270:/// @cost the addresses are tried one after the other, so one that never answers costs the connect timeout of the OS.
 ./regex/regex.xl:124:    /// @cost the cheapest question: the search stops at the first match and records no position.
+./str/ahocorasick.xl:22:/// @cost building is linear in the total length of the words, times the number of distinct bytes in them.
+./str/ahocorasick.xl:115:    /// @cost one table lookup per byte, stopping at the first match.
+./str/ahocorasick.xl:127:    /// @cost one table lookup per byte and one step per match.
 ./str/dec.xl:24:/// @cost one `BigInt` multiply and one `BigInt` to decimal, no allocation beyond those two.
 ./str/dec.xl:91:    /// @cost `O(1)`.
 ./str/dec.xl:97:    /// @cost `O(1)`.
 ./str/dec.xl:104:    /// @cost `O(n)` over the tail.
 ./str/dec.xl:114:    /// @cost `O(1)`.
+./str/diff.xl:46:/// @cost `O((n + m) d)` line comparisons for `d` changed lines, and memory linear in the number of lines.
+./str/distance.xl:25:/// @cost `O(n m)` time and one row of memory.
+./str/distance.xl:34:/// @cost `O(n m)` time and three rows of memory.
+./str/distance.xl:69:/// @cost `O(n m)` at worst, and two flags per code point.
+./str/distance.xl:119:/// @cost one `typoDistance` per element.
 ./str/fmt.xl:68:/// @cost one system call per `write`, no allocation.
 ./str/fmtfloat.xl:276:/// @cost a few integer operations, no allocation.
 ./str/fmtspec.xl:520:/// @cost one allocation of the worst-case length of the value, no more than 400 bytes.
@@ -559,15 +579,18 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:90:/// @cost a few multiplications for an ordinary number; a wide-integer binary search otherwise, no allocation beyond
 ./str/num.xl:91:/// @cost `BigInt`'s limb vector.
 ./str/panic.xl:12:/// @cost no allocation; the buffer is part of the caller's frame.
-./str/string.xl:107:    /// @cost `O(1)`; `reserve` is called only when the buffer is full.
-./str/string.xl:249:    /// @cost one pass over the bytes, one allocation.
-./str/string.xl:255:    /// @cost one pass over the bytes, one allocation.
-./str/string.xl:365:/// @cost `O(total bytes)` copies and one grow of the output, which is reserved once when
-./str/string.xl:366:/// @cost `parts.length() * 8` is already a lower bound on the text.
-./str/string.xl:398:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
-./str/string.xl:410:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
-./str/string.xl:517:/// @cost `O(min(len))` byte comparisons.
-./str/string.xl:523:/// @cost `O(min(len))` byte comparisons.
+./str/search.xl:14:/// @cost `O(s.len + needle.len)` on any input, no allocation.
+./str/search.xl:40:/// @cost linear in `s.len`, no allocation.
+./str/str.xl:48:/// @cost `O(s.len + needle.len)` on any input (see `search`).
+./str/string.xl:108:    /// @cost `O(1)`; `reserve` is called only when the buffer is full.
+./str/string.xl:250:    /// @cost one pass over the bytes, one allocation.
+./str/string.xl:256:    /// @cost one pass over the bytes, one allocation.
+./str/string.xl:362:/// @cost `O(total bytes)` copies and one grow of the output, which is reserved once when
+./str/string.xl:363:/// @cost `parts.length() * 8` is already a lower bound on the text.
+./str/string.xl:395:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
+./str/string.xl:407:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
+./str/string.xl:513:/// @cost `O(min(len))` byte comparisons.
+./str/string.xl:519:/// @cost `O(min(len))` byte comparisons.
 ./str/unicode.xl:63:/// @cost one pass, no allocation.
 ./str/unicode.xl:102:/// @cost one pass over the bytes, no allocation.
 ```
@@ -606,5 +629,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 400 tag lines.
+Total: 426 tag lines.
 <!-- END COLLECTED TAGS -->
