@@ -10,6 +10,11 @@
 // `trustSetBundle(path)` overrides the search. Nothing is ever trusted implicitly: with no roots a
 // chain fails with TRUST_NO_ROOTS.
 from "../crypto/x509/x509" import Cert, x509Parse, x509IssuedBy, x509CheckSignedBy, x509MatchesHost, x509ValidAt
+from "../crypto/x509/names" import x509CheckIp
+from "../net/addr" import parseIp
+from "../str/str" import fromC
+from "../str/string" import String
+from "../collections/option" import Option
 from "../io/fs" import fsSize, fsReadAll
 from "../sys" import sysMap
 
@@ -255,6 +260,17 @@ fn anchoredAt(c: *Cert, now: i64) -> bool {
     return false
 }
 
+/// Does the subjectAltName of `c` name `host`? An IP literal is compared with the iPAddress entries (4 or 16 bytes) and never with
+/// the DNS names (RFC 9110 section 4.3.5, https://www.rfc-editor.org/rfc/rfc9110#section-4.3.5; RFC 5280 section 4.2.1.6).
+fn coversHost(c: *Cert, host: *u8) -> bool {
+    local text = String(fromC(host))
+    switch parseIp(&text) {
+        case Option.Some(ip) { return ip.v6 ? x509CheckIp(c, &ip.bytes[0], 16) : x509CheckIp(c, &ip.bytes[12], 4) }
+        case Option.None { }
+    }
+    return x509MatchesHost(c, host)
+}
+
 /// Validates `chain[0..count]` (leaf first, as the server sent it) for `host` at time `now`:
 /// the leaf covers `host`, every certificate is within its validity period, each is signed by the
 /// next (which must be a CA), and the chain reaches a trusted root. Returns a TRUST_* code.
@@ -262,7 +278,7 @@ export fn trustVerifyChain(chain: *Cert, count: usize, host: *u8, now: i64) -> i
     if count == 0 { return TRUST_EMPTY_CHAIN }
     load()
     if bundle == nil { return TRUST_NO_ROOTS }
-    if !x509MatchesHost(&chain[0], host) { return TRUST_BAD_HOST }
+    if !coversHost(&chain[0], host) { return TRUST_BAD_HOST }
     local i: usize = 0
     while i < count {
         if !x509ValidAt(&chain[i], now) { return TRUST_EXPIRED }

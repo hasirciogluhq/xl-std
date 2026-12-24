@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (49)
+### @contract (54)
 
 ```
 ./collections/arc.xl:19:/// @contract `inner` is non-nil and `inner.strong` counts the live `Arc` handles on it.
@@ -202,6 +202,9 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/vec.xl:292:    /// @contract the vector must be sorted by the element's `fn <`; otherwise the result is meaningless.
 ./collections/vec.xl:332:    /// @contract only *adjacent* equal elements collapse, so a full dedup needs a `sort`/`sortBy` first; without it
 ./collections/vec.xl:333:    /// @contract the result keeps every element that differs from its predecessor.
+./net/addr.xl:16:/// @contract an IPv4 address is held in its IPv4-mapped form `::ffff:a.b.c.d` (RFC 4291 section 2.5.5.2) with `v6` false, so
+./net/addr.xl:17:/// @contract `bytes` alone orders and compares both versions; `zone` is 0 unless the address is a scoped IPv6 one.
+./net/addr.xl:34:/// @contract `raw` holds at least `at + 16` bytes.
 ./str/dec.xl:21:/// @contract `digits` has no leading zero and no trailing zero, and `point` places them so that the value is
 ./str/dec.xl:22:/// @contract `0.<digits> * 10^point`; a zero value has no digits and a zero point.
 ./str/fmt.xl:33:/// @contract `write` reports the count of bytes it accepted — the length of `s` for a writer that never fills up — and
@@ -215,6 +218,8 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:86:/// @contract `text` as the nearest `f64`, ties to even. Returns false, and leaves `out` alone, when `text` is not a
 ./str/num.xl:87:/// @contract number in the grammar the file header states, or when it rounds past DBL_MAX; a value under half the
 ./str/num.xl:88:/// @contract smallest subnormal gives a signed zero.
+./sys/sock.xl:330:/// @contract `fd` was created for the version of `ip` (`sysTcpSocket(ip.v6)`).
+./sys/sock.xl:350:/// @contract `fd` was created for the version of `ip`. A listener on `::` takes IPv4 connections too.
 ```
 
 ### @ownership (80)
@@ -302,7 +307,23 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:110:/// @ownership `s` is borrowed and grows by at most four bytes.
 ```
 
-### @spec (23)
+### @errno (2)
+
+```
+./sys/sock.xl:229:/// @errno a host without IPv6 answers `v6` with `-EAFNOSUPPORT` (97 on Linux, 47 on macOS; WSAEAFNOSUPPORT 10047 on Windows,
+./sys/sock.xl:230:/// @errno reported as -1), so a caller that can use IPv4 falls back on any negative result.
+```
+
+### @platform (4)
+
+```
+./sys/sock.xl:351:/// @platform IPV6_V6ONLY is on by default on Windows, off on macOS, and a sysctl decides on Linux (net.ipv6.bindv6only), so it is
+./sys/sock.xl:352:/// @platform always cleared here (https://learn.microsoft.com/en-us/windows/win32/winsock/dual-stack-sockets).
+./sys/windows.xl:217:/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
+./sys/windows.xl:218:/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
+```
+
+### @spec (24)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
@@ -311,7 +332,8 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hash.xl:91:/// @spec suite checks the output against the reference implementation's SipHash-1-3 vectors.
 ./collections/hash.xl:148:/// @spec https://www.aumasson.jp/siphash/siphash.pdf section 2 for the algorithm.
 ./encoding/toml.xl:19:/// @spec https://toml.io/en/v1.0.0#keys for the bare key alphabet.
-./net/dns.xl:21:/// @spec https://man7.org/linux/man-pages/man5/hosts.5.html for the field separators.
+./net/dns.xl:29:/// @spec https://man7.org/linux/man-pages/man5/hosts.5.html and https://man7.org/linux/man-pages/man5/resolv.conf.5.html
+./net/dns.xl:68:/// @spec https://www.rfc-editor.org/rfc/rfc6761#section-6.3
 ./str/chars.xl:40:/// @spec https://www.rfc-editor.org/rfc/rfc5234#section-2.3 for the digit set.
 ./str/chars.xl:48:/// @spec https://pubs.opengroup.org/onlinepubs/9799919799/functions/isspace.html for the six characters.
 ./str/chars.xl:55:/// @spec https://www.rfc-editor.org/rfc/rfc5234#appendix-B.1 for `WSP`.
@@ -330,7 +352,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
 ```
 
-### @cost (120)
+### @cost (121)
 
 ```
 ./collections/arc.xl:21:/// @cost `O(1)` clone and drop, one allocation.
@@ -428,6 +450,7 @@ which keeps the view in the same commit as the tag it came from.
 ./encoding/utf8.xl:128:/// @cost one pass, no allocation.
 ./encoding/utf8.xl:134:/// @cost one pass, no allocation.
 ./encoding/utf8.xl:151:/// @cost one grow of at most four bytes.
+./net/dns.xl:270:/// @cost the addresses are tried one after the other, so one that never answers costs the connect timeout of the OS.
 ./str/dec.xl:24:/// @cost one `BigInt` multiply and one `BigInt` to decimal, no allocation beyond those two.
 ./str/dec.xl:91:    /// @cost `O(1)`.
 ./str/dec.xl:97:    /// @cost `O(1)`.
@@ -486,5 +509,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 293 tag lines.
+Total: 306 tag lines.
 <!-- END COLLECTED TAGS -->

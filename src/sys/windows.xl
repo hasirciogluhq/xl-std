@@ -214,7 +214,9 @@ export fn sysWake(addr: *u32, count: i32) {
 
 /// Runs on the new thread: the user entry, then the exit word is cleared and its waiters woken (the join protocol of std/thread;
 /// Windows has no CLONE_CHILD_CLEARTID).
-fn threadTrampoline(p: *void) -> u32 {
+/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
+/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
+export(c) fn xlThreadTrampoline(p: *void) -> u32 {
     local words: *usize = p as *usize
     local entry: fn(*void) = words[0] as fn(*void)
     local ctid: *u32 = words[2] as *u32
@@ -232,7 +234,7 @@ export fn sysThreadCreate(entry: fn(*void), arg: *void, stack: *void, size: usiz
     block[1] = arg as usize
     block[2] = ctid as usize
     local tid: u32 = 0
-    local h: i64 = CreateThread(nil, size, threadTrampoline, block as *void, STACK_SIZE_PARAM_IS_A_RESERVATION, &tid)
+    local h: i64 = CreateThread(nil, size, xlThreadTrampoline, block as *void, STACK_SIZE_PARAM_IS_A_RESERVATION, &tid)
     if h == 0 { return -1 }
     NtClose(h)
     return tid as i64

@@ -274,7 +274,13 @@ fn urls(t: *T) -> Result<bool, HttpError> {
     expectEqStr(t, query.toString().asStr(), "http://h/?x=1")
     local tls = parsed("https://h:443/")?
     expectEqStr(t, tls.authority().asStr(), "h")
-    for text in ["ftp://h/", "http://", "http://h:0/", "http://h:99999/", "http://h:x/", "http://[::1]/", "http://h/a b"] {
+    local six = parsed("http://u@[2001:DB8:0::1]:8080/x")?
+    expectEqStr(t, six.host.asStr(), "2001:db8::1")
+    expectEqStr(t, six.toString().asStr(), "http://[2001:db8::1]:8080/x")
+    local loop = parsed("https://[::1]")?
+    expectEqStr(t, loop.authority().asStr(), "[::1]")
+    for text in ["ftp://h/", "http://", "http://h:0/", "http://h:99999/", "http://h:x/", "http://h/a b", "http://[::1/", "http://[::1]x/",
+                 "http://[1.2.3.4]/", "http://[]/", "http://[fe80::1%1]/", "http://::1/", "http://a]/"] {
         expectTrue(t, bad(*text))
     }
     return Result.Ok(true)

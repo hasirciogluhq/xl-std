@@ -1,265 +1,338 @@
-// std/net/dns: a small blocking IPv4 resolver. `dnsResolve("example.com", &ip)` checks, in order, an IPv4
-// literal, `/etc/hosts` and then asks the nameserver from `/etc/resolv.conf` (A records over UDP,
-// compressed names and CNAME chains handled, 3 attempts of 2 s each). IPv4 only, no TCP fallback, no
-// caching, no EDNS. Addresses are host-order `u32` (`127.0.0.1` = 2130706433), as in `std/http`.
-// Nothing allocates. The query id is a counter, not random: this is not hardened against spoofing.
-from "../sys" import sysUdpSocket, sysTcpConnect, sysSetRecvTimeout, sysClose, sysRead, sysWrite
-from "../mem/memory" import strlen
-from "../io/fs" import fsReadAll
-from "../str/chars" import isDigit, isSpace, isBlank, toLower
+// std/net/dns: a small blocking resolver for IPv4 and IPv6. `dnsResolve(&name)` checks, in order, an IP literal, `/etc/hosts`,
+// the special name `localhost`, and then asks the name servers of `/etc/resolv.conf` for the A and AAAA records (RFC 1035,
+// https://www.rfc-editor.org/rfc/rfc1035, and RFC 3596, https://www.rfc-editor.org/rfc/rfc3596) over UDP: both questions go out
+// together, compressed names and CNAME chains are handled, 3 attempts of 2 s each walk through the servers. No TCP fallback, no
+// caching, no EDNS, no search domains. The query ids are random.
+//
+// The addresses come back in the order to try them (a short form of RFC 6724 section 6): those the host has a route to first,
+// IPv6 before IPv4 among them. The functions that take a `*u8` name and give host-order `u32` values (`127.0.0.1` = 2130706433)
+// are the short forms for IPv4 only.
+from "../sys" import sysUdpSocket, sysTcpSocket, sysConnect, sysSetRecvTimeout, sysClose, sysRead, sysWrite, sysRandom
+from "../io/fs" import fsReadAllString
+from "../str/str" import fromC, fromParts
+from "../str/string" import String, splitAsciiWhitespace, lines
+from "../collections/vec" import Vec
+from "../collections/option" import Option
+from "addr" import IpAddr, ipv4, ipv6, ipv6Loopback, parseIp
 
 /// Server used when `/etc/resolv.conf` has no usable `nameserver` line (1.1.1.1).
 define DNS_FALLBACK_SERVER = 16843009
 define DNS_TIMEOUT_MS = 2000
 define DNS_ATTEMPTS = 3
-define DNS_TYPE_A = 1
+define DNS_PORT = 53
+export define DNS_TYPE_A = 1              // RFC 1035 section 3.2.2
+export define DNS_TYPE_AAAA = 28          // RFC 3596 section 2.1
 
-global queryId: u32 = 19000
+// ---- text files ----------------------------------------------------------------------------------
 
-/// The gap between the fields of one `hosts` or `resolv.conf` line: a blank, or the CR of a CRLF file. Never the LF,
-/// so a skip stops at the end of the line and a name on the next line is not taken for an alias of this one.
-/// @spec https://man7.org/linux/man-pages/man5/hosts.5.html for the field separators.
-fn isFieldGap(c: u8) -> bool {
-    return isBlank(c) || c == b'\r'
+/// The fields of one `hosts` or `resolv.conf` line, without its comment.
+/// @spec https://man7.org/linux/man-pages/man5/hosts.5.html and https://man7.org/linux/man-pages/man5/resolv.conf.5.html
+fn fieldsOf(line: *String) -> Vec<String> {
+    local cut = line.find("#")
+    return cut < 0 ? line.splitAsciiWhitespace() : line.slice(0, cut as usize).splitAsciiWhitespace()
 }
 
-/// Parses a dotted-quad IPv4 literal that ends at NUL, whitespace or newline. Returns the index just
-/// past it, or 0 when `s` is not an IPv4 literal.
-fn parseIPv4At(s: *u8, begin: usize, out: *u32) -> usize {
-    local i: usize = begin
-    local value: u32 = 0
-    local part: usize = 0
-    while part < 4 {
-        if !isDigit(s[i]) { return 0 }
-        local n: u32 = 0
-        local digits: usize = 0
-        while isDigit(s[i]) {
-            n = n * 10 + ((s[i] - b'0') as u32)
-            if n > 255 { return 0 }
-            digits = digits + 1
-            i = i + 1
-        }
-        value = value * 256 + n
-        part = part + 1
-        if part < 4 {
-            if s[i] != 46 { return 0 }
-            i = i + 1
+/// The addresses the text of a `hosts` file gives `name` (aliases included, case-insensitive), in file order.
+export fn dnsHostsAddresses(text: *String, name: *String) -> Vec<IpAddr> {
+    local out = Vec<IpAddr>()
+    for line in text.lines() {
+        local fields = fieldsOf(line)
+        for field, i in fields {
+            if i == 0 || !field.equalsIgnoreCase(name.asStr()) { continue }
+            switch parseIp(fields.get(0)) {
+                case Option.Some(ip) { out.push(ip) }
+                case Option.None { }
+            }
+            break
         }
     }
-    if s[i] != 0 && !isSpace(s[i]) { return 0 }
-    *out = value
-    return i
+    return out
 }
+
+/// The `nameserver` addresses in the text of a `resolv.conf`, or the fallback server when it has none.
+export fn dnsServerAddresses(text: *String) -> Vec<IpAddr> {
+    local out = Vec<IpAddr>()
+    for line in text.lines() {
+        local fields = fieldsOf(line)
+        if fields.length() < 2 || !fields.get(0).equals("nameserver") { continue }
+        switch parseIp(fields.get(1)) {
+            case Option.Some(ip) { out.push(ip) }
+            case Option.None { }
+        }
+    }
+    if out.isEmpty() { out.push(ipv4(DNS_FALLBACK_SERVER)) }
+    return out
+}
+
+/// `localhost` or a name under it, which always means the loopback address and is never sent to a server.
+/// @spec https://www.rfc-editor.org/rfc/rfc6761#section-6.3
+fn isLocalhost(name: *String) -> bool {
+    local lower = name.toLowerAscii()
+    return lower.equals("localhost") || lower.endsWith(".localhost")
+}
+
+// ---- messages ------------------------------------------------------------------------------------
+
+/// The query for the records of type `qtype` (`DNS_TYPE_A`, `DNS_TYPE_AAAA`) of `name`, class IN, recursion desired. Empty when
+/// `name` is not a valid domain name: empty, over 253 bytes, or with a label that is empty or over 63 bytes. One final dot is
+/// accepted (RFC 1035 sections 4.1 and 2.3.4).
+export fn dnsQueryMessage(id: u16, name: *String, qtype: u16) -> String {
+    local m = String()
+    local labels = (name.endsWith(".") ? name.slice(0, name.length() - 1) : name.clone()).split(".")
+    if name.length() == 0 || name.length() > 254 { return m }
+    m.push((id >> 8) as u8)
+    m.push((id & 0xff) as u8)
+    for b in [1, 0, 0, 1, 0, 0, 0, 0, 0, 0] { m.push(*b as u8) }       // RD; one question, no records
+    for label in labels {
+        if label.length() == 0 || label.length() > 63 { return String() }
+        m.push(label.length() as u8)
+        m.append(label)
+    }
+    m.push(0)
+    m.push((qtype >> 8) as u8)
+    m.push((qtype & 0xff) as u8)
+    m.push(0)
+    m.push(1)
+    return m
+}
+
+/// The big-endian u16 at `m[at]`.
+fn word(m: *String, at: usize) -> usize {
+    return (m.at(at) as usize) << 8 | m.at(at + 1) as usize
+}
+
+/// Index just past the (possibly compressed) name at `at`; past the end of `m` when it runs off the message.
+fn skipName(m: *String, at: usize) -> usize {
+    local i = at
+    while i < m.length() {
+        local c = m.at(i)
+        if c == 0 { return i + 1 }
+        if c >= 192 { return i + 2 }
+        i += 1 + c as usize
+    }
+    return m.length() + 1
+}
+
+/// The addresses in the response `m` to the query `id`: the records of type `qtype`, whatever name they hang on, so the end of a
+/// CNAME chain counts. `None` when `m` is not that response or the server could not answer (any RCODE but NOERROR and NXDOMAIN),
+/// and an empty list when the name has no such record.
+export fn dnsAnswerAddresses(m: *String, id: u16, qtype: u16) -> Option<Vec<IpAddr>> {
+    if m.length() < 12 || word(m, 0) != id as usize || m.at(2) < 128 { return Option.None }
+    local rcode = m.at(3) & 15
+    if rcode != 0 && rcode != 3 { return Option.None }
+    local out = Vec<IpAddr>()
+    local at: usize = 12
+    for i in 0 as usize..word(m, 4) { at = skipName(m, at) + 4 }
+    for i in 0 as usize..word(m, 6) {
+        at = skipName(m, at)
+        // TYPE, CLASS, TTL, RDLENGTH, RDATA (section 4.1.3)
+        if at + 10 > m.length() { break }
+        local kind = word(m, at)
+        local size = word(m, at + 8)
+        at += 10
+        if at + size > m.length() { break }
+        if kind == qtype as usize {
+            if kind == DNS_TYPE_AAAA && size == 16 { out.push(ipv6(m, at)) }
+            if kind == DNS_TYPE_A && size == 4 { out.push(ipv4((word(m, at) as u32) << 16 | word(m, at + 2) as u32)) }
+        }
+        at += size
+    }
+    return Option.Some(out)
+}
+
+// ---- queries -------------------------------------------------------------------------------------
+
+/// One question and what came back for it.
+class Question {
+    qtype: u16
+    id: u16
+    done: bool
+    found: Vec<IpAddr>
+
+    fn init(self, qtype: u16) {
+        self.qtype = qtype
+        self.id = 0
+        self.done = false
+        self.found = Vec<IpAddr>()
+    }
+}
+
+/// Sends the open questions to `server` on one socket and reads until each has its answer or a read times out.
+fn ask(server: *IpAddr, name: *String, questions: *Vec<Question>) {
+    local fd = sysUdpSocket(server.v6)
+    if fd < 0 { return }
+    defer sysClose(fd)
+    if sysConnect(fd, server, DNS_PORT as u16) < 0 { return }
+    sysSetRecvTimeout(fd, DNS_TIMEOUT_MS)
+    local open = 0
+    for q in questions {
+        if q.done { continue }
+        local raw: [u8; 2] = [0; 2]
+        sysRandom(&raw[0], 2)
+        q.id = (raw[0] as u16) << 8 | raw[1] as u16
+        local m = dnsQueryMessage(q.id, name, q.qtype)
+        if m.length() == 0 { return }
+        if sysWrite(fd, m.ptr, m.length()) > 0 { open++ }
+    }
+    // Every datagram uses up one of the replies this socket waits for, a wrong one included, so the loop ends.
+    while open > 0 {
+        local buf: [u8; 1500] = [0; 1500]
+        local got = sysRead(fd, &buf[0], 1500)
+        if got <= 0 { return }
+        open--
+        local m = String(fromParts(&buf[0], got as usize))
+        for q in questions {
+            if q.done { continue }
+            switch dnsAnswerAddresses(&m, q.id, q.qtype) {
+                case Option.Some(found) {
+                    q.found = found
+                    q.done = true
+                }
+                case Option.None { }
+            }
+        }
+    }
+}
+
+/// Asks the servers in turn for the records of the given types; an answer to one type is enough to stop after an attempt, so a
+/// server that drops AAAA queries costs one timeout and not three.
+fn query(servers: *Vec<IpAddr>, name: *String, v4: bool, v6: bool) -> Vec<IpAddr> {
+    local questions = Vec<Question>()
+    if v6 { questions.push(Question(DNS_TYPE_AAAA)) }
+    if v4 { questions.push(Question(DNS_TYPE_A)) }
+    local out = Vec<IpAddr>()
+    for attempt in 0 as usize..DNS_ATTEMPTS {
+        ask(servers.get(attempt % servers.length()), name, &questions)
+        local allDone = true
+        for q in questions {
+            if !q.done { allDone = false }
+            for ip in q.found { out.push(*ip) }
+            q.found.clear()
+        }
+        if allDone || !out.isEmpty() { break }
+    }
+    return out
+}
+
+/// Whether the host has a route to `ip`: connecting a UDP socket makes the kernel choose one and sends nothing.
+fn reachable(ip: *IpAddr) -> bool {
+    local fd = sysUdpSocket(ip.v6)
+    if fd < 0 { return false }
+    local ok = sysConnect(fd, ip, DNS_PORT as u16) == 0
+    sysClose(fd)
+    return ok
+}
+
+/// `found` in the order to try: reachable IPv6, reachable IPv4, then the rest; each group keeps its order.
+fn ordered(found: *Vec<IpAddr>) -> Vec<IpAddr> {
+    if found.length() < 2 { return found.clone() }
+    local routed = Vec<bool>()
+    for ip in found { routed.push(reachable(ip)) }
+    local out = Vec<IpAddr>()
+    for ip, i in found { if *routed.get(i) && ip.v6 { out.push(*ip) } }
+    for ip, i in found { if *routed.get(i) && !ip.v6 { out.push(*ip) } }
+    for ip, i in found { if !*routed.get(i) { out.push(*ip) } }
+    return out
+}
+
+/// The addresses of the versions asked for, unordered.
+fn lookup(name: *String, v4: bool, v6: bool) -> Vec<IpAddr> {
+    local out = Vec<IpAddr>()
+    switch parseIp(name) {
+        case Option.Some(ip) {
+            if ip.v6 ? v6 : v4 { out.push(ip) }
+            return out
+        }
+        case Option.None { }
+    }
+    local hosts = fsReadAllString("/etc/hosts")
+    for ip in dnsHostsAddresses(&hosts, name) {
+        if ip.v6 ? v6 : v4 { out.push(*ip) }
+    }
+    if !out.isEmpty() { return out }
+    if isLocalhost(name) {
+        if v6 { out.push(ipv6Loopback()) }
+        if v4 { out.push(ipv4(2130706433)) }
+        return out
+    }
+    local conf = fsReadAllString("/etc/resolv.conf")
+    local servers = dnsServerAddresses(&conf)
+    return query(&servers, name, v4, v6)
+}
+
+/// Every address of `name`, IPv6 and IPv4, in the order to try them; empty when it cannot be resolved.
+export fn dnsResolve(name: *String) -> Vec<IpAddr> {
+    local found = lookup(name, true, true)
+    return ordered(&found)
+}
+
+/// Connects a new TCP socket to `port` on the first of `addrs` (from `dnsResolve`) that accepts; the fd, or -1 when none does.
+/// @cost the addresses are tried one after the other, so one that never answers costs the connect timeout of the OS.
+export fn connectAny(addrs: *Vec<IpAddr>, port: u16) -> i32 {
+    for ip in addrs {
+        local fd = sysTcpSocket(ip.v6)
+        if fd < 0 { continue }
+        if sysConnect(fd, ip, port) == 0 { return fd }
+        sysClose(fd)
+    }
+    return -1
+}
+
+// ---- IPv4 short forms ----------------------------------------------------------------------------
 
 /// `s` is a dotted-quad IPv4 literal (`"10.0.0.7"`) and nothing else.
 export fn dnsParseIPv4(s: *u8, out: *u32) -> bool {
-    local end: usize = parseIPv4At(s, 0, out)
-    return end != 0 && s[end] == 0
-}
-
-/// Case-insensitive: does the token at `s[at..]` (ends at whitespace/newline/NUL) equal `name`?
-fn tokenEquals(s: *u8, at: usize, name: *u8) -> bool {
-    local i: usize = 0
-    while name[i] != 0 {
-        if toLower(s[at + i]) != toLower(name[i]) { return false }
-        i = i + 1
-    }
-    local c: u8 = s[at + i]
-    return c == 0 || isSpace(c)
-}
-
-fn skipLine(s: *u8, i: usize) -> usize {
-    local p: usize = i
-    while s[p] != 0 && s[p] != 10 { p = p + 1 }
-    if s[p] == 10 { p = p + 1 }
-    return p
-}
-
-/// First `nameserver` of `/etc/resolv.conf`; the fallback server when there is none.
-export fn dnsServer(out: *u32) -> bool {
-    local buf: [u8; 4096] = [0; 4096]
-    *out = DNS_FALLBACK_SERVER
-    if fsReadAll("/etc/resolv.conf", &buf[0], 4096) <= 0 { return false }
-    local p: usize = 0
-    while buf[p] != 0 {
-        local q: usize = p
-        while isFieldGap(buf[q]) { q++ }
-        if tokenEquals(&buf[0], q, "nameserver") {
-            q += 10
-            while isFieldGap(buf[q]) { q++ }
-            local ip: u32 = 0
-            if parseIPv4At(&buf[0], q, &ip) != 0 {
-                *out = ip
-                return true
-            }
+    local text = String(fromC(s))
+    switch parseIp(&text) {
+        case Option.Some(ip) {
+            if ip.v6 { return false }
+            *out = ip.toV4()
+            return true
         }
-        p = skipLine(&buf[0], p)
+        case Option.None { }
     }
     return false
+}
+
+/// Copies up to `max` IPv4 values of `found` to `out`; how many.
+fn copyV4(found: *Vec<IpAddr>, out: *u32, max: usize) -> usize {
+    local n: usize = 0
+    for ip in found {
+        if n == max || ip.v6 { continue }
+        out[n] = ip.toV4()
+        n++
+    }
+    return n
+}
+
+/// First IPv4 `nameserver` of `/etc/resolv.conf`; false, with the fallback server in `out`, when there is none.
+export fn dnsServer(out: *u32) -> bool {
+    *out = DNS_FALLBACK_SERVER
+    local conf = fsReadAllString("/etc/resolv.conf")
+    if !conf.contains("nameserver") { return false }
+    return copyV4(&dnsServerAddresses(&conf), out, 1) > 0
 }
 
 /// Looks `name` up in `/etc/hosts` (IPv4 entries only, aliases included).
 export fn dnsHostsLookup(name: *u8, out: *u32) -> bool {
-    local buf: [u8; 4096] = [0; 4096]
-    if fsReadAll("/etc/hosts", &buf[0], 4096) <= 0 { return false }
-    local p: usize = 0
-    while buf[p] != 0 {
-        local q: usize = p
-        while isFieldGap(buf[q]) { q++ }
-        local ip: u32 = 0
-        local after: usize = 0
-        if buf[q] != b'#' { after = parseIPv4At(&buf[0], q, &ip) }
-        if after != 0 {
-            local r: usize = after
-            while buf[r] != 0 && buf[r] != b'\n' && buf[r] != b'#' {
-                while isFieldGap(buf[r]) { r++ }
-                if buf[r] != 0 && buf[r] != b'\n' && buf[r] != b'#' {
-                    if tokenEquals(&buf[0], r, name) {
-                        *out = ip
-                        return true
-                    }
-                    while buf[r] != 0 && !isSpace(buf[r]) { r++ }
-                }
-            }
-        }
-        p = skipLine(&buf[0], p)
-    }
-    return false
+    local text = fsReadAllString("/etc/hosts")
+    local wanted = String(fromC(name))
+    return copyV4(&dnsHostsAddresses(&text, &wanted), out, 1) > 0
 }
 
-/// Writes the question for `name` (A, class IN) into `pkt`; returns the length, 0 when the name is
-/// empty, has a label over 63 bytes or does not fit.
-fn buildQuery(pkt: *u8, cap: usize, id: u32, name: *u8) -> usize {
-    local n: usize = strlen(name)
-    if n == 0 || n + 18 > cap { return 0 }
-    pkt[0] = ((id / 256) % 256) as u8
-    pkt[1] = (id % 256) as u8
-    pkt[2] = 1      // RD
-    pkt[3] = 0
-    pkt[4] = 0
-    pkt[5] = 1      // QDCOUNT
-    local k: usize = 6
-    while k < 12 {
-        pkt[k] = 0
-        k = k + 1
-    }
-    local out: usize = 12
-    local i: usize = 0
-    while i < n {
-        local labelAt: usize = out
-        out = out + 1
-        local len: usize = 0
-        while i < n && name[i] != 46 {
-            pkt[out] = name[i]
-            out = out + 1
-            len = len + 1
-            i = i + 1
-        }
-        if len == 0 || len > 63 { return 0 }
-        pkt[labelAt] = len as u8
-        if i < n { i = i + 1 }
-    }
-    pkt[out] = 0
-    pkt[out + 1] = 0
-    pkt[out + 2] = DNS_TYPE_A as u8
-    pkt[out + 3] = 0
-    pkt[out + 4] = 1    // IN
-    return out + 5
-}
-
-/// Index just past the (possibly compressed) name at `i`; `n + 1` when it runs off the packet.
-fn skipName(p: *u8, n: usize, i: usize) -> usize {
-    local at: usize = i
-    while at < n {
-        local c: u8 = p[at]
-        if c == 0 { return at + 1 }
-        if c >= 192 { return at + 2 }
-        at = at + 1 + (c as usize)
-    }
-    return n + 1
-}
-
-/// Collects up to `max` A records of the response `p[0..n]` into `out`; returns how many, or -1 when
-/// the packet is not an answer to `id` / the server reported an error.
-fn parseAnswer(p: *u8, n: usize, id: u32, out: *u32, max: usize) -> isize {
-    if n < 12 { return -1 }
-    if (p[0] as u32) * 256 + (p[1] as u32) != id { return -1 }
-    if p[2] < 128 { return -1 }         // not a response
-    if p[3] % 16 != 0 { return -1 }     // RCODE
-    local qd: usize = (p[4] as usize) * 256 + (p[5] as usize)
-    local an: usize = (p[6] as usize) * 256 + (p[7] as usize)
-    local at: usize = 12
-    local k: usize = 0
-    while k < qd {
-        at = skipName(p, n, at) + 4
-        k = k + 1
-    }
-    local found: usize = 0
-    k = 0
-    while k < an && at < n {
-        at = skipName(p, n, at)
-        if at + 10 > n { return found as isize }
-        local rtype: usize = (p[at] as usize) * 256 + (p[at + 1] as usize)
-        local rdlen: usize = (p[at + 8] as usize) * 256 + (p[at + 9] as usize)
-        at = at + 10
-        if at + rdlen > n { return found as isize }
-        if rtype == DNS_TYPE_A && rdlen == 4 && found < max {
-            local v: u32 = (p[at] as u32) * 16777216 + (p[at + 1] as u32) * 65536
-            v = v + (p[at + 2] as u32) * 256 + (p[at + 3] as u32)
-            out[found] = v
-            found = found + 1
-        }
-        at = at + rdlen
-        k = k + 1
-    }
-    return found as isize
-}
-
-/// Asks `server` (UDP port 53) for the A records of `name`; fills up to `max` addresses and returns
-/// the count (0 = the name exists but has no A record, or it does not exist / the server never
-/// answered).
+/// Asks `server` (UDP port 53) for the A records of `name`; fills up to `max` addresses and returns the count (0 = no A record,
+/// no such name, or no answer).
 export fn dnsQuery(server: u32, name: *u8, out: *u32, max: usize) -> usize {
-    local pkt: [u8; 512] = [0; 512]
-    local resp: [u8; 1500] = [0; 1500]
-    queryId = (queryId + 1) % 65536
-    local id: u32 = queryId
-    local len: usize = buildQuery(&pkt[0], 512, id, name)
-    if len == 0 { return 0 }
-    local fd: i32 = sysUdpSocket()
-    if fd < 0 { return 0 }
-    if sysTcpConnect(fd, server, 53) < 0 {
-        sysClose(fd)
-        return 0
-    }
-    sysSetRecvTimeout(fd, DNS_TIMEOUT_MS)
-    local attempt: i32 = 0
-    local result: usize = 0
-    local done: bool = false
-    while !done && attempt < DNS_ATTEMPTS {
-        attempt = attempt + 1
-        if sysWrite(fd, &pkt[0], len) > 0 {
-            local got: isize = sysRead(fd, &resp[0], 1500)
-            if got > 0 {
-                local count: isize = parseAnswer(&resp[0], got as usize, id, out, max)
-                if count >= 0 {
-                    result = count as usize
-                    done = true
-                }
-            }
-        }
-    }
-    sysClose(fd)
-    return result
+    local servers = Vec<IpAddr>()
+    servers.push(ipv4(server))
+    local wanted = String(fromC(name))
+    return copyV4(&query(&servers, &wanted, true, false), out, max)
 }
 
-/// Resolves `name` to up to `max` IPv4 addresses: literal, then `/etc/hosts`, then DNS.
+/// Resolves `name` to up to `max` IPv4 addresses.
 export fn dnsResolveAll(name: *u8, out: *u32, max: usize) -> usize {
-    if max == 0 { return 0 }
-    if dnsParseIPv4(name, &out[0]) { return 1 }
-    if dnsHostsLookup(name, &out[0]) { return 1 }
-    local server: u32 = 0
-    dnsServer(&server)
-    return dnsQuery(server, name, out, max)
+    local wanted = String(fromC(name))
+    return copyV4(&lookup(&wanted, true, false), out, max)
 }
 
 /// Resolves `name` to its first IPv4 address; false when it cannot be resolved.

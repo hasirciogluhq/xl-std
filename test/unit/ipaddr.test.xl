@@ -1,0 +1,94 @@
+// std/net/addr: parsing and the canonical text of IPv4 and IPv6 addresses (RFC 4291 section 2.2, RFC 5952), and the class tests.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEqStr, expectTrue, expectFalse, expectEq
+from "std" import String, Option, IpAddr, Display, format, parseIp, ipv4, ipv6, ipv6Any, ipv6Loopback
+
+/// The canonical text of `text`, or "refused".
+fn canon(text: str) -> String {
+    local s = String(text)
+    switch parseIp(&s) {
+        case Option.Some(a) { return a.toString() }
+        case Option.None { return String("refused") }
+    }
+    return String()
+}
+
+fn ip(text: str) -> IpAddr {
+    local s = String(text)
+    return parseIp(&s).unwrap()
+}
+
+fn expectCanon(t: *T, text: str, want: str) {
+    local got = canon(text)
+    expectEqStr(t, got.asStr(), want)
+}
+
+fn v4Text(t: *T) {
+    expectCanon(t, "127.0.0.1", "127.0.0.1")
+    expectCanon(t, "255.255.255.255", "255.255.255.255")
+    expectCanon(t, "0.0.0.0", "0.0.0.0")
+    for bad in ["", "1.2.3", "1.2.3.4.5", "256.1.1.1", "01.2.3.4", "1.2.3.", " 1.2.3.4", "1.2.3.4 ", "a.b.c.d", "1..2.3"] {
+        expectCanon(t, *bad, "refused")
+    }
+    expectEq(t, ip("10.0.0.7").toV4() as i64, 0x0a000007)
+    expectTrue(t, ip("10.0.0.7") == ipv4(0x0a000007))
+}
+
+fn v6Text(t: *T) {
+    expectCanon(t, "::", "::")
+    expectCanon(t, "::1", "::1")
+    expectCanon(t, "1::", "1::")
+    expectCanon(t, "2001:0DB8:0000:0000:0000:0000:0002:0001", "2001:db8::2:1")
+    expectCanon(t, "2001:db8:0:1:1:1:1:1", "2001:db8:0:1:1:1:1:1")            // one zero group is not shortened (4.2.2)
+    expectCanon(t, "2001:0:0:1:0:0:0:1", "2001:0:0:1::1")                     // the longest run (4.2.3)
+    expectCanon(t, "2001:db8:0:0:1:0:0:1", "2001:db8::1:0:0:1")               // the first run on a tie
+    expectCanon(t, "1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:0")
+    expectCanon(t, "::2:3:4:5:6:7:8", "0:2:3:4:5:6:7:8")
+    expectCanon(t, "1:0:0:0:0:0:0:0", "1::")
+    expectCanon(t, "::ffff:192.0.2.1", "::ffff:192.0.2.1")
+    expectCanon(t, "::ffff:c000:201", "::ffff:192.0.2.1")
+    expectCanon(t, "64:ff9b::192.0.2.33", "64:ff9b::c000:221")
+    expectCanon(t, "1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304")
+    expectCanon(t, "fe80::1%12", "fe80::1%12")
+    for bad in [":", ":::", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8::", "::1:2:3:4:5:6:7:8", "12345::", "g::",
+                "1:", ":1", "[::1]", "::1%", "::1%eth0", "::1%0", "1:2:3:4:5:6:7:1.2.3.4", "::1.2.3", "::1.2.3.4:5", "::1 "] {
+        expectCanon(t, *bad, "refused")
+    }
+}
+
+fn classes(t: *T) {
+    expectTrue(t, ip("127.9.9.9").isLoopback() && ip("::1").isLoopback() && ip("::ffff:127.0.0.1").isLoopback())
+    expectFalse(t, ip("128.0.0.1").isLoopback() || ip("::2").isLoopback() || ip("::").isLoopback() || ip("1::1").isLoopback())
+    expectTrue(t, ip("0.0.0.0").isUnspecified() && ip("::").isUnspecified())
+    expectFalse(t, ip("0.0.0.1").isUnspecified() || ip("::1").isUnspecified())
+    expectTrue(t, ip("169.254.1.1").isLinkLocal() && ip("fe80::1").isLinkLocal() && ip("febf::1").isLinkLocal())
+    expectFalse(t, ip("169.253.1.1").isLinkLocal() || ip("fec0::1").isLinkLocal())
+    expectTrue(t, ip("224.0.0.1").isMulticast() && ip("ff02::1").isMulticast())
+    expectFalse(t, ip("192.0.2.1").isMulticast() || ip("2001:db8::1").isMulticast())
+}
+
+fn valuesAndPorts(t: *T) {
+    local any = ipv6Any()
+    local one = ipv6Loopback()
+    expectTrue(t, any == ip("::") && one == ip("::1"))
+    expectFalse(t, any == one)
+    expectFalse(t, ip("1.2.3.4") == ip("::ffff:1.2.3.4"))
+    expectTrue(t, ip("1.2.3.4") == ip("::ffff:1.2.3.4").unmap())
+    expectTrue(t, one == one.unmap())
+    expectFalse(t, ip("fe80::1%1") == ip("fe80::1%2"))
+    local raw = String("..................")
+    expectEqStr(t, ipv6(&raw, 2).toString().asStr(), "2e2e:2e2e:2e2e:2e2e:2e2e:2e2e:2e2e:2e2e")
+    expectEqStr(t, one.withPort(8080).asStr(), "[::1]:8080")
+    expectEqStr(t, ip("10.1.2.3").withPort(80).asStr(), "10.1.2.3:80")
+    local d: Display = &one
+    expectEqStr(t, format("<{}>", &d).asStr(), "<::1>")
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "IPv4 text", v4Text)
+    test(&s, "IPv6 text", v6Text)
+    test(&s, "address classes", classes)
+    test(&s, "values and ports", valuesAndPorts)
+    return suiteRun(&s)
+}
