@@ -96,8 +96,11 @@ export class Vec<T> {
         *self.slot(i) = v
     }
 
+    /// Appends `v`.
+    /// @cost `O(1)`; `reserve` is called only when the slots are full, so the usual push is one
+    /// @cost comparison and one write.
     fn push(self, v: T) {
-        self.reserve(self.len + 1)
+        if self.len == self.cap { self.reserve(self.len + 1) }
         __builtin_write(self.slot(self.len), v)
         self.len = self.len + 1
     }

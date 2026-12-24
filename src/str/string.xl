@@ -103,8 +103,10 @@ export class String {
         self.cap = want
     }
 
+    /// Appends one byte.
+    /// @cost `O(1)`; `reserve` is called only when the buffer is full.
     fn push(self, b: u8) {
-        self.reserve(self.len + 1)
+        if self.len == self.cap { self.reserve(self.len + 1) }
         self.ptr[self.len] = b
         self.len = self.len + 1
         self.ptr[self.len] = 0
