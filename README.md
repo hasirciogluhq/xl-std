@@ -66,7 +66,7 @@ Both scripts take the compiler as the first argument (default `$XLC`, then `xlc`
 
 `.github/workflows/ci.yml` installs `xlc` with `.github/scripts/install-xlc.sh`: the newest **stable** release of the compiler when it has one, otherwise the newest **pre-release** (`-rc.N`). It then type-checks the library for every supported target and runs the unit and end-to-end suites on Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows. While the compiler repository is private, add the repository secret `XLC_TOKEN` (a token with read access to it).
 
-A release is a version tag: `git tag v1.2.0 && git push origin v1.2.0`. `.github/workflows/release.yml` checks the tag (`vMAJOR.MINOR.PATCH`, a suffix after `-` makes it a pre-release), runs the CI workflow, and attaches `xl-std_<version>.tar.gz` and its checksum to a GitHub release. A tag never moves.
+Releases are made by [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/) on `main` (`feat(net): ...`, `fix(tls): ...`). It keeps a release pull request open; merging it writes `CHANGELOG.md`, tags the merge commit and starts `.github/workflows/release.yml`, which checks the tag (`vMAJOR.MINOR.PATCH`, a suffix after `-` makes it a pre-release), runs the CI workflow, and attaches `xl-std_<version>.tar.gz` and its checksum to the GitHub release, a draft until then. A tag never moves.
 
 ## Comment tags
 

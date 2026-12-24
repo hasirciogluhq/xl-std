@@ -1,6 +1,7 @@
 name: release
 
-# Publishes a release of the standard library when a version tag is pushed. The stdlib is a package named by this repository and versioned
+# Publishes a release of the standard library: release-please.yml dispatches it on the tag it made, whose GitHub release is a draft
+# until this workflow has tested the tag and uploaded the archive; a version tag pushed by hand starts it too. The stdlib is a package named by this repository and versioned
 # by git tags (`xlang-docs/compiler/packages.md`), so the tag itself is the release; this workflow tests it, then attaches a source archive
 # and its checksum to a GitHub release.
 #
@@ -92,6 +93,8 @@ jobs:
           [ "$PRERELEASE" = true ] && flags+=(--prerelease)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.tar.gz dist/checksums.txt --clobber
+            # The draft of release-please becomes public only now, with its archive in place.
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then gh release edit "$TAG" --draft=false; fi
           else
             gh release create "$TAG" dist/*.tar.gz dist/checksums.txt "${flags[@]}"
           fi
