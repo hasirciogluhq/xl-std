@@ -121,7 +121,7 @@ export class Client {
     /// Sends `req` and hands the body to `sink(r, chunk)` as it arrives; the returned Response has an empty body.
     fn stream<F>(self, req: *Request, sink: F) -> Result<Response, HttpError> {
         local net = NetConn()
-        return self.streamVia(&net, req, sink)
+        return self.streamVia<F>(&net, req, sink)
     }
 
     /// `stream` over the transport `t`, which is closed when the call returns.
