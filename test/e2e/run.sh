@@ -53,7 +53,7 @@ tests=(
   "argv|0|argv ok|0|1"
   "panics|134|before|0|0"
   "vecpanic|134|before|0|0"
-  "threads|0|40000|1|0"
+  "threads|0|40000|1|1"
   "ipv6|0|ipv6 |1|1"
   "try|0|try ok|0|0"
   "random|0|random ok|0|0"

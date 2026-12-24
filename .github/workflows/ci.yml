@@ -104,7 +104,9 @@ jobs:
         run: |
           xlc test/e2e/process.xl -M std="$PWD/src" --import std -DfeatureDefaultAllocator=true -o process.exe
           ./process.exe
-      - name: IPv6 test
+      - name: Thread and IPv6 tests
         run: |
-          xlc test/e2e/ipv6.xl -M std="$PWD/src" --import std -DfeatureDefaultAllocator=true -o ipv6.exe
-          ./ipv6.exe
+          for t in threads ipv6; do
+            xlc test/e2e/$t.xl -M std="$PWD/src" --import std -DfeatureDefaultAllocator=true -o $t.exe
+            ./$t.exe
+          done

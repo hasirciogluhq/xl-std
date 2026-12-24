@@ -312,11 +312,13 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/sock.xl:230:/// @errno reported as -1), so a caller that can use IPv4 falls back on any negative result.
 ```
 
-### @platform (2)
+### @platform (4)
 
 ```
 ./sys/sock.xl:351:/// @platform IPV6_V6ONLY is on by default on Windows, off on macOS, and a sysctl decides on Linux (net.ipv6.bindv6only), so it is
 ./sys/sock.xl:352:/// @platform always cleared here (https://learn.microsoft.com/en-us/windows/win32/winsock/dual-stack-sockets).
+./sys/windows.xl:217:/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
+./sys/windows.xl:218:/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
 ```
 
 ### @spec (24)
@@ -505,5 +507,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 302 tag lines.
+Total: 304 tag lines.
 <!-- END COLLECTED TAGS -->
