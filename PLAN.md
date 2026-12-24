@@ -55,7 +55,7 @@ Finished work lives in the code, `xlang-docs/std/` and git history.
 ## 9. TLS
 - Public API and record/handshake buffers on `String`, `Vec` and the phase 5 streams (`tlsConnect`, `tlsRead`, `tlsWrite`, credential loaders).
 - One PEM reader: `tls/truststore` keeps its own copy of `encoding/pem` (block scan and base64 table).
-- TLS 1.3: HelloRetryRequest; P-256 / P-384 key shares.
+- TLS 1.3 client: HelloRetryRequest; P-256 / P-384 key shares. X25519MLKEM768 in both roles.
 - ALPN (RFC 7301); server-side SNI with several certificates; client certificates.
 - Session resumption: 1.3 PSK tickets, 1.2 tickets (RFC 5077).
 - AES-CCM suites; Ed25519 certificates.

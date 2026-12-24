@@ -238,13 +238,22 @@ poolWait
 
 # Server/client pairs (TLS 1.3 server, HTTPS server): see `pairs` above. These stay sequential: each needs
 # its own port and a live peer, so overlapping them would only make a failure harder to attribute.
-run_pair() {   # label server-bin client-bin text mode(native|docker:PLAT|windows) port
-  local label=$1 srv=$2 cli=$3 text=$4 mode=$5 port=$6 out code
+run_pair() {   # label server-bin client-bin text mode(native|docker:PLAT|windows) port retry(1: also try a TLS 1.3 HelloRetryRequest)
+  local label=$1 srv=$2 cli=$3 text=$4 mode=$5 port=$6 retry=$7 out code
   case "$mode" in
     native)
       "$srv" >"$work/srv.log" 2>&1 & spid=$!
       # wait until the server accepts on its port (up to 10 s), instead of a fixed sleep that races a loaded machine
       for _ in $(seq 100); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.1; done
+      # A client whose only key share is for a group the server lacks (P-521 here, X25519MLKEM768 in OpenSSL 3.5)
+      # must get a HelloRetryRequest. Before the client below, which ends the server.
+      if [ "$retry" = 1 ] && command -v openssl >/dev/null 2>&1; then
+        out=$(printf 'GET /\r\n\r\n' | openssl s_client -connect "127.0.0.1:$port" -tls1_3 -groups P-521:X25519 -quiet 2>&1)
+        if ! grep -qF "hello tls13" <<<"$out"; then
+          kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; spid=
+          failLine "$label" "HelloRetryRequest" "$out"; return
+        fi
+      fi
       out=$("$cli" 2>&1); code=$?
       ;;
     docker:*)
@@ -290,6 +299,7 @@ for p in "${pairs[@]}"; do
     esac
     cert=$variant
     port=$((port + 1))
+    retry=0; [ "$srvname" = tlsserver ] && [[ $variant != *-12 ]] && retry=1
     legs=("native:$host_os")
     [ "$docker_ok" = 1 ] && legs+=("docker:arm64" "docker:amd64")
     command -v cxrun >/dev/null 2>&1 && legs+=("windows:windows")
@@ -307,7 +317,7 @@ for p in "${pairs[@]}"; do
       # (`${a[@]+"${a[@]}"}`: an empty array is not an unbound variable under `set -u` in bash 3.2)
       if "$xlang" build "$here/$srvname.xl" ${target[@]+"${target[@]}"} -D "tlsPort=$port" ${extra[@]+"${extra[@]}"} -o "$s" 2>"$work/pair.err" &&
          "$xlang" build "$here/$cliname.xl" ${target[@]+"${target[@]}"} -D "tlsPort=$port" ${extra[@]+"${extra[@]}"} -o "$c" 2>>"$work/pair.err"; then
-        run_pair "$suffix/$srvname+$cliname/$cert" "$s" "$c" "$text" "$runmode" "$port"
+        run_pair "$suffix/$srvname+$cliname/$cert" "$s" "$c" "$text" "$runmode" "$port" "$retry"
       else
         failLine "$suffix/$srvname+$cliname/$cert" "build" "$(cat "$work/pair.err")"
       fi

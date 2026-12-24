@@ -138,7 +138,7 @@ export fn tlsErrorText(code: i32) -> *u8 {
         case TLS_ERR_FINISHED { return "handshake Finished MAC mismatch" }
         case TLS_ERR_ENTROPY { return "no random bytes available" }
         case TLS_ERR_MEMORY { return "out of memory" }
-        case TLS_ERR_RETRY { return "HelloRetryRequest is not supported" }
+        case TLS_ERR_RETRY { return "the server asked for another key share (HelloRetryRequest), which the client does not support" }
         case TLS_ERR_UNSUPPORTED { return "no cipher suite, group or signature scheme in common" }
         case TLS_ERR_CLOCK { return "system clock unavailable" }
         case TLS_ERR_DNS { return "host name could not be resolved" }
