@@ -187,7 +187,8 @@ fn implHead(src: *Source, d: *Decl, iface: str) {
 
 /// `@hashKey`: `impl HashKey`, so the type can key a `HashMap`. `hashKey` folds the fields not marked `@skip` into
 /// the seed with std's hash functions; `equalsKey` compares the same fields. A field of another type uses its own
-/// `hashKey` and `equalsKey`, so its type needs `impl HashKey`. Floats are hashed by their integer part.
+/// `hashKey` and `equalsKey`, so its type needs `impl HashKey`; that includes the arguments of a generic type,
+/// so `Pair<i32, i32>` cannot be a key. Floats are hashed by their integer part.
 @attribute export fn hashKey(decl: str) -> str {
     local d = parseDecl(decl)
     local src = Source()

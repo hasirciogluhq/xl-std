@@ -30,6 +30,17 @@ struct Pair<A, B> {
     b: B
 }
 
+@derive(equality, display, hashKey)
+struct Marked {
+    @rename("px")
+    x: i32
+    @skip
+    cache: u64
+}
+
+@derive(equality, display)
+struct Empty { }
+
 fn parsed(t: *T) {
     local d = parseDecl("struct Pair\nattr repr c\ngeneric A\ngeneric B\nfield a A\nattr skip\nfield b *u8\nattr rename \"the \\\"b\\\"\" short=2\nmethod get\n")
     expectTrue(t, d.kind.asStr() == "struct")
@@ -109,6 +120,29 @@ fn hashed(t: *T) {
     expectTrue(t, n.equalsKey(&m as *void))
 }
 
+fn marked(t: *T) {
+    local a = Marked { x: 1, cache: 5 }
+    local b = Marked { x: 1, cache: 6 }
+    local c = Marked { x: 2, cache: 5 }
+    expectTrue(t, a == b)
+    expectFalse(t, a == c)
+    expectTrue(t, a.hashKey(3) == b.hashKey(3))
+    expectTrue(t, a.equalsKey(&b as *void))
+    expectFalse(t, a.equalsKey(&c as *void))
+    local out = String()
+    a.display(&out)
+    expectTrue(t, out.asStr() == "Marked { px: 1 }")
+}
+
+fn empty(t: *T) {
+    local a = Empty { }
+    local b = Empty { }
+    expectTrue(t, a == b)
+    local out = String()
+    a.display(&out)
+    expectTrue(t, out.asStr() == "Empty {}")
+}
+
 @entry fn main() -> i32 {
     local s: Suite = Suite { }
     suiteInit(&s)
@@ -118,5 +152,7 @@ fn hashed(t: *T) {
     test(&s, "@equality compares the fields", equal)
     test(&s, "@display writes the fields", shown)
     test(&s, "@hashKey hashes and compares the fields", hashed)
+    test(&s, "@derive runs its list, @skip and @rename mark a field", marked)
+    test(&s, "@derive on a struct without fields", empty)
     return suiteRun(&s)
 }
