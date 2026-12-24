@@ -1,7 +1,7 @@
 // std/thread: OS threads on the raw syscalls of `std/sys` (plan 7.3). A thread's stack is mapped
 // with `sysMap`; the kernel clears `ctid` when the thread has fully exited, which is what
 // `threadJoin` waits for before the stack is released.
-from "../sys" import sysMap, sysUnmap, sysThreadCreate, sysThreadRelease, sysThreadId, sysWait, sysWake, sysYield
+from "../sys" import sysMap, sysMapGuarded, sysUnmapGuarded, sysThreadCreate, sysThreadRelease,sysThreadId, sysWait, sysWake, sysYield
 from "../mem/mem" import Heap
 from "sync" import Mutex, mutexLock, mutexUnlock
 from "../runtime" import panic
@@ -26,8 +26,27 @@ global heap: Heap
 global zombieLock: Mutex
 global zombies: *ThreadCtx
 
+/// The region a thread is started on.
+/// @platform on Linux it is the stack itself, with a guard page below it. macOS and Windows make their own guarded stack of the same
+/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
+fn mapStack(size: usize) -> *void {
+#if os == "linux"
+    return sysMapGuarded(size)
+#else
+    return sysMap(size)
+#endif
+}
+
+fn unmapStack(stack: *void, size: usize) {
+#if os == "linux"
+    sysUnmapGuarded(stack, size)
+#else
+    sysThreadRelease(stack, size)
+#endif
+}
+
 fn release(c: *ThreadCtx) {
-    sysThreadRelease(c.stack, c.stackSize)
+    unmapStack(c.stack, c.stackSize)
     heap.free(c as *void)
 }
 
@@ -54,13 +73,21 @@ fn threadMain(p: *void) {
     c.entry(c.arg)
 }
 
-/// Starts `entry(arg)` on a new OS thread.
+/// Starts `entry(arg)` on a new OS thread with a stack of STACK_SIZE bytes.
 export fn threadStart(entry: fn(*void), arg: *void) -> Thread {
+    return threadStartSized(entry, arg, STACK_SIZE)
+}
+
+/// `threadStart` with a stack of `stackSize` bytes, rounded up to whole 64 KiB units. Only the part that is used takes memory. A stack
+/// that overflows ends the process instead of writing over other memory.
+/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
+export fn threadStartSized(entry: fn(*void), arg: *void, stackSize: usize) -> Thread {
+    local size = (stackSize + 65535) & ~(65535 as usize)
     reap()
     local t: Thread = Thread { ctx: nil }
     local c: *ThreadCtx = heap.alloc(sizeOf(ThreadCtx), alignOf(ThreadCtx)) as *ThreadCtx
     if c == nil { return t }
-    local stack: *void = sysMap(STACK_SIZE)
+    local stack: *void = mapStack(size)
     if stack == nil {
         heap.free(c as *void)
         return t
@@ -68,13 +95,13 @@ export fn threadStart(entry: fn(*void), arg: *void) -> Thread {
     c.entry = entry
     c.arg = arg
     c.stack = stack
-    c.stackSize = STACK_SIZE
+    c.stackSize = size
     c.tid = 1
     c.detached = 0
     c.next = nil
-    local r: i64 = sysThreadCreate(threadMain, c as *void, stack, STACK_SIZE, &c.tid)
+    local r: i64 = sysThreadCreate(threadMain, c as *void, stack, size, &c.tid)
     if r < 0 {
-        sysUnmap(stack, STACK_SIZE)
+        unmapStack(stack, size)
         heap.free(c as *void)
         return t
     }
