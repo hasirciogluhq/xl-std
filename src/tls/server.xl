@@ -5,7 +5,8 @@
 // (`pickScheme`). No client certificates, no resumption, no HelloRetryRequest: a TLS 1.3 client without an x25519 key
 // share fails with TLS_ERR_RETRY. A TLS 1.2 ClientHello carrying TLS_FALLBACK_SCSV while TLS 1.3 is allowed is a
 // downgrade (RFC 7507 section 3).
-from "../sys" import sysTcpSocket, sysTcpListen, sysTcpAccept, sysClose, sysMap, sysUnmap
+from "../sys" import sysTcpSocket, sysListen, sysTcpAccept, sysClose, sysMap, sysUnmap
+from "../net/addr" import IpAddr, ipv4
 from "../crypto/x509/x509" import KEY_RSA, KEY_EC_P384
 from "conn" import TlsConn, TLS_OK, TLS_ERR_IO, TLS_ERR_PROTOCOL, TLS_ERR_VERSION, TLS_ERR_MEMORY, TLS_ERR_RETRY
 from "conn" import TLS_ERR_UNSUPPORTED, TLS_ERR_FINISHED, TLS_ERR_DOWNGRADE, TLS_1_2, TLS_1_3
@@ -19,12 +20,18 @@ from "server13" import server13
 from "server12" import server12
 from "wire" import get16, copyBytes
 
-/// Binds a listening TCP socket on `ip:port` (host-order IPv4, `0` = every interface). Returns the descriptor for
-/// `tlsAccept`, or -1. Close it with `sys.sysClose`.
+/// `tlsListenIp` on a host-order IPv4 address (`0` = every interface).
 export fn tlsListen(ip: u32, port: u16) -> i32 {
-    local fd = sysTcpSocket()
+    local a = ipv4(ip)
+    return tlsListenIp(&a, port)
+}
+
+/// Binds a listening TCP socket on `ip:port` (`::` takes IPv6 and IPv4 clients on every interface). Returns the descriptor for
+/// `tlsAccept`, or -1. Close it with `sys.sysClose`.
+export fn tlsListenIp(ip: *IpAddr, port: u16) -> i32 {
+    local fd = sysTcpSocket(ip.v6)
     if fd < 0 { return -1 }
-    if sysTcpListen(fd, ip, port) < 0 {
+    if sysListen(fd, ip, port) < 0 {
         sysClose(fd)
         return -1
     }

@@ -1,0 +1,123 @@
+// std/net/dns without a network: the A and AAAA messages (RFC 1035 section 4, RFC 3596) and the hosts and resolv.conf texts.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEqStr, expectTrue, expectEq
+from "std" import String, Vec, Option, IpAddr, dnsQueryMessage, dnsAnswerAddresses, dnsHostsAddresses, dnsServerAddresses
+from "std" import DNS_TYPE_A, DNS_TYPE_AAAA
+from "std/encoding/hex" import hexDecode
+from "std/str/str" import fromParts
+
+/// The addresses as one text, separated by blanks.
+fn listed(ips: *Vec<IpAddr>) -> String {
+    local out = String()
+    for ip, i in ips {
+        if i > 0 { out.append(" ") }
+        out.append(ip.toString())
+    }
+    return out
+}
+
+fn answered(m: *String, id: u16, qtype: u16) -> String {
+    switch dnsAnswerAddresses(m, id, qtype) {
+        case Option.Some(ips) { return listed(&ips) }
+        case Option.None { return String("none") }
+    }
+    return String()
+}
+
+fn put16(m: *String, v: u32) {
+    m.push((v >> 8) as u8)
+    m.push((v & 0xff) as u8)
+}
+
+/// A response to `id` for example.com with `answers` in its header, up to the end of the question.
+fn head(id: u16, flags: u32, qtype: u16, answers: u32) -> String {
+    local name = String("example.com")
+    local q = dnsQueryMessage(id, &name, qtype)
+    local m = String()
+    put16(&m, id as u32)
+    put16(&m, flags)
+    put16(&m, 1)
+    put16(&m, answers)
+    put16(&m, 0)
+    put16(&m, 0)
+    m.append(q.slice(12, q.length() - 12))
+    return m
+}
+
+/// A record whose name is a pointer to the question.
+fn record(m: *String, kind: u32, data: *String) {
+    put16(m, 0xc00c)
+    put16(m, kind)
+    put16(m, 1)
+    put16(m, 0)
+    put16(m, 300)
+    put16(m, data.length() as u32)
+    m.append(data)
+}
+
+fn bytes(hex: str) -> String {
+    local raw: [u8; 64] = [0; 64]
+    local n = hexDecode(hex.ptr, hex.len, &raw[0])
+    return String(fromParts(&raw[0], n as usize))
+}
+
+fn questions(t: *T) {
+    local name = String("ab.c")
+    local m = dnsQueryMessage(0x1234, &name, DNS_TYPE_AAAA as u16)
+    local want = bytes("123401000001000000000000026162016300001c0001")
+    expectTrue(t, m.equals(&want))
+    local dotted = String("ab.c.")
+    expectTrue(t, dnsQueryMessage(0x1234, &dotted, DNS_TYPE_AAAA as u16).equals(&want))
+    local long = String("a").repeat(64)
+    for bad in ["", ".", "a..b", ".a", long.asStr()] {
+        local text = String(*bad)
+        expectEq(t, dnsQueryMessage(1, &text, 1).length() as i64, 0)
+    }
+}
+
+fn answers(t: *T) {
+    local v6 = bytes("20010db8000000000000000000000005")
+    local v4 = bytes("c0000207")
+    local alias = bytes("0178c00c")                                           // CNAME data: x.example.com
+    local m = head(7, 0x8180, DNS_TYPE_AAAA as u16, 3)
+    record(&m, 5, &alias)
+    record(&m, DNS_TYPE_AAAA, &v6)
+    record(&m, DNS_TYPE_A, &v4)
+    expectEqStr(t, answered(&m, 7, DNS_TYPE_AAAA as u16).asStr(), "2001:db8::5")
+    expectEqStr(t, answered(&m, 7, DNS_TYPE_A as u16).asStr(), "192.0.2.7")
+    expectEqStr(t, answered(&m, 8, DNS_TYPE_A as u16).asStr(), "none")         // another query's id
+    // A cut message gives the records that are whole; no index past the end is read.
+    for n in 12 as usize..m.length() { answered(&m.slice(0, n), 7, DNS_TYPE_A as u16) }
+    expectEqStr(t, answered(&m.slice(0, m.length() - 1), 7, DNS_TYPE_AAAA as u16).asStr(), "2001:db8::5")
+    expectEqStr(t, answered(&m.slice(0, 11), 7, DNS_TYPE_A as u16).asStr(), "none")
+    local missing = head(7, 0x8183, DNS_TYPE_A as u16, 0)
+    expectEqStr(t, answered(&missing, 7, DNS_TYPE_A as u16).asStr(), "")       // NXDOMAIN is an answer
+    local failed = head(7, 0x8182, DNS_TYPE_A as u16, 0)
+    expectEqStr(t, answered(&failed, 7, DNS_TYPE_A as u16).asStr(), "none")    // SERVFAIL is not
+    local query = head(7, 0x0100, DNS_TYPE_A as u16, 0)
+    expectEqStr(t, answered(&query, 7, DNS_TYPE_A as u16).asStr(), "none")
+}
+
+fn files(t: *T) {
+    local hosts = String("127.0.0.1 localhost\r\n::1\tlocalhost ip6-localhost # loopback\n# 1.1.1.1 host\n10.0.0.9  Host alias\nbad host\n10.0.0.8 other # host\n")
+    local localhost = String("localhost")
+    local host = String("host")
+    local alias = String("ALIAS")
+    local none = String("nobody")
+    expectEqStr(t, listed(&dnsHostsAddresses(&hosts, &localhost)).asStr(), "127.0.0.1 ::1")
+    expectEqStr(t, listed(&dnsHostsAddresses(&hosts, &host)).asStr(), "10.0.0.9")
+    expectEqStr(t, listed(&dnsHostsAddresses(&hosts, &alias)).asStr(), "10.0.0.9")
+    expectEqStr(t, listed(&dnsHostsAddresses(&hosts, &none)).asStr(), "")
+    local conf = String("search lan\nnameserver 192.0.2.53\n#nameserver 192.0.2.54\nnameserver 2001:db8::53\nnameserver\nnameserver x\n")
+    expectEqStr(t, listed(&dnsServerAddresses(&conf)).asStr(), "192.0.2.53 2001:db8::53")
+    local empty = String()
+    expectEqStr(t, listed(&dnsServerAddresses(&empty)).asStr(), "1.1.1.1")
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "queries", questions)
+    test(&s, "answers", answers)
+    test(&s, "hosts and resolv.conf", files)
+    return suiteRun(&s)
+}

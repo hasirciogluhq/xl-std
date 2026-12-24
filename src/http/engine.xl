@@ -9,9 +9,12 @@ from "../mem/memory" import strlen
 from "../str/str" import fromParts, eq, fromC
 from "../str/string" import String
 from "../collections/vec" import Vec
-from "../tls/tls" import TlsCredentials
+from "../collections/option" import Option
+from "../io/io" import eprint
+from "../net/addr" import parseIp
+from "../tls/tls" import TlsCredentials, tlsListenIp
 from "context" import Context, Param, Handler
-from "server" import routerServe, routerServeTls
+from "server" import routerServeFd, listenAll
 
 /// One registered route.
 export class Route {
@@ -109,14 +112,36 @@ export class Engine {
         return newGroup(self, prefix, &self.middleware)
     }
 
-    /// Serves on `port` on all interfaces, until the process ends. Returns -1 when the socket cannot be set up.
+    /// Serves on `port` on all interfaces, IPv6 and IPv4, until the process ends. Returns -1 when the socket cannot be set up.
     fn Run(self, port: u16) -> i32 {
-        return routerServe(self as *void, engineServe, 0, port, noListen)
+        return self.RunListener(listenAll(port), nil)
     }
 
     /// Serves HTTPS on `port` with the credentials of `cr`.
     fn RunTLS(self, port: u16, cr: *TlsCredentials) -> i32 {
-        return routerServeTls(self as *void, engineServe, 0, port, cr, noListen)
+        return self.RunListener(listenAll(port), cr)
+    }
+
+    /// Serves on one address of this host: an IPv4 or IPv6 literal (`127.0.0.1`, `::1`; `::` is every interface of both versions).
+    /// Returns -1 when `host` is not a literal or the socket cannot be set up.
+    fn RunOn(self, host: str, port: u16) -> i32 {
+        local text = String(host)
+        switch parseIp(&text) {
+            case Option.Some(ip) { return self.RunListener(tlsListenIp(&ip, port), nil) }
+            case Option.None { }
+        }
+        eprint("http server: not an IP address\n")
+        return -1
+    }
+
+    /// Serves the connections of the listening socket `fd` (from `sysListen` or `tlsListenIp`), as HTTPS when `cr` is not nil.
+    /// Returns -1 for a negative `fd`.
+    fn RunListener(self, fd: i32, cr: *TlsCredentials) -> i32 {
+        if fd < 0 {
+            eprint("http server: cannot bind/listen (port already in use?)\n")
+            return -1
+        }
+        return routerServeFd(self as *void, engineServe, fd, cr)
     }
 
     /// Routes one request: finds the route, fills its parameters, and runs its chain. The call returns when the chain has finished. Without a matching route the not-found chain (or "404 page not found") answers.
@@ -212,9 +237,6 @@ export class RouterGroup {
         addRoute(self.engine, method, full.asStr(), handler, &self.middleware)
         return self
     }
-}
-
-fn noListen() {
 }
 
 fn newGroup(e: *Engine, prefix: str, mw: *Vec<Handler>) -> *RouterGroup {

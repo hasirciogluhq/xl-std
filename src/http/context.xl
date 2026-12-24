@@ -4,7 +4,8 @@
 // the context. Middleware calls Next() to run the rest of the chain, and Abort() to stop it.
 from "../mem/memory" import strlen
 from "../tls/tls" import TlsConn, tlsWrite
-from "../sys" import sysWrite, sysClockSeconds
+from "../sys" import sysWrite, sysClockSeconds, sysPeerAddr
+from "../net/addr" import ipv4
 from "../time/date" import DateTime, civilFromDays
 from "../str/str" import fromParts, fromC, eq
 from "../str/string" import String
@@ -110,6 +111,13 @@ export class Context {
     /// A request header by name (case-insensitive), or "" when it is absent. The value is trimmed of its blanks.
     fn GetHeader(self, name: str) -> str {
         return headerValue(self.headerBlock, name)
+    }
+
+    /// The address of the client at the other end of the connection ("192.0.2.7", "2001:db8::1"), or "" without a connection. A proxy
+    /// in between shows up as the client: the forwarding headers are not read, because any client can send them.
+    fn ClientIP(self) -> String {
+        local ip = ipv4(0)
+        return self.fd >= 0 && sysPeerAddr(self.fd, &ip) >= 0 ? ip.toString() : String()
     }
 
     /// Adds a response header. Content-Length, Connection and Date are written by the response writer and cannot be set here.

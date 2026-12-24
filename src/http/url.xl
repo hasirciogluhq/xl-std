@@ -3,7 +3,9 @@
 //
 // A Url keeps what a request needs: the scheme, the host (lowercased, RFC 3986 section 3.2.2), the port (80 or 443 when absent) and the
 // request target (path and query, RFC 9112 section 3.2 origin-form). User info and the fragment are dropped: the client never sends them.
-// IPv6 literals (`[::1]`) are not supported (the resolver is IPv4 only).
+// An IPv6 literal stands in brackets in the text (`http://[::1]:8080/`) and without them in `host`.
+from "../net/addr" import parseIp
+from "../collections/option" import Option
 from "../str/string" import String, split
 from "../str/fmtspec" import format, toString
 from "../collections/vec" import Vec
@@ -53,9 +55,10 @@ export class Url {
         self.target = String("/")
     }
 
-    /// `host`, plus `:port` when it is not the scheme's default: the value of the Host field (RFC 9110 section 7.2).
+    /// `host` (an IPv6 literal in brackets), plus `:port` when it is not the scheme's default: the value of the Host field
+    /// (RFC 9110 section 7.2).
     fn authority(self) -> String {
-        local out = self.host.clone()
+        local out = self.host.contains(":") ? format("[{}]", &self.host) : self.host.clone()
         if self.port != (self.https ? 443 : 80) { out.append(format(":{}", self.port as u64)) }
         return out
     }
@@ -111,7 +114,8 @@ export class Url {
     }
 }
 
-/// Parses `http[s]://[user@]host[:port][/path][?query][#fragment]`; the scheme is case-insensitive.
+/// Parses `http[s]://[user@]host[:port][/path][?query][#fragment]`; the scheme is case-insensitive, and the host is a name, an
+/// IPv4 address or an IPv6 address in brackets.
 export fn parseUrl(text: *String) -> Result<Url, HttpError> {
     local u = Url()
     local lower = text.toLowerAscii()
@@ -133,11 +137,27 @@ export fn parseUrl(text: *String) -> Result<Url, HttpError> {
         if s[i] == b'@' { at = i + 1 }
     }
     local colon = at
-    while colon < end && s[colon] != b':' { colon++ }
-    if colon == at || s[at] == b'[' { return Result.Err(HttpError.Url) }
-    u.host = lower.slice(at, colon - at)
-    for i in at..colon {
-        if s[i] <= b' ' || s[i] >= 127 { return Result.Err(HttpError.Url) }
+    if at < end && s[at] == b'[' {
+        // IP-literal (section 3.2.2): kept in its canonical text, so equal addresses give equal origins. A zone means nothing to
+        // another host (RFC 6874 section 1), so a scoped literal is refused.
+        while colon < end && s[colon] != b']' { colon++ }
+        if colon == end { return Result.Err(HttpError.Url) }
+        switch parseIp(&text.slice(at + 1, colon - at - 1)) {
+            case Option.Some(ip) {
+                if !ip.v6 || ip.zone != 0 { return Result.Err(HttpError.Url) }
+                u.host = ip.toString()
+            }
+            case Option.None { return Result.Err(HttpError.Url) }
+        }
+        colon++
+        if colon < end && s[colon] != b':' { return Result.Err(HttpError.Url) }
+    } else {
+        while colon < end && s[colon] != b':' { colon++ }
+        if colon == at { return Result.Err(HttpError.Url) }
+        u.host = lower.slice(at, colon - at)
+        for i in at..colon {
+            if s[i] <= b' ' || s[i] >= 127 || s[i] == b'[' || s[i] == b']' { return Result.Err(HttpError.Url) }
+        }
     }
     if colon < end {
         local port = decimal(&text.slice(colon + 1, end - colon - 1))

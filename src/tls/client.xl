@@ -5,8 +5,12 @@
 // A TLS 1.2 ServerHello from a server that also speaks TLS 1.3 is refused through the downgrade sentinel in its
 // random (RFC 8446 section 4.1.3). HelloRetryRequest is not supported (TLS_ERR_RETRY): servers that support x25519
 // accept the offered share directly.
-from "../sys" import sysTcpSocket, sysTcpConnect, sysClose, sysMap, sysUnmap, sysRandom
-from "../net/dns" import dnsResolve
+from "../sys" import sysMap, sysUnmap, sysRandom
+from "../net/addr" import IpAddr, ipv4, parseIp
+from "../net/dns" import dnsResolve, connectAny
+from "../str/str" import fromC
+from "../str/string" import String
+from "../collections/vec" import Vec
 from "conn" import TlsConn, TLS_OK, TLS_ERR_IO, TLS_ERR_PROTOCOL, TLS_ERR_VERSION, TLS_ERR_ENTROPY, TLS_ERR_MEMORY
 from "conn" import TLS_ERR_RETRY, TLS_ERR_UNSUPPORTED, TLS_ERR_DNS, TLS_ERR_DOWNGRADE, TLS_1_2, TLS_1_3
 from "conn" import connReset, connOpen, setSuite, suites13, suites12, isSuite13, isSuite12
@@ -42,13 +46,16 @@ fn buildHello(ch: *ClientHs, hostLen: usize, sid: *u8, min: u16, max: u16, out: 
     emit(out, &n, 0)                                          // compression: null only
     local extAt = n
     emit16(out, &n, 0)
-    // server_name (RFC 6066 section 3): one host_name entry
-    emit16(out, &n, 0)
-    emit16(out, &n, hostLen + 5)
-    emit16(out, &n, hostLen + 3)
-    emit(out, &n, 0)
-    emit16(out, &n, hostLen)
-    emitBytes(out, &n, ch.host, hostLen)
+    // server_name (RFC 6066 section 3): one host_name entry, and none for an IP literal, which the section forbids there
+    local literal = String(fromC(ch.host))
+    if parseIp(&literal).isNone() {
+        emit16(out, &n, 0)
+        emit16(out, &n, hostLen + 5)
+        emit16(out, &n, hostLen + 3)
+        emit(out, &n, 0)
+        emit16(out, &n, hostLen)
+        emitBytes(out, &n, ch.host, hostLen)
+    }
     // supported_groups (RFC 8446 section 4.2.7)
     emit16(out, &n, 10)
     emit16(out, &n, 8)
@@ -180,18 +187,14 @@ fn clientHandshake(c: *TlsConn, h: *Hs, ch: *ClientHs, hostLen: usize, min: u16,
     return c.version == TLS_1_3 ? client13(c, h, ch) : client12(c, h, ch)
 }
 
-/// Connects to `ip:port` and runs the handshake, verifying the certificate for `host` (the server name, also sent
-/// as SNI), with a protocol version between `min` and `max` (TLS_1_2 or TLS_1_3). `c.version` and `c.suite` tell
-/// what was negotiated. `c` is initialized here; `tlsClose` is safe whether or not this succeeded.
-export fn tlsConnectVersions(c: *TlsConn, ip: u32, port: u16, host: *u8, min: u16, max: u16) -> i32 {
+/// Connects to the first of `addrs` that accepts on `port` and runs the handshake, verifying the certificate for `host` (the server
+/// name, also sent as SNI unless it is an IP literal), with a protocol version between `min` and `max` (TLS_1_2 or TLS_1_3).
+/// `c.version` and `c.suite` tell what was negotiated. `c` is initialized here; `tlsClose` is safe whether or not this succeeded.
+export fn tlsConnectAddrs(c: *TlsConn, addrs: *Vec<IpAddr>, port: u16, host: *u8, min: u16, max: u16) -> i32 {
     connReset(c)
     if min < TLS_1_2 || max > TLS_1_3 || min > max { return TLS_ERR_VERSION }
-    local fd = sysTcpSocket()
+    local fd = connectAny(addrs, port)
     if fd < 0 { return TLS_ERR_IO }
-    if sysTcpConnect(fd, ip, port) < 0 {
-        sysClose(fd)
-        return TLS_ERR_IO
-    }
     local r = connOpen(c, fd)
     if r != TLS_OK { return r }
     local hostLen: usize = 0
@@ -210,15 +213,24 @@ export fn tlsConnectVersions(c: *TlsConn, ip: u32, port: u16, host: *u8, min: u1
     return r != TLS_OK ? fail(c, r) : TLS_OK
 }
 
+/// `tlsConnectAddrs` to one host-order IPv4 address.
+export fn tlsConnectVersions(c: *TlsConn, ip: u32, port: u16, host: *u8, min: u16, max: u16) -> i32 {
+    local addrs = Vec<IpAddr>()
+    addrs.push(ipv4(ip))
+    return tlsConnectAddrs(c, &addrs, port, host, min, max)
+}
+
 /// `tlsConnectVersions` with TLS 1.2 and TLS 1.3 allowed (1.3 preferred).
 export fn tlsConnect(c: *TlsConn, ip: u32, port: u16, host: *u8) -> i32 {
     return tlsConnectVersions(c, ip, port, host, TLS_1_2, TLS_1_3)
 }
 
-/// Resolves `host` with `std/net/dns`, then `tlsConnect`.
+/// Resolves `host` (a name, or an IPv4 or IPv6 literal without brackets) with `std/net/dns` and connects to the first of its
+/// addresses that accepts, with TLS 1.2 and TLS 1.3 allowed.
 export fn tlsConnectHost(c: *TlsConn, host: *u8, port: u16) -> i32 {
     connReset(c)
-    local ip: u32 = 0
-    if !dnsResolve(host, &ip) { return TLS_ERR_DNS }
-    return tlsConnect(c, ip, port, host)
+    local name = String(fromC(host))
+    local addrs = dnsResolve(&name)
+    if addrs.isEmpty() { return TLS_ERR_DNS }
+    return tlsConnectAddrs(c, &addrs, port, host, TLS_1_2, TLS_1_3)
 }

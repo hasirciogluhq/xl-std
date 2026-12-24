@@ -5,8 +5,8 @@
 //
 // Timeouts: `connect` sets the socket receive timeout (SO_RCVTIMEO, https://man7.org/linux/man-pages/man7/socket.7.html; on Windows
 // https://learn.microsoft.com/en-us/windows/win32/winsock/sol-socket-socket-options), so a stalled peer ends a read with an error.
-from "../sys" import sysTcpSocket, sysTcpConnect, sysClose, sysRead, sysWrite, sysSetRecvTimeout
-from "../net/dns" import dnsResolve
+from "../sys" import sysClose, sysRead, sysWrite, sysSetRecvTimeout
+from "../net/dns" import dnsResolve, connectAny
 from "../tls/tls" import TlsConn, tlsConnectHost, tlsWrite, tlsRead, tlsClose, TLS_OK, TLS_ERR_DNS, TLS_ERR_IO
 from "../str/str" import fromParts
 from "../str/string" import String
@@ -68,13 +68,10 @@ impl Transport for NetConn {
             self.https = true
             self.fd = self.tls.fd
         } else {
-            local ip: u32 = 0
-            if !dnsResolve(u.host.cstr(), &ip) { return Result.Err(HttpError.Dns) }
-            self.fd = sysTcpSocket()
-            if self.fd < 0 || sysTcpConnect(self.fd, ip, u.port) < 0 {
-                self.shut()
-                return Result.Err(HttpError.Connect)
-            }
+            local addrs = dnsResolve(&u.host)
+            if addrs.isEmpty() { return Result.Err(HttpError.Dns) }
+            self.fd = connectAny(&addrs, u.port)
+            if self.fd < 0 { return Result.Err(HttpError.Connect) }
         }
         if timeoutMs > 0 { sysSetRecvTimeout(self.fd, timeoutMs) }
         return Result.Ok(true)
