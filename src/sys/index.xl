@@ -5,6 +5,7 @@
 #if os == "macos" export * from "macos"
 #if os == "windows" export * from "windows"
 export * from "sock"
+export * from "poll"
 export * from "env"
 export * from "proc"
 export * from "spawn"

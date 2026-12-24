@@ -1,0 +1,206 @@
+// The event loop layer of std/sys on the loopback interface: non-blocking sockets, `Poller` (both directions of one socket, taking a
+// watch back, `notify` from another thread) and datagrams; and a contended mutex, which sleeps in `sysWait`.
+from "std" import Vec, Thread, Mutex, mutexLock, mutexUnlock, threadStart, threadJoin, ipv4, println
+from "std/sys" import sysTcpSocket, sysUdpSocket, sysListen, sysConnect, sysTcpAccept, sysLocalAddr, sysRead, sysWrite, sysClose
+from "std/sys" import sysSetNonBlocking, sysWouldBlock, sysSocketError, sysShutdownWrite, sysBind, sysSendTo, sysRecvFrom
+from "std/sys" import Poller, sysClockNanos
+
+global failures: i32
+
+fn check(ok: bool, what: str) {
+    if ok { return }
+    println("FAIL: {}", what)
+    failures++
+}
+
+/// Waits for exactly the tokens of `want` (a sum of distinct powers of two); false when they do not arrive within two seconds.
+fn expect(p: *Poller, want: usize) -> bool {
+    local seen: usize = 0
+    local limit = sysClockNanos() + 2000000000
+    while seen != want && sysClockNanos() < limit {
+        local got = Vec<usize>()
+        p.wait(&got, 100)
+        for t in got { seen += *t }
+    }
+    return seen == want
+}
+
+fn quiet(p: *Poller) -> bool {
+    local got = Vec<usize>()
+    return p.wait(&got, 20) == 0
+}
+
+fn tcp() {
+    local p = Poller()
+    check(p.isOpen(), "poller opens")
+    local ip = ipv4(0x7F000001)
+    local listener = sysTcpSocket()
+    check(sysListen(listener, &ip, 0) == 0 && sysSetNonBlocking(listener, true), "listen")
+    local bound = ipv4(0)
+    local port = sysLocalAddr(listener, &bound) as u16
+    check(sysWouldBlock(sysTcpAccept(listener) as i64), "accept without a client would block")
+
+    p.watch(listener, false, 1)
+    check(quiet(&p), "no client yet")
+    local client = sysTcpSocket()
+    sysSetNonBlocking(client, true)
+    local r = sysConnect(client, &ip, port)
+    check(r == 0 || sysWouldBlock(r as i64), "connect starts")
+    p.watch(client, true, 2)
+    check(expect(&p, 3), "accept and connect become ready")
+    check(sysSocketError(client) == 0, "connected")
+    local server = sysTcpAccept(listener)
+    check(server >= 0 && sysSetNonBlocking(server, true), "accept")
+
+    // both directions of one socket at once: writing is ready now, reading later
+    local b: u8 = 0
+    check(sysWouldBlock(sysRead(server, &b, 1) as i64), "read of an empty socket would block")
+    p.watch(server, false, 4)
+    p.watch(server, true, 8)
+    check(expect(&p, 8), "only writing is ready")
+    b = 42
+    sysWrite(client, &b, 1)
+    check(expect(&p, 4), "the read watch survived the write event")
+    b = 0
+    check(sysRead(server, &b, 1) == 1 && b == 42, "byte arrives")
+    check(quiet(&p), "watches are one-shot")
+
+    // a watch taken back is not reported, the other direction still is
+    p.watch(server, false, 16)
+    p.watch(server, true, 32)
+    p.unwatch(server, false)
+    sysWrite(client, &b, 1)
+    check(expect(&p, 32), "the write watch remains")
+    check(quiet(&p), "the read watch is gone")
+    sysRead(server, &b, 1)
+
+    // end of file counts as readable
+    p.watch(server, false, 64)
+    check(sysShutdownWrite(client) == 0, "shutdown")
+    check(expect(&p, 64) && sysRead(server, &b, 1) == 0, "end of file")
+    sysClose(server)
+    sysClose(client)
+    sysClose(listener)
+
+    // nobody listens there any more
+    local refused = sysTcpSocket()
+    sysSetNonBlocking(refused, true)
+    r = sysConnect(refused, &ip, port)
+    if sysWouldBlock(r as i64) {
+        p.watch(refused, true, 128)
+        check(expect(&p, 128), "a refused connect becomes ready")
+        r = sysSocketError(refused)
+    }
+    check(r < 0, "connect is refused")
+    sysClose(refused)
+}
+
+fn udp() {
+    local p = Poller()
+    local ip = ipv4(0x7F000001)
+    local a = sysUdpSocket()
+    local b = sysUdpSocket()
+    check(sysBind(a, &ip, 0) == 0 && sysBind(b, &ip, 0) == 0, "bind")
+    sysSetNonBlocking(a, true)
+    sysSetNonBlocking(b, true)
+    local at = ipv4(0)
+    local portA = sysLocalAddr(a, &at) as u16
+    local portB = sysLocalAddr(b, &at) as u16
+    local buf: [u8; 32] = [0; 32]
+    local source = ipv4(0)
+    local port: u16 = 0
+    check(sysWouldBlock(sysRecvFrom(b, &buf[0], 32, &source, &port) as i64), "no datagram yet")
+    p.watch(b, false, 1)
+    check(sysSendTo(a, "ping!", 5, &ip, portB) == 5, "sendto")
+    check(expect(&p, 1), "datagram arrives")
+    check(sysRecvFrom(b, &buf[0], 32, &source, &port) == 5 && buf[4] == b'!', "recvfrom")
+    check(port == portA && source == ip, "the sender is named")
+    sysClose(a)
+    sysClose(b)
+}
+
+fn ring(arg: *void) {
+    local p = arg as *Poller
+    p.notify()
+    p.notify()
+}
+
+fn notification() {
+    local p = Poller()
+    local got = Vec<usize>()
+    local start = sysClockNanos()
+    local t = threadStart(ring, &p as *void)
+    check(p.wait(&got, 5000) == 0 && got.length() == 0, "a notification has no token")
+    threadJoin(t)
+    p.wait(&got, 0)                                   // the second call may have come after the first was seen
+    check(sysClockNanos() - start < 3000000000, "notify ends the wait")
+    start = sysClockNanos()
+    p.wait(&got, 30)
+    check(sysClockNanos() - start > 20000000, "a seen notification is over")
+    p.notify()
+    start = sysClockNanos()
+    p.wait(&got, 5000)
+    check(sysClockNanos() - start < 3000000000, "notify before the wait counts")
+}
+
+global published: i64
+
+struct Ringer { poller: *Poller, rounds: i64 }
+
+fn ringOften(arg: *void) {
+    local r = arg as *Ringer
+    for i in 0..r.rounds {
+        __builtin_atomicAdd(&published, 1, MemoryOrder.seqCst)
+        r.poller.notify()
+    }
+}
+
+/// Notifications that arrive while a wait is just returning: a lost one leaves the wait sleeping for its whole two seconds.
+fn storm() {
+    local p = Poller()
+    local r = Ringer { poller: &p, rounds: 20000 }
+    local threads: [Thread; 3] = [threadStart(ringOften, &r as *void), threadStart(ringOften, &r as *void), threadStart(ringOften, &r as *void)]
+    local got = Vec<usize>()
+    local lost = 0
+    while __builtin_atomicLoad(&published, MemoryOrder.seqCst) < 60000 && lost == 0 {
+        local before = __builtin_atomicLoad(&published, MemoryOrder.seqCst)
+        local start = sysClockNanos()
+        p.wait(&got, 2000)
+        if sysClockNanos() - start > 1500000000 && __builtin_atomicLoad(&published, MemoryOrder.seqCst) > before { lost++ }
+    }
+    for t in threads { threadJoin(*t) }
+    check(lost == 0, "no notification is lost")
+    p.wait(&got, 0)
+    local start = sysClockNanos()
+    p.notify()
+    p.wait(&got, 2000)
+    check(sysClockNanos() - start < 1500000000, "notify still works after a storm")
+}
+
+global lock: Mutex
+global counter: i64
+
+fn count(arg: *void) {
+    for i in 0..20000 {
+        mutexLock(&lock)
+        counter++
+        mutexUnlock(&lock)
+    }
+}
+
+fn contention() {
+    local threads: [Thread; 6] = [threadStart(count, nil), threadStart(count, nil), threadStart(count, nil),
+                                  threadStart(count, nil), threadStart(count, nil), threadStart(count, nil)]
+    for t in threads { threadJoin(*t) }
+    check(counter == 120000, "a contended mutex loses no update")
+}
+
+@entry fn main() -> i32 {
+    tcp()
+    udp()
+    notification()
+    storm()
+    contention()
+    if failures == 0 { println("poller ok") }
+    return failures
+}
