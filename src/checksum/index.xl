@@ -3,3 +3,4 @@
 export * from "crc"
 export * from "adler"
 export * from "fnv"
+export * from "xxhash"

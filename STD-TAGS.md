@@ -166,6 +166,7 @@ which keeps the view in the same commit as the tag it came from.
 ### @contract (75)
 
 ```
+./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
 ./collections/arc.xl:19:/// @contract `inner` is non-nil and `inner.strong` counts the live `Arc` handles on it.
 ./collections/binaryheap.xl:9:/// @contract for every `i`, `cmp(parent(i), i) >= 0`, so the greatest element is at index `0`.
 ./collections/bitset.xl:9:/// @contract the bits past `size` in the last word are always zero, so counts and comparisons work on whole words.
@@ -365,10 +366,11 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
 
-### @spec (30)
+### @spec (31)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
+./checksum/xxhash.xl:32:/// @spec https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md "XXH64 algorithm description".
 ./collections/graph.xl:141:    /// @spec Kahn, Topological sorting of large networks, CACM 5(11), 1962.
 ./collections/graph.xl:206:    /// @spec Tarjan, Depth-First Search and Linear Graph Algorithms, SIAM J. Comput. 1(2), 1972.
 ./collections/graph.xl:267:    /// @spec Dijkstra, A Note on Two Problems in Connexion with Graphs, Numerische Mathematik 1, 1959.
@@ -400,9 +402,10 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
 ```
 
-### @cost (164)
+### @cost (165)
 
 ```
+./checksum/xxhash.xl:33:/// @cost one pass, no allocation.
 ./collections/arc.xl:21:/// @cost `O(1)` clone and drop, one allocation.
 ./collections/arc.xl:46:    /// @cost `O(1)`.
 ./collections/arc.xl:55:    /// @cost `O(1)`.
