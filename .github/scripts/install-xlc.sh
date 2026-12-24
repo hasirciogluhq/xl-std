@@ -57,7 +57,10 @@ else got=$(shasum -a 256 "$dest/download/$asset" | awk '{ print $1 }'); fi
 got=${got#\\}
 [ "$got" = "$want" ] || { echo "error: checksum mismatch for $asset (got $got, want $want)" >&2; exit 1; }
 
-if [ "$ext" = zip ]; then unzip -q -o "$dest/download/$asset" -d "$dest/bin"; else tar -xzf "$dest/download/$asset" -C "$dest/bin"; fi
+# Git Bash on the Windows runner image no longer ships `unzip`; 7-Zip is on that image's PATH.
+if [ "$ext" != zip ]; then tar -xzf "$dest/download/$asset" -C "$dest/bin"
+elif command -v unzip >/dev/null 2>&1; then unzip -q -o "$dest/download/$asset" -d "$dest/bin"
+else 7z x -y -o"$dest/bin" "$dest/download/$asset" >/dev/null; fi
 chmod +x "$dest/bin/xlc"* 2>/dev/null || true
 "$dest/bin/xlc" --version
 
