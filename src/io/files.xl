@@ -116,13 +116,21 @@ export fn removeAll(path: *String) -> bool {
     return removeDir(path)
 }
 
-/// The names of up to 64 entries of the directory `path` (without `.` and `..`); empty when it is empty or cannot be read. A longer
-/// directory is listed in rounds: remove what was returned, then list again.
+/// The names of all entries of the directory `path` (without `.` and `..`), in the order the OS gives them; empty when it is empty or
+/// cannot be read.
 export fn listDir(path: *String) -> Vec<String> {
     local batch: Vec<DirEntry> = Vec<DirEntry>()
-    batch.reserve(64)
+    local room: usize = 64
+    batch.reserve(room)
+    local count = fsListDir(path.cstr(), batch.data, room)
+    // A full buffer may have cut the list short, so the directory is read again into a larger one.
+    while count == room {
+        room *= 4
+        batch.reserve(room)
+        count = fsListDir(path.cstr(), batch.data, room)
+    }
     local names: Vec<String> = Vec<String>()
-    for i in 0..fsListDir(path.cstr(), batch.data, 64) {
+    for i in 0..count {
         local name: String = String()
         for c in batch.data[i].name { if *c == 0 { break } name.push(*c) }
         names.push(name)
