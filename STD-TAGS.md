@@ -392,7 +392,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
 ```
 
-### @cost (147)
+### @cost (151)
 
 ```
 ./collections/arc.xl:21:/// @cost `O(1)` clone and drop, one allocation.
@@ -514,6 +514,10 @@ which keeps the view in the same commit as the tag it came from.
 ./encoding/utf8.xl:128:/// @cost one pass, no allocation.
 ./encoding/utf8.xl:134:/// @cost one pass, no allocation.
 ./encoding/utf8.xl:151:/// @cost one grow of at most four bytes.
+./math/bits.xl:13:/// @cost a dozen operations, whatever the value.
+./math/integer.xl:56:/// @cost at most a handful of divisions: Newton's iteration from a power of two not below the root.
+./math/primes.xl:13:/// @cost `O(n log log n)` time and one byte per odd number up to `n`.
+./math/primes.xl:39:/// @cost about the fourth root of `n` steps, each two modular products: at worst a few hundred thousand of them.
 ./net/dns.xl:270:/// @cost the addresses are tried one after the other, so one that never answers costs the connect timeout of the OS.
 ./regex/regex.xl:124:    /// @cost the cheapest question: the search stops at the first match and records no position.
 ./str/dec.xl:24:/// @cost one `BigInt` multiply and one `BigInt` to decimal, no allocation beyond those two.
@@ -578,5 +582,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 375 tag lines.
+Total: 379 tag lines.
 <!-- END COLLECTED TAGS -->

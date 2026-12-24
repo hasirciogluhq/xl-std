@@ -2,11 +2,13 @@
 //   gcd and lcm: Euclid's algorithm (Knuth TAOCP vol. 2, section 4.5.2).
 //   modInverse: extended Euclid (Knuth 4.5.2, Algorithm X), for a modulus below 2^63.
 //   modPow: square and multiply; mulMod is double and add, so no 128-bit product is needed.
+//   isqrt: Newton's iteration on integers (Cohen, A Course in Computational Algebraic Number Theory, algorithm 1.7.1).
 //   isPrime: Miller-Rabin with the 12 bases 2..37, deterministic for all n below 3.3 * 10^24 (Sorenson and Webster 2015),
 //   which covers every 64-bit n.
 //   legendre and jacobi: Euler's criterion and the Jacobi reciprocity algorithm (Cohen, A Course in Computational
 //   Algebraic Number Theory, algorithm 1.4.10).
 //   crt: the Chinese remainder theorem for two congruences with coprime moduli (Knuth 4.3.2, Algorithm C).
+from "bits" import leadingZeros
 
 /// The absolute value of a signed 64-bit integer, as an unsigned value (|i64::MIN| fits).
 export fn absInt(x: i64) -> u64 {
@@ -50,6 +52,19 @@ export fn lcm(a: u64, b: u64) -> u64 {
     return q * b
 }
 
+/// The square root of `x`, rounded down. Exact for every 64-bit value, where a conversion through `f64` is not.
+/// @cost at most a handful of divisions: Newton's iteration from a power of two not below the root.
+export fn isqrt(x: u64) -> u64 {
+    if x < 2 { return x }
+    // 2^ceil(bits / 2) is not below the root, and from there the iterates only fall until they reach it.
+    local r: u64 = (1 as u64) << ((65 - leadingZeros(x)) / 2)
+    while true {
+        local next: u64 = (r + x / r) >> 1
+        if next >= r { return r }
+        r = next
+    }
+}
+
 /// n! for n up to 20. Panics above 20, where the result no longer fits in 64 bits.
 export fn factorial(n: u64) -> u64 {
     if n > 20 { panic("factorial: the argument is above 20") }
@@ -80,21 +95,23 @@ export fn binomial(n: u64, k: u64) -> u64 {
     return r
 }
 
-/// (a * b) mod m for m below 2^63, by double and add (no 128-bit product).
+/// (a * b) mod m for every nonzero m: one product when it fits in 64 bits, double and add otherwise.
 export fn mulMod(a: u64, b: u64, m: u64) -> u64 {
-    local r: u64 = 0
     local x: u64 = a % m
     local y: u64 = b % m
+    if (x | y) >> 32 == 0 { return x * y % m }
+    local r: u64 = 0
     while y != 0 {
-        if (y & 1) != 0 {
-            r = r + x
-            if r >= m { r = r - m }
-        }
-        x = x + x
-        if x >= m { x = x - m }
+        if (y & 1) != 0 { r = addMod(r, x, m) }
+        x = addMod(x, x, m)
         y = y >> 1
     }
     return r
+}
+
+/// (a + b) mod m for a and b below m. The sum is never formed when it could pass 2^64, so m may use all 64 bits.
+fn addMod(a: u64, b: u64, m: u64) -> u64 {
+    return a >= m - b ? a - (m - b) : a + b
 }
 
 /// b^e mod m (m must be at least 1; m = 1 gives 0).
