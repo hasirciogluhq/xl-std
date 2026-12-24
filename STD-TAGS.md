@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (67)
+### @contract (72)
 
 ```
 ./collections/arc.xl:19:/// @contract `inner` is non-nil and `inner.strong` counts the live `Arc` handles on it.
@@ -192,6 +192,11 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/result.xl:50:    /// @contract result the caller believes successful is a program error, not a value.
 ./collections/result.xl:60:    /// @contract the success value of an `Ok`; panics on an `Err` with a message ending in `msg`,
 ./collections/result.xl:61:    /// @contract which should name what the caller expected.
+./collections/search.xl:13:/// @contract `s` must be partitioned by `pred`; otherwise the result is some index within the slice.
+./collections/search.xl:27:/// @contract `s` must be sorted by `cmp`.
+./collections/search.xl:41:/// @contract `s` must be sorted by `cmp`.
+./collections/search.xl:54:/// @contract `s` must be sorted by `cmp`.
+./collections/search.xl:83:/// @contract the elements of the front keep their order; those behind them may not.
 ./collections/slice.xl:19:/// @contract both indices must be below the length; `--safety=checked` panics otherwise.
 ./collections/slice.xl:79:/// @contract `cmp` must be a consistent total order.
 ./collections/slice.xl:89:/// @contract the slice must be sorted by the order `cmp` describes, or the result is meaningless.
@@ -235,7 +240,7 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
 ```
 
-### @ownership (89)
+### @ownership (93)
 
 ```
 ./collections/arc.xl:20:/// @ownership dropping the last handle drops the value and frees the block.
@@ -289,6 +294,10 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/result.xl:62:    /// @ownership the value is moved out exactly as `unwrap` moves it.
 ./collections/result.xl:147:    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
 ./collections/result.xl:160:    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
+./collections/search.xl:84:/// @ownership elements are swapped, never cloned, and nothing is dropped.
+./collections/search.xl:99:/// @ownership elements are moved, never cloned, and nothing is dropped.
+./collections/search.xl:122:/// @ownership elements are swapped, never cloned, and nothing is dropped.
+./collections/search.xl:136:/// @ownership elements are swapped, never cloned, and nothing is dropped.
 ./collections/slice.xl:29:/// @ownership elements are moved, never cloned, and nothing is dropped.
 ./collections/slice.xl:80:/// @ownership elements are moved, never cloned, and nothing is dropped.
 ./collections/slice.xl:109:/// @ownership nothing is dropped: a slice does not own its elements, so the duplicates stay in it for the owner to
@@ -352,7 +361,7 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
 
-### @spec (25)
+### @spec (26)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
@@ -360,6 +369,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hash.xl:90:/// @spec https://www.aumasson.jp/siphash/siphash.pdf section 2 for the construction; the test
 ./collections/hash.xl:91:/// @spec suite checks the output against the reference implementation's SipHash-1-3 vectors.
 ./collections/hash.xl:148:/// @spec https://www.aumasson.jp/siphash/siphash.pdf section 2 for the algorithm.
+./collections/search.xl:138:/// @spec Knuth, The Art of Computer Programming vol. 4A, section 7.2.1.2, Algorithm L.
 ./collections/sort.xl:133:/// @spec Musser, Introspective Sorting and Selection Algorithms (1997).
 ./encoding/toml.xl:19:/// @spec https://toml.io/en/v1.0.0#keys for the bare key alphabet.
 ./net/dns.xl:29:/// @spec https://man7.org/linux/man-pages/man5/hosts.5.html and https://man7.org/linux/man-pages/man5/resolv.conf.5.html
@@ -382,7 +392,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
 ```
 
-### @cost (137)
+### @cost (147)
 
 ```
 ./collections/arc.xl:21:/// @cost `O(1)` clone and drop, one allocation.
@@ -459,6 +469,16 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/rc.xl:68:/// @cost one allocation.
 ./collections/result.xl:63:    /// @cost one `String` built only on the panic path, so the happy path allocates nothing.
 ./collections/result.xl:92:    /// @cost one move of the payload through `f`; a droppable `T` is dropped once, at the end.
+./collections/search.xl:14:/// @cost `log n` calls to `pred`.
+./collections/search.xl:28:/// @cost `log n` calls to `cmp`.
+./collections/search.xl:42:/// @cost `log n` calls to `cmp`.
+./collections/search.xl:55:/// @cost `2 log n` calls to `cmp`.
+./collections/search.xl:61:/// @cost `n - 1` calls to `cmp`.
+./collections/search.xl:72:/// @cost `n - 1` calls to `cmp`.
+./collections/search.xl:85:/// @cost `n` calls to `pred` and at most one swap per matching element.
+./collections/search.xl:100:/// @cost `n` calls to `pred` and one buffer of `n` elements.
+./collections/search.xl:123:/// @cost `s.len` swaps at most (three reversals), no allocation.
+./collections/search.xl:137:/// @cost amortized `O(1)` swaps over a full cycle, `O(n)` at worst.
 ./collections/slice.xl:20:/// @cost three element moves.
 ./collections/slice.xl:30:/// @cost `n / 2` swaps and no allocation.
 ./collections/slice.xl:37:/// @cost up to `n` comparisons, stopping at the first match.
@@ -558,5 +578,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 354 tag lines.
+Total: 375 tag lines.
 <!-- END COLLECTED TAGS -->
