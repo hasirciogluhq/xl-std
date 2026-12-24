@@ -102,6 +102,12 @@ fn hashMapChecks(t: *T) {
     check("HashMap String miss", strs.get(absent).isNone())
 }
 
+/// The address of the bytes of the only key in `set`.
+fn keyAddress(set: *HashSet<String>) -> usize {
+    for k in set { return k.asStr().ptr as usize }
+    return 0
+}
+
 fn hashSetChecks(t: *T) {
     local set: HashSet<I32Key> = HashSet<I32Key>()
     for i in 0..20 { set.add(I32Key { v: i % 7 }) }
@@ -114,6 +120,15 @@ fn hashSetChecks(t: *T) {
         seen++
     }
     check("HashSet iterates every key", seen == 6)
+    // `toVec` copies: the vector and the set each own their strings, so both drop without a double free.
+    local names: HashSet<String> = HashSet<String>()
+    names.add(String("a key long enough to be on the heap"))
+    {
+        local keys: Vec<String> = names.toVec()
+        check("HashSet<String> toVec", keys.length() == 1)
+        check("HashSet<String> toVec copies", keys.get(0).asStr().ptr as usize != keyAddress(&names))
+    }
+    check("HashSet<String> keeps its keys", names.contains(String("a key long enough to be on the heap")))
 }
 
 fn dequeChecks(t: *T) {

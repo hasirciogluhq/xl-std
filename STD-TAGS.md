@@ -235,7 +235,7 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
 ```
 
-### @ownership (88)
+### @ownership (89)
 
 ```
 ./collections/arc.xl:20:/// @ownership dropping the last handle drops the value and frees the block.
@@ -267,6 +267,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hashmap.xl:239:/// @ownership the pointers borrow the table and are invalidated by the next `put` that grows it.
 ./collections/hashset.xl:36:    /// @ownership `k` is moved in; an already-present equal key is dropped.
 ./collections/hashset.xl:50:    /// @ownership the removed key is dropped.
+./collections/hashset.xl:57:    /// @ownership the set keeps its keys: a key that needs drop is copied with its own `clone`, any other bitwise.
 ./collections/iter.xl:17:/// @ownership `v` is borrowed; the adaptor owns nothing and stays valid only while `v` lives.
 ./collections/iter.xl:23:/// @ownership `v` is borrowed; the adaptor owns nothing and stays valid only while `v` lives.
 ./collections/iter.xl:29:/// @ownership `v` is borrowed; the adaptor owns nothing and stays valid only while `v` lives.
@@ -446,8 +447,8 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hashset.xl:37:    /// @cost `O(1)` expected, `O(n)` on a grow.
 ./collections/hashset.xl:44:    /// @cost `O(1)` expected.
 ./collections/hashset.xl:51:    /// @cost `O(1)` expected.
-./collections/hashset.xl:57:    /// @cost `O(capacity)` to walk the slots, `O(n)` keys copied out.
-./collections/hashset.xl:68:    /// @cost `O(1)` to build, one slot per round.
+./collections/hashset.xl:58:    /// @cost `O(capacity)` to walk the slots, `O(n)` keys copied out.
+./collections/hashset.xl:69:    /// @cost `O(1)` to build, one slot per round.
 ./collections/iter.xl:45:/// @cost one `Vec` grown by doubling, so `log n` reallocations for `n` elements.
 ./collections/option.xl:54:    /// @cost one `String` built only on the panic path, so the happy path allocates nothing.
 ./collections/option.xl:77:    /// @cost one move of the payload through `f`; a droppable `T` is dropped once, at the end.
