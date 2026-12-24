@@ -3,6 +3,11 @@
 This file is the working note for this repository. It starts nearly empty and grows with the
 decisions that are not visible in the code.
 
+## Releases
+
+release-please makes them from the Conventional Commits on `main` (`feat(net): ...`). `CHANGELOG.md`,
+`.release-please-manifest.json` and version tags are never made by hand.
+
 ## Comment tags
 
 The tags a doc comment may carry are defined in `STD-TAGS.md`, with the rule and an example for
