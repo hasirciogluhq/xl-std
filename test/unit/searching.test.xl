@@ -1,0 +1,106 @@
+// std/collections/search: the bounds against a linear scan, and the rearrangements against their definitions.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue, expectFalse, expectEq, expectEqUInt
+from "std" import Vec, String, Xoshiro256
+from "std/collections/search" import partitionPointSlice, lowerBoundSlice, upperBoundSlice, equalRangeSlice,
+    minIndexSlice, maxIndexSlice, partitionSlice, stablePartitionSlice, rotateSlice, nextPermutationSlice
+
+fn cmpI32(a: *i32, b: *i32) -> i32 {
+    if *a < *b { return -1 }
+    return *a > *b ? 1 : 0
+}
+
+fn isEven(x: *i32) -> bool { return *x % 2 == 0 }
+fn below5(x: *i32) -> bool { return *x < 5 }
+fn isShort(x: *String) -> bool { return x.length() < 4 }
+
+fn bounds(t: *T) {
+    local r: Xoshiro256 = Xoshiro256(1)
+    for n in 0..40 {
+        local v: Vec<i32> = Vec<i32>()
+        for i in 0..n { v.push(r.below(12) as i32) }
+        v.sort()
+        for probe in -1..13 {
+            local less: usize = 0
+            local notGreater: usize = 0
+            for x in v {
+                if *x < probe { less++ }
+                if *x <= probe { notGreater++ }
+            }
+            expectEqUInt(t, lowerBoundSlice<i32>(v.asSlice(), &probe, cmpI32) as u64, less as u64)
+            expectEqUInt(t, upperBoundSlice<i32>(v.asSlice(), &probe, cmpI32) as u64, notGreater as u64)
+            local range: (usize, usize) = equalRangeSlice<i32>(v.asSlice(), &probe, cmpI32)
+            expectTrue(t, range.0 == less && range.1 == notGreater)
+            if probe == 5 {
+                expectEqUInt(t, partitionPointSlice<i32>(v.asSlice(), below5) as u64, less as u64)
+            }
+        }
+    }
+}
+
+fn extremes(t: *T) {
+    local a: [i32; 6] = [4, 1, 9, 1, 9, 3]
+    expectEq(t, minIndexSlice<i32>(a[..], cmpI32), 1)
+    expectEq(t, maxIndexSlice<i32>(a[..], cmpI32), 2)
+    expectEq(t, minIndexSlice<i32>(a[0..0], cmpI32), -1)
+    expectEq(t, maxIndexSlice<i32>(a[0..0], cmpI32), -1)
+}
+
+fn partitions(t: *T) {
+    local a: [i32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    expectEqUInt(t, partitionSlice<i32>(a[0..8], isEven) as u64, 4)
+    for i in 0..8 { expectTrue(t, (a[i] % 2 == 0) == (i < 4)) }
+    local b: [i32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    expectEqUInt(t, stablePartitionSlice<i32>(b[0..8], isEven) as u64, 4)
+    local want: [i32; 8] = [2, 4, 6, 8, 1, 3, 5, 7]
+    for i in 0..8 { expectEq(t, b[i] as i64, want[i] as i64) }
+    expectEqUInt(t, stablePartitionSlice<i32>(b[0..0], isEven) as u64, 0)
+
+    local names: Vec<String> = Vec<String>()
+    for s in ["banana", "fig", "cherry", "yam"] { names.push(String(*s)) }
+    expectEqUInt(t, stablePartitionSlice<String>(names.asMutSlice(), isShort) as u64, 2)
+    expectTrue(t, names.get(0).equals("fig") && names.get(1).equals("yam") && names.get(3).equals("cherry"))
+}
+
+fn rotations(t: *T) {
+    for n in 1..8 {
+        for k in 0..2 * n + 1 {
+            local v: Vec<i32> = Vec<i32>()
+            for i in 0..n { v.push(i) }
+            rotateSlice<i32>(v.asMutSlice(), k as usize)
+            for i in 0..n { expectEq(t, *v.get(i as usize) as i64, ((i + k) % n) as i64) }
+        }
+    }
+}
+
+fn permutations(t: *T) {
+    local a: [i32; 5] = [1, 2, 3, 4, 5]
+    local count: i32 = 1
+    local last: i64 = 12345
+    while nextPermutationSlice<i32>(a[0..5], cmpI32) {
+        // Read as a number, each permutation of these digits is greater than the one before it.
+        local value: i64 = 0
+        for d in a { value = value * 10 + *d as i64 }
+        expectTrue(t, value > last)
+        last = value
+        count++
+    }
+    expectEq(t, count as i64, 120)
+    expectTrue(t, a[0] == 1 && a[4] == 5)
+    // 5! / (2! 2!) distinct arrangements with two pairs of equal elements.
+    local b: [i32; 5] = [1, 1, 2, 2, 3]
+    count = 1
+    while nextPermutationSlice<i32>(b[0..5], cmpI32) { count++ }
+    expectEq(t, count as i64, 30)
+    expectFalse(t, nextPermutationSlice<i32>(b[0..1], cmpI32))
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "bounds match a linear scan", bounds)
+    test(&s, "min and max index", extremes)
+    test(&s, "partitions", partitions)
+    test(&s, "rotations", rotations)
+    test(&s, "permutations", permutations)
+    return suiteRun(&s)
+}
