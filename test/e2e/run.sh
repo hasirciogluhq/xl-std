@@ -55,6 +55,7 @@ tests=(
   "panichook|134|outer|0|0"
   "vecpanic|134|before|0|0"
   "threads|0|40000|1|1"
+  "threadlocal|0|threadlocal ok|1|1"
   "ipv6|0|ipv6 |1|1"
   "poller|0|poller ok|1|1"
   "tlsover|0|tlsover ok|1|1"
@@ -212,6 +213,18 @@ if [ "${XLANG_E2E_S3:-}" = 1 ] && wantName s3; then
   else
     failLine "$host_os/s3" "build" "$(cat "$work/s3.err")"
   fi
+fi
+
+# Threads in a process with a C library: `pthread_create` starts them (src/sys/linux.xl).
+if [ "$host_os" = Linux ]; then
+  for name in threads threadlocal; do
+    wantName "$name" || continue
+    if "$xlang" build "$here/$name.xl" --crt=dynamic -o "$work/$name.crt" 2>"$work/$name.crt.err"; then
+      run_one "$host_os/$name (C library)" "$work/$name.crt" 0 "" env
+    else
+      failLine "$host_os/$name (C library)" "build" "$(cat "$work/$name.crt.err")"
+    fi
+  done
 fi
 
 # The inline test runner, native only: built with `--test` when the compiler has it (xlc docs/tests.md),

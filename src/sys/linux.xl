@@ -177,6 +177,8 @@ define O_WRONLY_CREAT_APPEND = 1089    // O_WRONLY | O_CREAT | O_APPEND
 
 define PROT_READ_WRITE = 3
 define MAP_PRIVATE_ANON = 34        // MAP_PRIVATE | MAP_ANONYMOUS
+define CLONE_SETTLS = 0x80000       // clone(2): the child starts with the given thread pointer
+
 // Plain (non-private) futex operations: the kernel's CLONE_CHILD_CLEARTID wake-up at thread exit
 // uses the shared key, so waiters on a thread's `ctid` must use the same one.
 define FUTEX_WAIT = 0
@@ -239,24 +241,112 @@ export fn sysWake(addr: *u32, count: i32) {
     syscall(SYS_FUTEX, addr, FUTEX_WAKE, count, 0, 0, 0)
 }
 
+// ---- threads ------------------------------------------------------------------------------
+//
+// Each thread needs its own block of thread-local variables, and the CPU's thread pointer on it.
+// - In a process with a C library, `pthread_create` makes the block: only the loader and the C library know
+//   the blocks of every loaded library. A thread of a bare clone(2) would share the block of the thread
+//   that started it, `errno` and the state of malloc included.
+// - A program without one has its own thread-locals only. xlc's linker gives the place of the first
+//   thread's block (the `__tls_*` names, https://www.akkadia.org/drepper/tls.pdf), and every new thread gets a copy of
+//   the image at the top of its stack.
+
+@weak declare fn pthread_create(th: *usize, attr: *void, start: fn(*void) -> *void, arg: *void) -> i32
+@weak declare fn pthread_attr_init(attr: *void) -> i32
+@weak declare fn pthread_attr_setstacksize(attr: *void, size: usize) -> i32
+@weak declare fn pthread_attr_destroy(attr: *void) -> i32
+@weak declare fn pthread_detach(th: usize) -> i32
+
+@weak declare global __tls_image: u8
+@weak declare global __tls_image_end: u8
+@weak declare global __tls_data: u8
+@weak declare global __tls_data_end: u8
+@weak declare global __tls_pointer: u8
+
+/// Runs on a new pthread: the entry, then the exit word is cleared and its waiters are woken, as the kernel
+/// does for a thread of clone(2). The pthread runs on a stack of its own, so the caller's region may go then.
+fn threadTrampoline(p: *void) -> *void {
+    local words: *usize = p as *usize
+    local entry: fn(*void) = words[0] as fn(*void)
+    local arg: *void = words[1] as *void
+    local ctid: *u32 = words[2] as *u32
+    entry(arg)
+    __builtin_atomicStore(ctid, 0, MemoryOrder.release)
+    sysWake(ctid, 0x7fffffff)
+    return nil
+}
+
+/// `sysThreadCreate` through the C library; `stack` only carries the start arguments.
+fn createPthread(entry: fn(*void), arg: *void, stack: *void, size: usize, ctid: *u32) -> i64 {
+    local block: *usize = stack as *usize
+    block[0] = entry as usize
+    block[1] = arg as usize
+    block[2] = ctid as usize
+    // pthread_attr_t is at most 64 bytes in glibc and musl.
+    local attr: [u64; 16] = [0; 16]
+    local a: *void = &attr[0] as *void
+    local r: i32 = pthread_attr_init(a)
+    if r != 0 { return -(r as i64) }
+    // A size below the C library's minimum is refused and leaves its default, which is larger.
+    pthread_attr_setstacksize(a, size)
+    local th: usize = 0
+    r = pthread_create(&th, a, threadTrampoline, stack)
+    pthread_attr_destroy(a)
+    if r != 0 { return -(r as i64) }
+    pthread_detach(th)
+    return 1
+}
+
+/// Makes a thread's block below `end`: a copy of the image, zeros after it (the stack is fresh pages). Returns
+/// the thread pointer and the start of the block. The pointer keeps its place in a page, and with it the
+/// alignment of every variable. Above it are 64 bytes on x86-64, whose first word is the pointer itself, and
+/// the variables on arm64.
+fn makeThreadBlock(end: usize) -> (usize, usize) {
+    local pointer = &__tls_pointer as usize
+    local data = &__tls_data as usize
+    local above: usize = 64
+    if &__tls_data_end as usize > pointer + above { above = &__tls_data_end as usize - pointer }
+    local own = end - above
+    own -= (own - pointer) & 4095
+    local to = own + data - pointer
+    local image: *u8 = &__tls_image
+    for i in 0..(&__tls_image_end as usize - image as usize) { (to as *u8)[i] = image[i] }
+#if arch == "x86_64"
+    *(own as *usize) = own
+#endif
+    return (own, to < own ? to : own)
+}
+
 /// Starts a thread running `entry(arg)` on `stack` (top at `stack + size`); the child exits when
-/// `entry` returns. Returns the thread id or a negative errno.
+/// `entry` returns. Returns a positive number or a negative errno. `*ctid` becomes 0, and its waiters wake,
+/// once the thread no longer uses `stack`.
 export fn sysThreadCreate(entry: fn(*void), arg: *void, stack: *void, size: usize, ctid: *u32) -> i64 {
-    // The child finds `entry` and `arg` at the top of its stack.
-    local top: *usize = ((stack as usize) + size - 16) as *usize
-    top[0] = entry as usize
-    top[1] = arg as usize
+    if pthread_create as usize != 0 { return createPthread(entry, arg, stack, size, ctid) }
     // CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|CHILD_CLEARTID: the kernel zeroes `*ctid` and wakes
     // its futex waiters when the thread has fully exited (so its stack can be released).
     local flags: usize = 2428672
+    local end: usize = stack as usize + size
+    local pointer: usize = 0
+    if &__tls_pointer as usize != 0 {
+        // At least half of the region stays a stack.
+        if &__tls_data_end as usize - &__tls_data as usize + 8192 > size / 2 { return -12 }     // ENOMEM
+        local (own, low) = makeThreadBlock(end)
+        pointer = own
+        end = low & ~(15 as usize)
+        flags |= CLONE_SETTLS
+    }
+    // The child finds `entry` and `arg` at the top of its stack.
+    local top: *usize = (end - 16) as *usize
+    top[0] = entry as usize
+    top[1] = arg as usize
     local ret: i64 = 0
 #if arch == "x86_64"
     __builtin_asm("syscall\ntest rax, rax\njnz 2f\nxor ebp, ebp\npop rax\npop rdi\ncall rax\nmov eax, 60\nxor edi, edi\nsyscall\n2:",
-                  in("rax") SYS_CLONE as i64, in("rdi") flags, in("rsi") top, in("rdx") 0, in("r10") ctid, in("r8") 0,
+                  in("rax") SYS_CLONE as i64, in("rdi") flags, in("rsi") top, in("rdx") 0, in("r10") ctid, in("r8") pointer,
                   out("rax") ret, clobber("rcx"), clobber("r11"))
 #elif arch == "aarch64"
     __builtin_asm("svc #0\ncbnz x0, 2f\nmov x29, xzr\nldp x1, x0, [sp], #16\nblr x1\nmov x8, #93\nmov x0, #0\nsvc #0\n2:",
-                  in("x8") SYS_CLONE as i64, in("x0") flags, in("x1") top, in("x2") 0, in("x3") 0, in("x4") ctid,
+                  in("x8") SYS_CLONE as i64, in("x0") flags, in("x1") top, in("x2") 0, in("x3") pointer, in("x4") ctid,
                   out("x0") ret)
 #elif arch == "arm"
     // clone(flags r0, stack r1, ptid r2, tls r3, ctid r4), number in r7. The child (r0 = 0) clears fp to end the
