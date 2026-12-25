@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/hasirciogluhq/xl-std/compare/v1.11.0...v1.12.0) (2026-12-25)
+
+
+### Features
+
+* **crypto:** constant-time RSA, ECDSA, ECDH, EdDSA and AES ([0d20ba2](https://github.com/hasirciogluhq/xl-std/commit/0d20ba23e1040b3e7aa849612742c2071f355ebe))
+
 ## [1.11.0](https://github.com/hasirciogluhq/xl-std/compare/v1.10.0...v1.11.0) (2026-12-25)
 
 
