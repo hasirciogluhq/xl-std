@@ -191,10 +191,10 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/option.xl:51:    /// @contract the payload of a `Some`; panics on a `None` with a message ending in `msg`, which
 ./collections/option.xl:52:    /// @contract should name what the caller expected.
 ./collections/rc.xl:21:/// @contract `inner` is non-nil and `inner.strong` counts the live `Rc` handles on it.
-./collections/result.xl:49:    /// @contract the success value of an `Ok`; panics on an `Err` with a fixed message, because a
-./collections/result.xl:50:    /// @contract result the caller believes successful is a program error, not a value.
-./collections/result.xl:60:    /// @contract the success value of an `Ok`; panics on an `Err` with a message ending in `msg`,
-./collections/result.xl:61:    /// @contract which should name what the caller expected.
+./collections/result.xl:53:    /// @contract the success value of an `Ok`; panics on an `Err` with a fixed message, because a
+./collections/result.xl:54:    /// @contract result the caller believes successful is a program error, not a value.
+./collections/result.xl:64:    /// @contract the success value of an `Ok`; panics on an `Err` with a message ending in `msg`,
+./collections/result.xl:65:    /// @contract which should name what the caller expected.
 ./collections/search.xl:13:/// @contract `s` must be partitioned by `pred`; otherwise the result is some index within the slice.
 ./collections/search.xl:27:/// @contract `s` must be sorted by `cmp`.
 ./collections/search.xl:41:/// @contract `s` must be sorted by `cmp`.
@@ -252,7 +252,7 @@ which keeps the view in the same commit as the tag it came from.
 ./tls/server.xl:261:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
 ```
 
-### @ownership (97)
+### @ownership (99)
 
 ```
 ./collections/arc.xl:20:/// @ownership dropping the last handle drops the value and frees the block.
@@ -297,16 +297,18 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/option.xl:43:    /// @ownership again, so a droppable payload is owned by the caller exactly once.
 ./collections/option.xl:53:    /// @ownership the payload is moved out of `self` exactly as `unwrap` moves it.
 ./collections/option.xl:67:    /// @ownership `self` is moved, so an unused payload is dropped here.
-./collections/option.xl:112:    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
+./collections/option.xl:112:    /// @ownership the payload is moved into `*out`, and `self` is a `None` afterwards.
 ./collections/rc.xl:22:/// @ownership dropping the last handle drops the value and frees the block.
 ./collections/rc.xl:67:/// @ownership `v` is moved into the block.
-./collections/result.xl:32:    /// @ownership `self` is borrowed, so a payload that needs drop is not dropped by the test.
-./collections/result.xl:41:    /// @ownership `self` is borrowed, so a payload that needs drop is not dropped by the test.
-./collections/result.xl:51:    /// @ownership the value is moved out of `self`, and the error payload (if any) is dropped here,
-./collections/result.xl:52:    /// @ownership so an `Ok` payload is owned by the caller exactly once.
-./collections/result.xl:62:    /// @ownership the value is moved out exactly as `unwrap` moves it.
-./collections/result.xl:147:    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
-./collections/result.xl:160:    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
+./collections/result.xl:36:    /// @ownership `self` is borrowed, so a payload that needs drop is not dropped by the test.
+./collections/result.xl:45:    /// @ownership `self` is borrowed, so a payload that needs drop is not dropped by the test.
+./collections/result.xl:55:    /// @ownership the value is moved out of `self`, and the error payload (if any) is dropped here,
+./collections/result.xl:56:    /// @ownership so an `Ok` payload is owned by the caller exactly once.
+./collections/result.xl:66:    /// @ownership the value is moved out exactly as `unwrap` moves it.
+./collections/result.xl:151:    /// @ownership the payload is moved into `*out`. `self` holds zero bytes afterwards:
+./collections/result.xl:152:    /// @ownership dropping it is safe, reading it is not.
+./collections/result.xl:168:    /// @ownership the payload is moved into `*out`. `self` holds zero bytes afterwards:
+./collections/result.xl:169:    /// @ownership dropping it is safe, reading it is not.
 ./collections/search.xl:84:/// @ownership elements are swapped, never cloned, and nothing is dropped.
 ./collections/search.xl:99:/// @ownership elements are moved, never cloned, and nothing is dropped.
 ./collections/search.xl:122:/// @ownership elements are swapped, never cloned, and nothing is dropped.
@@ -506,8 +508,8 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/rc.xl:54:    /// @cost `O(1)`.
 ./collections/rc.xl:60:    /// @cost `O(1)`.
 ./collections/rc.xl:68:/// @cost one allocation.
-./collections/result.xl:63:    /// @cost one `String` built only on the panic path, so the happy path allocates nothing.
-./collections/result.xl:92:    /// @cost one move of the payload through `f`; a droppable `T` is dropped once, at the end.
+./collections/result.xl:67:    /// @cost one `String` built only on the panic path, so the happy path allocates nothing.
+./collections/result.xl:96:    /// @cost one move of the payload through `f`; a droppable `T` is dropped once, at the end.
 ./collections/search.xl:14:/// @cost `log n` calls to `pred`.
 ./collections/search.xl:28:/// @cost `log n` calls to `cmp`.
 ./collections/search.xl:42:/// @cost `log n` calls to `cmp`.
@@ -604,8 +606,8 @@ which keeps the view in the same commit as the tag it came from.
 ```
 ./collections/option.xl:78:    /// @todo `f` is a plain `fn(*T) -> U`, not a generic `F`, because a `U` reached only through an
 ./collections/option.xl:79:    /// @todo `F` parameter is not inferred (`E0724`); a capturing closure must be a named function.
-./collections/result.xl:93:    /// @todo `f` is a plain `fn(*T) -> U`, not a generic `F`, because a `U` reached only through an
-./collections/result.xl:94:    /// @todo `F` parameter is not inferred (`E0724`); a capturing closure must be a named function.
+./collections/result.xl:97:    /// @todo `f` is a plain `fn(*T) -> U`, not a generic `F`, because a `U` reached only through an
+./collections/result.xl:98:    /// @todo `F` parameter is not inferred (`E0724`); a capturing closure must be a named function.
 ./collections/slice.xl:112:/// @todo needs `fn ==(T, T)` for the element type.
 ./collections/vec.xl:238:    /// @todo the element type needs `fn <`, found because this module imports `str/string`; a type
 ./collections/vec.xl:239:    /// @todo declared elsewhere without such an import does not resolve here, so it uses `sortBy`.
@@ -633,5 +635,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 430 tag lines.
+Total: 432 tag lines.
 <!-- END COLLECTED TAGS -->
