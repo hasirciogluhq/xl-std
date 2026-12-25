@@ -109,9 +109,12 @@ impl<T> Option<T> {
 
     /// Takes the value of a `Some` through `out` and reports whether there was one; a `None`
     /// writes nothing.
-    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
+    /// @ownership the payload is moved into `*out`, and `self` is a `None` afterwards.
     fn take(self: *Option<T>, out: *T) -> bool {
-        switch *self {
+        local held: Option<T> = __builtin_read(self)
+        local none: Option<T> = Option.None
+        __builtin_write(self, none)
+        switch held {
             case Option.Some(v) {
                 *out = v
                 return true

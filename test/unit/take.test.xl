@@ -1,0 +1,53 @@
+// `Option.take`, `Result.takeOk` and `Result.takeErr` with payloads that need drop: the payload has
+// one owner afterwards, and the emptied value drops nothing (std/collections).
+from "std/testing" import T, Suite, suiteInit, test, suiteRun, expect
+from "std" import String, Option, Result
+
+global dropped: i32 = 0
+
+// Counts the drops of live values; zero bytes are an empty value.
+class Tracked {
+    id: i32
+
+    fn init(self, id: i32) { self.id = id }
+
+    fn drop(self) { if self.id != 0 { dropped += 1 } }
+}
+
+fn optionTake(t: *T) {
+    dropped = 0
+    {
+        local o: Option<Tracked> = Option.Some(Tracked(7))
+        local out = Tracked(1)
+        expect(t, o.take(&out) && out.id == 7, "Some gives its value")
+        expect(t, dropped == 1, "the old value of the target is dropped")
+        expect(t, o.isNone(), "the option is a None afterwards")
+        expect(t, !o.take(&out) && out.id == 7, "None writes nothing")
+    }
+    expect(t, dropped == 2, "the value is dropped once")
+}
+
+fn resultTake(t: *T) {
+    dropped = 0
+    {
+        local r: Result<Tracked, String> = Result.Ok(Tracked(3))
+        local out = Tracked(1)
+        local text = String("old")
+        expect(t, !r.takeErr(&text) && text.equals("old"), "takeErr leaves an Ok alone")
+        expect(t, r.takeOk(&out) && out.id == 3, "Ok gives its value")
+    }
+    expect(t, dropped == 2, "each value is dropped once")
+    local e: Result<Tracked, String> = Result.Err(String("a message that is longer than any inline buffer"))
+    local out = Tracked(1)
+    local text = String()
+    expect(t, !e.takeOk(&out) && out.id == 1, "takeOk leaves an Err alone")
+    expect(t, e.takeErr(&text) && text.length() == 47, "Err gives its value")
+}
+
+@entry fn main() -> i32 {
+    local s: Suite
+    suiteInit(&s)
+    test(&s, "Option.take", optionTake)
+    test(&s, "Result.takeOk and takeErr", resultTake)
+    return suiteRun(&s)
+}
