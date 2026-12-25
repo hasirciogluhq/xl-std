@@ -1,67 +1,110 @@
-// X25519 known-answer tests (RFC 7748 section 5.2 and 6.1).
-from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq
+// X25519: the vectors of RFC 7748 (sections 5.2 and 6.1), and 300 random and extreme inputs checked against another implementation.
+from "std" import Vec
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expect, expectEq
 from "std/crypto/kex/x25519" import x25519, x25519Base
-from "std" import print
+from "std/crypto/hash/sha3" import shake128
+from "std/crypto/ct" import constantTimeEq
+from "std/encoding/hex" import hexDecode
 
-fn hexVal(c: u8) -> u8 {
-    if c >= 97 { return c - 87 }
-    return c - 48
+struct Bytes { b: [u8; 32] }
+
+fn hex(text: str) -> Bytes {
+    local v: Bytes = Bytes { }
+    hexDecode(text.ptr, 64, &v.b[0])
+    return v
 }
 
-fn unhex(hex: *u8, out: *u8, n: usize) {
-    local i: usize = 0
-    while i < n {
-        out[i] = hexVal(hex[i * 2]) * 16 + hexVal(hex[i * 2 + 1])
-        i = i + 1
-    }
+fn is(t: *T, got: *Bytes, want: str) {
+    local w = hex(want)
+    expect(t, constantTimeEq(&got.b[0], &w.b[0], 32), want.ptr)
 }
 
-fn same(a: *u8, b: *u8) -> bool {
-    local i: usize = 0
-    while i < 32 {
-        if a[i] != b[i] { return false }
-        i = i + 1
+fn vectors(t: *T) {
+    local out: Bytes = Bytes { }
+    local k = hex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+    local u = hex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+    expect(t, x25519(&out.b[0], &k.b[0], &u.b[0]), "a result")
+    is(t, &out, "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
+    // the top bit of u is set here, and ignored
+    k = hex("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d")
+    u = hex("e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493")
+    x25519(&out.b[0], &k.b[0], &u.b[0])
+    is(t, &out, "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957")
+}
+
+fn keyExchange(t: *T) {
+    local alice = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    local bob = hex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+    local a: Bytes = Bytes { }
+    local b: Bytes = Bytes { }
+    local secret: Bytes = Bytes { }
+    x25519Base(&a.b[0], &alice.b[0])
+    x25519Base(&b.b[0], &bob.b[0])
+    is(t, &a, "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+    is(t, &b, "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+    x25519(&secret.b[0], &alice.b[0], &b.b[0])
+    is(t, &secret, "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+    x25519(&secret.b[0], &bob.b[0], &a.b[0])
+    is(t, &secret, "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+}
+
+/// Section 5.2: the result becomes the scalar, and the scalar becomes u.
+fn iterated(t: *T) {
+    local k = hex("0900000000000000000000000000000000000000000000000000000000000000")
+    local u = k
+    for i in 0..1000 {
+        local r: Bytes = Bytes { }
+        x25519(&r.b[0], &k.b[0], &u.b[0])
+        if i == 0 { is(t, &r, "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079") }
+        u = k
+        k = r
     }
-    return true
+    is(t, &k, "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51")
+}
+
+/// Values around 0, 2^255 - 19 and 2^256, and runs of ones and zeros, which is where a carry gets lost. Go's crypto/ecdh made the digest.
+fn extremes(t: *T) {
+    local n: usize = 300
+    local input = Vec<u8>()
+    local out = Vec<u8>()
+    for i in 0..64 * n { input.push(0) }
+    for i in 0..32 * n { out.push(0) }
+    shake128(input.get(0), 0, input.get(0), 64 * n)
+    for i in 0..n {
+        local u = input.get(64 * i + 32)
+        local form = i % 6
+        for j in 0 as usize..32 {
+            if form == 4 { u[j] = (u[j] & 1) == 1 ? 255 : 0 }
+            if j > 0 && (form == 1 || form == 2) { u[j] = 255 }
+            if j > 0 && form == 3 { u[j] = 0 }
+        }
+        if form == 2 { u[31] = 127 }
+        x25519(out.get(32 * i), input.get(64 * i), u)
+    }
+    local digest: Bytes = Bytes { }
+    shake128(out.get(0), 32 * n, &digest.b[0], 32)
+    is(t, &digest, "143a75d63c9e907991bdf3afa85e3c862e15c1e7b764c541a8fc3ce5223e4816")
+}
+
+fn smallOrder(t: *T) {
+    local k = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    local out: Bytes = Bytes { }
+    for text in ["0000000000000000000000000000000000000000000000000000000000000000",
+                 "0100000000000000000000000000000000000000000000000000000000000000",
+                 "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+                 "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"] {
+        local u = hex(*text)
+        expect(t, !x25519(&out.b[0], &k.b[0], &u.b[0]), text.ptr)
+    }
 }
 
 @entry fn main() -> i32 {
     local s: Suite = Suite { }
     suiteInit(&s)
-    test(&s, "RFC 7748 vectors", checks)
+    test(&s, "vectors of RFC 7748", vectors)
+    test(&s, "a key exchange", keyExchange)
+    test(&s, "a thousand times", iterated)
+    test(&s, "extreme values", extremes)
+    test(&s, "points of small order", smallOrder)
     return suiteRun(&s)
-}
-
-fn checks(t: *T) {
-    local k: [u8; 32] = [0; 32]
-    local u: [u8; 32] = [0; 32]
-    local want: [u8; 32] = [0; 32]
-    local out: [u8; 32] = [0; 32]
-    local failures: i32 = 0
-    unhex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4", &k[0], 32)
-    unhex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c", &u[0], 32)
-    unhex("c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552", &want[0], 32)
-    x25519(&out[0], &k[0], &u[0])
-    if !same(&out[0], &want[0]) {
-        print("FAIL vector 1\n")
-        failures = failures + 1
-    }
-    unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", &k[0], 32)
-    unhex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", &want[0], 32)
-    x25519Base(&out[0], &k[0])
-    if !same(&out[0], &want[0]) {
-        print("FAIL alice public key\n")
-        failures = failures + 1
-    }
-    // shared secret: alice private * bob public
-    local bob: [u8; 32] = [0; 32]
-    unhex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f", &bob[0], 32)
-    unhex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742", &want[0], 32)
-    local shared: [u8; 32] = [0; 32]
-    x25519(&shared[0], &k[0], &bob[0])      // `bob` holds Bob's public key
-    if !same(&shared[0], &want[0]) {
-        print("FAIL shared secret\n")
-        failures = failures + 1
-    }
-    expectEq(t, failures as i64, 0)
 }

@@ -1,0 +1,75 @@
+// ML-KEM (FIPS 203). Every byte the algorithm writes for many random keys, messages and ciphertexts goes into one digest: the vector for
+// ML-KEM-768 is the published one of https://github.com/C2SP/CCTV/tree/main/ML-KEM ("accumulated"), the one for ML-KEM-1024
+// was made the same way with Go's crypto/mlkem. Random ciphertexts are among them, so implicit rejection is covered.
+from "std" import Vec
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expect, expectEq
+from "std/crypto/kex/mlkem" import mlkem768PublicKey, mlkem768Encapsulate, mlkem768Decapsulate
+from "std/crypto/kex/mlkem" import mlkem1024PublicKey, mlkem1024Encapsulate, mlkem1024Decapsulate
+from "std/crypto/hash/sha3" import shake128
+from "std/crypto/ct" import constantTimeEq
+from "std/encoding/hex" import hexDecode
+
+fn zeros(n: usize) -> Vec<u8> {
+    local v = Vec<u8>()
+    for i in 0..n { v.push(0) }
+    return v
+}
+
+/// `count` rounds of: a key pair, an encapsulation and its decapsulation, and the decapsulation of a random ciphertext.
+fn accumulated(t: *T, large: bool, count: usize, want: str) {
+    local pub: usize = large ? 1568 : 1184
+    local ct: usize = large ? 1568 : 1088
+    local each = pub + ct + 64
+    local input = zeros(count * (96 + ct))
+    shake128(input.get(0), 0, input.get(0), input.length())
+    local out = zeros(count * each)
+    for i in 0..count {
+        local seed = input.get(i * (96 + ct))
+        local o = out.get(i * each)
+        local back: [u8; 32] = [0; 32]
+        if large {
+            mlkem1024PublicKey(seed, o)
+            expect(t, mlkem1024Encapsulate(o, &seed[64], &o[pub], &o[pub + ct]), "encapsulates")
+            mlkem1024Decapsulate(seed, &o[pub], &back[0])
+            mlkem1024Decapsulate(seed, &seed[96], &o[pub + ct + 32])
+        } else {
+            mlkem768PublicKey(seed, o)
+            expect(t, mlkem768Encapsulate(o, &seed[64], &o[pub], &o[pub + ct]), "encapsulates")
+            mlkem768Decapsulate(seed, &o[pub], &back[0])
+            mlkem768Decapsulate(seed, &seed[96], &o[pub + ct + 32])
+        }
+        expect(t, constantTimeEq(&back[0], &o[pub + ct], 32), "the same secret on both sides")
+    }
+    local got: [u8; 32] = [0; 32]
+    shake128(out.get(0), out.length(), &got[0], 32)
+    local expected: [u8; 32] = [0; 32]
+    expectEq(t, hexDecode(want.ptr, 64, &expected[0]) as i64, 32)
+    expect(t, constantTimeEq(&got[0], &expected[0], 32), "the digest of everything")
+}
+
+fn small(t: *T) { accumulated(t, false, 100, "1114b1b6699ed191734fa339376afa7e285c9e6acf6ff0177d346696ce564415") }
+fn large(t: *T) { accumulated(t, true, 20, "dafdc6a75799978259954377f123d3f0150564fa287a80a976033052e4368142") }
+
+/// Section 7.2: a number of a public key that is not below 3329 is refused.
+fn badKey(t: *T) {
+    local seed: [u8; 64] = [7; 64]
+    local pub: [u8; 1184] = [0; 1184]
+    local ct: [u8; 1088] = [0; 1088]
+    local secret: [u8; 32] = [0; 32]
+    mlkem768PublicKey(&seed[0], &pub[0])
+    expect(t, mlkem768Encapsulate(&pub[0], &seed[0], &ct[0], &secret[0]), "a good key")
+    pub[1150] = (pub[1150] & 0x0f) | 0x10                       // the last 12 bits of the vector are 0xd01 now, which is 3329
+    pub[1151] = 0xd0
+    expect(t, !mlkem768Encapsulate(&pub[0], &seed[0], &ct[0], &secret[0]), "a number that is q")
+    pub[1150] = pub[1150] & 0x0f
+    expect(t, mlkem768Encapsulate(&pub[0], &seed[0], &ct[0], &secret[0]), "q - 1")
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "ML-KEM-768", small)
+    test(&s, "ML-KEM-1024", large)
+    test(&s, "a public key out of range", badKey)
+    return suiteRun(&s)
+}

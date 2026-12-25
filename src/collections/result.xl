@@ -21,11 +21,15 @@
 // transform it, `okOption`/`errOption` drop the other side, and `mapErr` rewrites the error.
 from "option" import Option
 from "../str/string" import String
+from "../mem" import memset
 
 export enum Result<T, E> {
     Ok(T)
     Err(E)
 }
+
+/// Fills `*p` with zero bytes without a drop of the old value.
+fn zero<V>(p: *V) { memset(p as *void, 0, sizeOf(V)) }
 
 impl<T, E> Result<T, E> {
     /// Whether the value is an `Ok`.
@@ -144,9 +148,13 @@ impl<T, E> Result<T, E> {
 
     /// Takes the success value through `out` and reports whether it was an `Ok`; an `Err` writes
     /// nothing.
-    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
+    /// @ownership the payload is moved into `*out`. `self` holds zero bytes afterwards:
+    /// @ownership dropping it is safe, reading it is not.
     fn takeOk(self: *Result<T, E>, out: *T) -> bool {
-        switch *self {
+        if !self.isOk() { return false }
+        local held: Result<T, E> = __builtin_read(self)
+        zero(self)
+        switch held {
             case Result.Ok(v) {
                 *out = v
                 return true
@@ -157,9 +165,13 @@ impl<T, E> Result<T, E> {
 
     /// Takes the error value through `out` and reports whether it was an `Err`; an `Ok` writes
     /// nothing.
-    /// @ownership the payload is moved into `*out`; `self` is left unset and not run again.
+    /// @ownership the payload is moved into `*out`. `self` holds zero bytes afterwards:
+    /// @ownership dropping it is safe, reading it is not.
     fn takeErr(self: *Result<T, E>, out: *E) -> bool {
-        switch *self {
+        if !self.isErr() { return false }
+        local held: Result<T, E> = __builtin_read(self)
+        zero(self)
+        switch held {
             case Result.Ok(v) { return false }
             case Result.Err(e) {
                 *out = e

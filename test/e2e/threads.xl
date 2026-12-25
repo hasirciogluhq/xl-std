@@ -1,5 +1,6 @@
 // Threads + mutex + condition variable on raw syscalls.
 from "std" import print, assert, Mutex, mutexLock, mutexUnlock, threadStart, threadJoin, Thread, free, sleepMs, sysClockNanos
+from "std/sys" import sysPollIn
 
 global counter: i64 = 0
 global atomicCounter: u32 = 0
@@ -33,5 +34,10 @@ fn worker(arg: *void) {
     local start = sysClockNanos()
     sleepMs(30)
     assert!(sysClockNanos() - start > 20000000)
+    // milliseconds, not timer ticks: 200 ticks of Windows are over 3 seconds
+    start = sysClockNanos()
+    assert!(sysPollIn(nil, 0, 200) == -1)
+    local waited = sysClockNanos() - start
+    assert!(waited > 150000000 && waited < 1500000000)
     return 0
 }

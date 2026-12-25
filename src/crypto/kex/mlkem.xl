@@ -1,0 +1,412 @@
+// std/crypto/kex/mlkem: ML-KEM-768 and ML-KEM-1024, the key encapsulation that a quantum computer does not break (FIPS 203,
+// https://csrc.nist.gov/pubs/fips/203/final; the numbers in the comments below are its algorithms and sections).
+//
+// Not a Diffie-Hellman: one side has a key pair, the other one encapsulates against its public key and gets a ciphertext and a shared
+// secret, and the first one gets the same secret from the ciphertext.
+//
+//   ML-KEM-768     private 64 bytes (the seed d || z of section 3.3)   public 1184   ciphertext 1088   secret 32
+//   ML-KEM-1024    private 64 bytes                                    public 1568   ciphertext 1568   secret 32
+//
+// Whoever calls brings the randomness: 64 bytes for a private key, 32 for an encapsulation, each used once, from the system's generator
+// (`sysRandom`). TLS uses ML-KEM together with X25519 and not alone, so that a weakness found in one is covered by the other.
+//
+// Time does not depend on secrets: no branch and no index comes from one, reductions multiply and shift instead of dividing, and
+// a ciphertext that was tampered with is answered with a secret of its own (implicit rejection) through a mask.
+// The rejection sampling of `sampleNtt` does branch, on bytes derived from the public key.
+//
+// A polynomial is 256 coefficients below q = 3329, each in a u16.
+from "../hash/sha3" import sha3256, sha3512, shake128, shake256
+from "../ct" import secureZero
+
+const Q: u32 = 3329
+
+/// Bytes of a private key: a seed the whole key pair is computed from.
+export const MLKEM_SEED: usize = 64
+export const MLKEM768_PUBLIC: usize = 1184
+export const MLKEM768_CIPHERTEXT: usize = 1088
+export const MLKEM1024_PUBLIC: usize = 1568
+export const MLKEM1024_CIPHERTEXT: usize = 1568
+
+/// 17^BitRev7(i) mod q (appendix A): the factors of the transform. Those of the multiplication (section 4.3.1), 17^(2 BitRev7(i) + 1),
+/// are its second half, each one followed by its negative.
+global ZETAS: [u16; 128] = [
+    1, 1729, 2580, 3289, 2642, 630, 1897, 848, 1062, 1919, 193, 797, 2786, 3260, 569, 1746,
+    296, 2447, 1339, 1476, 3046, 56, 2240, 1333, 1426, 2094, 535, 2882, 2393, 2879, 1974, 821,
+    289, 331, 3253, 1756, 1197, 2304, 2277, 2055, 650, 1977, 2513, 632, 2865, 33, 1320, 1915,
+    2319, 1435, 807, 452, 1438, 2868, 1534, 2402, 2647, 2617, 1481, 648, 2474, 3110, 1227, 910,
+    17, 2761, 583, 2649, 1637, 723, 2288, 1100, 1409, 2662, 3281, 233, 756, 2156, 3015, 3050,
+    1703, 1651, 2789, 1789, 1847, 952, 1461, 2687, 939, 2308, 2437, 2388, 733, 2337, 268, 641,
+    1584, 2298, 2037, 3220, 375, 2549, 2090, 1645, 1063, 319, 2773, 757, 2099, 561, 2466, 2594,
+    2804, 1092, 403, 1026, 1143, 2150, 2775, 886, 1722, 1212, 1874, 1029, 2110, 2935, 885, 2154,
+]
+
+// ---- numbers modulo q ------------------------------------------------------------------------------------------
+
+/// x mod q for x < 2q.
+fn once(x: u32) -> u32 {
+    local r = x - Q
+    return r + ((r >> 31) * Q)                                  // a borrow set the top bit
+}
+
+/// floor(x / q) or one less, for any x below 2^27 or so: 5039 is floor(2^24 / q).
+fn quotient(x: u32) -> u32 { return (((x as u64) * 5039) >> 24) as u32 }
+
+/// x mod q for x <= 2q^2.
+fn reduce(x: u32) -> u32 { return once(x - quotient(x) * Q) }
+
+/// round(2^d x / q) mod 2^d (section 4.2.1, Compress_d).
+fn compress(x: u32, d: u32) -> u32 {
+    local scaled = x << d
+    local n = quotient(scaled)
+    local rest = scaled - n * Q                                 // below 2q: it rounds to 0, 1 or 2 more
+    n += (Q / 2 - rest) >> 31
+    n += (Q + Q / 2 - rest) >> 31
+    return n & ((1 << d) - 1)
+}
+
+/// round(q y / 2^d) (section 4.2.1, Decompress_d).
+fn decompress(y: u32, d: u32) -> u32 { return (y * Q + (1 << (d - 1))) >> d }
+
+// ---- polynomials -----------------------------------------------------------------------------------------------
+
+/// Algorithm 9, in place.
+fn ntt(f: *u16) {
+    local k = 1
+    local half: usize = 128
+    while half >= 2 {
+        local start: usize = 0
+        while start < 256 {
+            local zeta = ZETAS[k] as u32
+            k++
+            for j in start..start + half {
+                local t = reduce(zeta * (f[j + half] as u32))
+                local a = f[j] as u32
+                f[j + half] = once(a + Q - t) as u16
+                f[j] = once(a + t) as u16
+            }
+            start += 2 * half
+        }
+        half /= 2
+    }
+}
+
+/// Algorithm 10, in place.
+fn nttInverse(f: *u16) {
+    local k = 127
+    local half: usize = 2
+    while half <= 128 {
+        local start: usize = 0
+        while start < 256 {
+            local zeta = ZETAS[k] as u32
+            k--
+            for j in start..start + half {
+                local a = f[j] as u32
+                local b = f[j + half] as u32
+                f[j] = once(a + b) as u16
+                f[j + half] = reduce(zeta * (b + Q - a)) as u16
+            }
+            start += 2 * half
+        }
+        half *= 2
+    }
+    for i in 0 as usize..256 { f[i] = reduce((f[i] as u32) * 3303) as u16 }     // 1/128
+}
+
+/// sum += f * g for transformed polynomials (algorithms 11 and 12).
+fn multiplyAdd(sum: *u16, f: *u16, g: *u16) {
+    for i in 0 as usize..128 {
+        local a0 = f[2 * i] as u32
+        local a1 = f[2 * i + 1] as u32
+        local b0 = g[2 * i] as u32
+        local b1 = g[2 * i + 1] as u32
+        local zeta = ZETAS[64 + i / 2] as u32
+        local gamma = i % 2 == 0 ? zeta : Q - zeta
+        sum[2 * i] = once((sum[2 * i] as u32) + reduce(a0 * b0 + reduce(a1 * b1) * gamma)) as u16
+        sum[2 * i + 1] = once((sum[2 * i + 1] as u32) + reduce(a0 * b1 + a1 * b0)) as u16
+    }
+}
+
+fn addTo(f: *u16, g: *u16) {
+    for i in 0 as usize..256 { f[i] = once((f[i] as u32) + (g[i] as u32)) as u16 }
+}
+
+fn clear(f: *u16) {
+    for i in 0 as usize..256 { f[i] = 0 }
+}
+
+/// Algorithm 7: the entry of the public matrix that `x` and `y` name, already transformed.
+fn sampleNtt(rho: *u8, x: u8, y: u8, f: *u16) {
+    local seed: [u8; 34] = [0; 34]
+    for i in 0 as usize..32 { seed[i] = rho[i] }
+    seed[32] = x
+    seed[33] = y
+    // 3 bytes give two numbers of 12 bits, and 81% of those are below q. Three blocks of SHAKE128 are 336 numbers, which is nearly
+    // always enough for 256; twelve blocks are 1344, which fails less often than once in 2^1000.
+    local bytes: [u8; 2016] = [0; 2016]
+    local size: usize = 504
+    while true {
+        shake128(&seed[0], 34, &bytes[0], size)
+        local n: usize = 0
+        local at: usize = 0
+        while at < size && n < 256 {
+            local v = (bytes[at] as u32) | ((bytes[at + 1] as u32) << 8) | ((bytes[at + 2] as u32) << 16)
+            if (v & 0xfff) < Q {
+                f[n] = (v & 0xfff) as u16
+                n++
+            }
+            if (v >> 12) < Q && n < 256 {
+                f[n] = (v >> 12) as u16
+                n++
+            }
+            at += 3
+        }
+        if n == 256 { return }
+        if size == 2016 { panic("mlkem: SHAKE128 gave no 256 coefficients") }
+        size = 2016
+    }
+}
+
+/// Algorithm 8 with eta = 2: small coefficients, the difference of two sums of two bits.
+fn sampleNoise(sigma: *u8, n: usize, f: *u16) {
+    local seed: [u8; 33] = [0; 33]
+    for i in 0 as usize..32 { seed[i] = sigma[i] }
+    seed[32] = n as u8
+    local bytes: [u8; 128] = [0; 128]
+    shake256(&seed[0], 33, &bytes[0], 128)
+    for i in 0 as usize..256 {
+        local b = (bytes[i / 2] as u32) >> ((i % 2) * 4) as u32
+        f[i] = once((b & 1) + ((b >> 1) & 1) + Q - ((b >> 2) & 1) - ((b >> 3) & 1)) as u16
+    }
+    secureZero(&seed[0], 33)
+    secureZero(&bytes[0], 128)
+}
+
+/// Algorithm 5 after Compress_d (d = 12: no compression): 32 d bytes.
+fn pack(f: *u16, d: u32, out: *u8) {
+    local bits: u32 = 0
+    local have: u32 = 0
+    local at: usize = 0
+    for i in 0 as usize..256 {
+        bits |= (d == 12 ? f[i] as u32 : compress(f[i] as u32, d)) << have
+        have += d
+        while have >= 8 {
+            out[at] = (bits & 0xff) as u8
+            at++
+            bits >>= 8
+            have -= 8
+        }
+    }
+}
+
+/// Algorithm 6 before Decompress_d (d = 12: none). False when a number of 12 bits is not below q.
+fn unpack(b: *u8, d: u32, f: *u16) -> bool {
+    local bits: u32 = 0
+    local have: u32 = 0
+    local at: usize = 0
+    local over: u32 = 0
+    for i in 0 as usize..256 {
+        while have < d {
+            bits |= (b[at] as u32) << have
+            at++
+            have += 8
+        }
+        local v = bits & ((1 << d) - 1)
+        bits >>= d
+        have -= d
+        if d == 12 { over |= (Q - 1 - v) >> 31 }
+        f[i] = (d == 12 ? v : decompress(v, d)) as u16
+    }
+    return over == 0
+}
+
+// ---- encryption (section 5) ------------------------------------------------------------------------------------
+
+/// The sizes of a parameter set (section 8): `rank` polynomials in a vector, `du` and `dv` bits for each number of a ciphertext.
+struct Params {
+    rank: usize
+    du: u32
+    dv: u32
+}
+
+fn params(rank: usize) -> Params { return rank == 3 ? Params { rank: 3, du: 10, dv: 4 } : Params { rank: 4, du: 11, dv: 5 } }
+
+fn publicSize(p: *Params) -> usize { return 384 * p.rank + 32 }
+fn ciphertextSize(p: *Params) -> usize { return 32 * ((p.du as usize) * p.rank + (p.dv as usize)) }
+
+/// Algorithm 13: the public key at `pub` and the secret vector, transformed, at `s`.
+fn expand(p: *Params, seed: *u8, pub: *u8, s: *u16) {
+    local g: [u8; 64] = [0; 64]
+    local input: [u8; 33] = [0; 33]
+    for i in 0 as usize..32 { input[i] = seed[i] }
+    input[32] = p.rank as u8
+    sha3512(&input[0], 33, &g[0])
+    local rho = &g[0]
+    for i in 0..p.rank {
+        sampleNoise(&g[32], i, &s[256 * i])
+        ntt(&s[256 * i])
+    }
+    local t: [u16; 256] = [0; 256]
+    local other: [u16; 256] = [0; 256]
+    for i in 0..p.rank {
+        sampleNoise(&g[32], p.rank + i, &t[0])
+        ntt(&t[0])
+        for j in 0..p.rank {
+            sampleNtt(rho, j as u8, i as u8, &other[0])
+            multiplyAdd(&t[0], &other[0], &s[256 * j])
+        }
+        pack(&t[0], 12, &pub[384 * i])
+    }
+    for i in 0 as usize..32 { pub[384 * p.rank + i] = rho[i] }
+    secureZero(&input[0], 33)
+    secureZero(&g[32], 32)
+}
+
+/// Algorithm 14: `ct` is `message` (32 bytes) under the public key, with the noise that `coins` (32 bytes) gives. False when the public
+/// key holds a number that is not below q (the check of section 7.2).
+fn encrypt(p: *Params, pub: *u8, message: *u8, coins: *u8, ct: *u8) -> bool {
+    local rho = &pub[384 * p.rank]
+    local y: [u16; 1024] = [0; 1024]
+    local ok = true
+    for i in 0..p.rank {
+        sampleNoise(coins, i, &y[256 * i])
+        ntt(&y[256 * i])
+    }
+    local sum: [u16; 256] = [0; 256]
+    local other: [u16; 256] = [0; 256]
+    for i in 0..p.rank {
+        clear(&sum[0])
+        for j in 0..p.rank {
+            sampleNtt(rho, i as u8, j as u8, &other[0])
+            multiplyAdd(&sum[0], &other[0], &y[256 * j])
+        }
+        nttInverse(&sum[0])
+        sampleNoise(coins, p.rank + i, &other[0])
+        addTo(&sum[0], &other[0])
+        pack(&sum[0], p.du, &ct[32 * (p.du as usize) * i])
+    }
+    clear(&sum[0])
+    for i in 0..p.rank {
+        if !unpack(&pub[384 * i], 12, &other[0]) { ok = false }
+        multiplyAdd(&sum[0], &other[0], &y[256 * i])
+    }
+    nttInverse(&sum[0])
+    sampleNoise(coins, 2 * p.rank, &other[0])
+    addTo(&sum[0], &other[0])
+    unpack(message, 1, &other[0])
+    addTo(&sum[0], &other[0])
+    pack(&sum[0], p.dv, &ct[32 * (p.du as usize) * p.rank])
+    secureZero(&y[0] as *u8, 2048)
+    secureZero(&sum[0] as *u8, 512)
+    secureZero(&other[0] as *u8, 512)
+    return ok
+}
+
+/// Algorithm 15 with the secret vector `s`.
+fn decrypt(p: *Params, s: *u16, ct: *u8, message: *u8) {
+    local sum: [u16; 256] = [0; 256]
+    local other: [u16; 256] = [0; 256]
+    for i in 0..p.rank {
+        unpack(&ct[32 * (p.du as usize) * i], p.du, &other[0])
+        ntt(&other[0])
+        multiplyAdd(&sum[0], &other[0], &s[256 * i])
+    }
+    nttInverse(&sum[0])
+    unpack(&ct[32 * (p.du as usize) * p.rank], p.dv, &other[0])
+    for i in 0 as usize..256 { other[i] = once((other[i] as u32) + Q - (sum[i] as u32)) as u16 }
+    pack(&other[0], 1, message)
+    secureZero(&sum[0] as *u8, 512)
+    secureZero(&other[0] as *u8, 512)
+}
+
+// ---- encapsulation (sections 6 and 7) --------------------------------------------------------------------------
+
+/// The shared secret and the coins (32 bytes each at `out`): G(message || H(public key)).
+fn derive(p: *Params, message: *u8, pub: *u8, out: *u8) {
+    local input: [u8; 64] = [0; 64]
+    for i in 0 as usize..32 { input[i] = message[i] }
+    sha3256(pub, publicSize(p), &input[32])
+    sha3512(&input[0], 64, out)
+    secureZero(&input[0], 64)
+}
+
+fn publicKey(p: *Params, seed: *u8, pub: *u8) {
+    local s: [u16; 1024] = [0; 1024]
+    expand(p, seed, pub, &s[0])
+    secureZero(&s[0] as *u8, 2048)
+}
+
+fn encapsulate(p: *Params, pub: *u8, random: *u8, ct: *u8, secret: *u8) -> bool {
+    local k: [u8; 64] = [0; 64]
+    derive(p, random, pub, &k[0])
+    local ok = encrypt(p, pub, random, &k[32], ct)
+    if ok {
+        for i in 0 as usize..32 { secret[i] = k[i] }
+    }
+    secureZero(&k[0], 64)
+    return ok
+}
+
+/// Algorithm 18. A wrong ciphertext is no error: the secret is then one the other side cannot know, J(z || ciphertext).
+fn decapsulate(p: *Params, seed: *u8, ct: *u8, secret: *u8) {
+    local pub: [u8; 1568] = [0; 1568]
+    local s: [u16; 1024] = [0; 1024]
+    expand(p, seed, &pub[0], &s[0])
+    local message: [u8; 32] = [0; 32]
+    decrypt(p, &s[0], ct, &message[0])
+    local k: [u8; 64] = [0; 64]
+    derive(p, &message[0], &pub[0], &k[0])
+    local size = ciphertextSize(p)
+    local input: [u8; 32 + 1568] = [0; 32 + 1568]
+    for i in 0 as usize..32 { input[i] = seed[32 + i] }
+    for i in 0..size { input[32 + i] = ct[i] }
+    local rejected: [u8; 32] = [0; 32]
+    shake256(&input[0], 32 + size, &rejected[0], 32)
+    local again: [u8; 1568] = [0; 1568]
+    encrypt(p, &pub[0], &message[0], &k[32], &again[0])
+    local differ: u32 = 0
+    for i in 0..size { differ |= (ct[i] ^ again[i]) as u32 }
+    local mask = ((0 - differ) >> 31) * 0xff                    // 0xff when they differ, else 0
+    for i in 0 as usize..32 { secret[i] = k[i] ^ ((mask as u8) & (k[i] ^ rejected[i])) }
+    secureZero(&s[0] as *u8, 2048)
+    secureZero(&message[0], 32)
+    secureZero(&k[0], 64)
+    secureZero(&input[0], 32)
+    secureZero(&rejected[0], 32)
+}
+
+/// The public key (`MLKEM768_PUBLIC` bytes at `pub`) of the private key `seed`, 64 random bytes.
+export fn mlkem768PublicKey(seed: *u8, pub: *u8) {
+    local p = params(3)
+    publicKey(&p, seed, pub)
+}
+
+/// A new secret of 32 bytes for the owner of `pub`, and the ciphertext (`MLKEM768_CIPHERTEXT` bytes) to send. `random` is 32 random bytes.
+/// False when `pub` is no public key; `secret` is then not written.
+export fn mlkem768Encapsulate(pub: *u8, random: *u8, ct: *u8, secret: *u8) -> bool {
+    local p = params(3)
+    return encapsulate(&p, pub, random, ct, secret)
+}
+
+/// The secret of `ct` (`MLKEM768_CIPHERTEXT` bytes) for the private key `seed`. A ciphertext that was changed gives another secret.
+export fn mlkem768Decapsulate(seed: *u8, ct: *u8, secret: *u8) {
+    local p = params(3)
+    decapsulate(&p, seed, ct, secret)
+}
+
+/// `mlkem768PublicKey` for ML-KEM-1024 (`MLKEM1024_PUBLIC` bytes).
+export fn mlkem1024PublicKey(seed: *u8, pub: *u8) {
+    local p = params(4)
+    publicKey(&p, seed, pub)
+}
+
+/// `mlkem768Encapsulate` for ML-KEM-1024 (`MLKEM1024_CIPHERTEXT` bytes).
+export fn mlkem1024Encapsulate(pub: *u8, random: *u8, ct: *u8, secret: *u8) -> bool {
+    local p = params(4)
+    return encapsulate(&p, pub, random, ct, secret)
+}
+
+/// `mlkem768Decapsulate` for ML-KEM-1024.
+export fn mlkem1024Decapsulate(seed: *u8, ct: *u8, secret: *u8) {
+    local p = params(4)
+    decapsulate(&p, seed, ct, secret)
+}

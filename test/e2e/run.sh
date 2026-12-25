@@ -233,6 +233,22 @@ if wantName inline && "$xlc" --help 2>/dev/null | grep -q -- '--test '; then
   fi
 fi
 
+# The stdlib without an OS: a kernel that QEMU boots, x86-64 only. Built everywhere, run where QEMU is installed.
+bareLeg() {  # optimization level
+  local kernel=$work/bare$1 out code
+  if ! "$xlc" "$here/bare/x86_64.xl" -M "std=$root" --import std/runtime --import std/mem -DfeatureDefaultAllocator=true \
+       --target x86_64-unknown-none "$1" -o "$kernel" 2>"$kernel.err"; then
+    failLine "bare/x86_64$1" "build" "$(cat "$kernel.err")"; return
+  fi
+  command -v qemu-system-x86_64 >/dev/null 2>&1 || { skipLine "bare/x86_64$1" "no qemu-system-x86_64: built, not booted"; return; }
+  out=$(timeout 120 qemu-system-x86_64 -cpu max -m 256 -kernel "$kernel" -display none -serial stdio -no-reboot \
+        -device isa-debug-exit,iobase=0xf4,iosize=4 2>&1); code=$?
+  if [ "$code" = 33 ]; then okLine "bare/x86_64$1"; else failLine "bare/x86_64$1" "exit $code (want 33)" "$out"; fi
+}
+if wantName bare; then
+  for level in -O0 -O2; do poolRun bareLeg "$level"; done
+fi
+
 for t in "${tests[@]}"; do
   IFS='|' read -r name want text threads win <<<"$t"
   wantName "$name" || continue
