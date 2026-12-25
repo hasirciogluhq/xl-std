@@ -17,7 +17,7 @@ runs:
   using: composite
   steps:
     - id: xlang
-      uses: hasirciogluhq/xlang/.github/actions/toolchain@development
+      uses: hasirciogluhq/xlang/.github/actions/toolchain@main
       with:
         xlc-version: ${{ inputs.xlc-version }}
         token: ${{ inputs.token }}
