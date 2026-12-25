@@ -14,7 +14,7 @@ xlc=${XLC:-xlc}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cc -c -O2 "$here/secret.c" -o "$work/secret.o" || exit 1
+cc -c -O2 -fno-stack-protector "$here/secret.c" -o "$work/secret.o" || exit 1
 for level in -O0 -O2; do
     "$xlc" "$here/secrets.xl" "$work/secret.o" -M "std=$root/src" --import std -DfeatureDefaultAllocator=true -g1 $level \
         -o "$work/secrets$level" || exit 1
