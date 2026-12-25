@@ -423,7 +423,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:16:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-6 for the decoder's substitution rule.
 ./str/unicode.xl:62:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the sequence lengths counted.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
-./sys/linux.xl:222:/// @spec https://man7.org/linux/man-pages/man2/clock_nanosleep.2.html
+./sys/linux.xl:224:/// @spec https://man7.org/linux/man-pages/man2/clock_nanosleep.2.html
 ```
 
 ### @cost (176)

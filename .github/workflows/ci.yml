@@ -136,9 +136,9 @@ jobs:
         run: |
           xl build --std=src test/e2e/process.xl -o process.exe
           ./process.exe
-      - name: Thread, IPv6, poller, TLS and HTTP server tests
+      - name: Thread, thread-local, IPv6, poller, TLS and HTTP server tests
         run: |
-          for t in threads ipv6 poller tlsover httpconcurrent; do
+          for t in threads threadlocal ipv6 poller tlsover httpconcurrent; do
             xl build --std=src test/e2e/$t.xl -o $t.exe
             ./$t.exe
           done
