@@ -142,3 +142,16 @@ jobs:
             xl build --std=src test/e2e/$t.xl -o $t.exe
             ./$t.exe
           done
+      - name: Panics, and C++ exceptions both ways
+        run: |
+          std=(-M std="$PWD/src" --import std -DfeatureDefaultAllocator=true)
+          clang-cl -nologo -O2 -GS- -Zl -EHs -c -Fowincxx.obj -- test/e2e/wincxx.cpp
+          for level in -O0 -O2; do
+            xlc test/e2e/try.xl "${std[@]}" $level -o try.exe
+            ./try.exe
+            xlc test/e2e/wincxx.xl wincxx.obj "${std[@]}" $level --allow W0301 -o wincxx.exe
+            ./wincxx.exe
+          done
+          xlc test/e2e/panics.xl "${std[@]}" -o panics.exe
+          code=0; ./panics.exe || code=$?
+          test "$code" = 134

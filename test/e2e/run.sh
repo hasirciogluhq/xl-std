@@ -51,21 +51,21 @@ tests=(
   "filemeta|0|filemeta ok|0|1"
   "archive|0|archive ok|0|0"
   "argv|0|argv ok|0|1"
-  "panics|134|before|0|0"
-  "panichook|134|outer|0|0"
-  "vecpanic|134|before|0|0"
+  "panics|134|before|0|1"
+  "panichook|134|outer|0|1"
+  "vecpanic|134|before|0|1"
   "threads|0|40000|1|1"
   "ipv6|0|ipv6 |1|1"
   "poller|0|poller ok|1|1"
   "tlsover|0|tlsover ok|1|1"
   "httpconcurrent|0|httpconcurrent ok|1|1"
-  "try|0|try ok|0|0"
+  "try|0|try ok|0|1"
   "random|0|random ok|0|0"
   "stat|0|stat ok|0|0"
   "print|0|print ok|0|1"
   "printalloc|0|printalloc ok|0|1"
-  "printpanic|134|format: 2 placeholders, got 1 arguments|0|0"
-  "entry_order|3|initA initB entry finiB finiA|0|0"
+  "printpanic|134|format: 2 placeholders, got 1 arguments|0|1"
+  "entry_order|3|initA initB entry finiB finiA|0|1"
 )
 [ "${XLANG_E2E_NET:-}" = 1 ] && tests+=("https|0|https ok|0|1")
 
@@ -256,6 +256,16 @@ for t in "${tests[@]}"; do
   testLegs "$name" "$want" "$text" "$win"
 done
 poolWait
+
+# Panics and C++ exceptions (wincxx.xl): needs a clang that makes the C++ object for Windows.
+if wantName wincxx && command -v cxrun >/dev/null 2>&1 && command -v clang >/dev/null 2>&1; then
+  if clang --target="$win_triple" -O2 -fms-extensions -Xclang -fexceptions -Xclang -fcxx-exceptions -c "$here/wincxx.cpp" -o "$work/wincxx.obj" 2>"$work/wincxx.err" &&
+    "$xlang" build "$here/wincxx.xl" "$work/wincxx.obj" --allow W0301 --target "$win_triple" -o "$work/wincxx.exe" 2>>"$work/wincxx.err"; then
+    run_one "windows/wincxx" "$work/wincxx.exe" 0 "wincxx ok" cxrun
+  else
+    failLine "windows/wincxx" "build" "$(cat "$work/wincxx.err")"
+  fi
+fi
 
 # Server/client pairs (TLS 1.3 server, HTTPS server): see `pairs` above. These stay sequential: each needs
 # its own port and a live peer, so overlapping them would only make a failure harder to attribute.

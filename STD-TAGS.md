@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (86)
+### @contract (87)
 
 ```
 ./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
@@ -222,7 +222,8 @@ which keeps the view in the same commit as the tag it came from.
 ./net/addr.xl:16:/// @contract an IPv4 address is held in its IPv4-mapped form `::ffff:a.b.c.d` (RFC 4291 section 2.5.5.2) with `v6` false, so
 ./net/addr.xl:17:/// @contract `bytes` alone orders and compares both versions; `zone` is 0 unless the address is a scoped IPv6 one.
 ./net/addr.xl:34:/// @contract `raw` holds at least `at + 16` bytes.
-./runtime/panic.xl:14:/// @contract the program is about to end, with locks held anywhere: the hook must not wait for one. A panic in it is fatal at once.
+./runtime/fatal.xl:9:/// @contract the program is about to end, with locks held anywhere: the hook must not wait for one. A panic in it is fatal at once.
+./runtime/fatal.xl:15:/// @contract Nothing else of the program runs: no `defer`, no drop, no `@fini`.
 ./str/dec.xl:21:/// @contract `digits` has no leading zero and no trailing zero, and `point` places them so that the value is
 ./str/dec.xl:22:/// @contract `0.<digits> * 10^point`; a zero value has no digits and a zero point.
 ./str/diff.xl:20:/// @contract `oldLine` counts the old lines before this step and `newLine` the new ones, from 0; so they index the
@@ -381,7 +382,7 @@ which keeps the view in the same commit as the tag it came from.
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
 
-### @spec (36)
+### @spec (39)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
@@ -399,6 +400,9 @@ which keeps the view in the same commit as the tag it came from.
 ./encoding/toml.xl:19:/// @spec https://toml.io/en/v1.0.0#keys for the bare key alphabet.
 ./net/dns.xl:29:/// @spec https://man7.org/linux/man-pages/man5/hosts.5.html and https://man7.org/linux/man-pages/man5/resolv.conf.5.html
 ./net/dns.xl:68:/// @spec https://www.rfc-editor.org/rfc/rfc6761#section-6.3
+./runtime/seh.xl:17:/// @spec https://learn.microsoft.com/cpp/build/exception-handling-x64#language-specific-handler (the personality, DISPATCHER_CONTEXT)
+./runtime/seh.xl:18:/// @spec https://github.com/llvm/llvm-project/blob/main/clang/lib/CodeGen/MicrosoftCXXABI.cpp (ThrowInfo, CatchableType)
+./runtime/seh.xl:19:/// @spec https://devblogs.microsoft.com/oldnewthing/20100730-00/?p=13273 (the parameters of a C++ exception)
 ./str/chars.xl:40:/// @spec https://www.rfc-editor.org/rfc/rfc5234#section-2.3 for the digit set.
 ./str/chars.xl:48:/// @spec https://pubs.opengroup.org/onlinepubs/9799919799/functions/isspace.html for the six characters.
 ./str/chars.xl:55:/// @spec https://www.rfc-editor.org/rfc/rfc5234#appendix-B.1 for `WSP`.
@@ -637,5 +641,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 434 tag lines.
+Total: 438 tag lines.
 <!-- END COLLECTED TAGS -->
