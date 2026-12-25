@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (85)
+### @contract (86)
 
 ```
 ./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
@@ -222,6 +222,7 @@ which keeps the view in the same commit as the tag it came from.
 ./net/addr.xl:16:/// @contract an IPv4 address is held in its IPv4-mapped form `::ffff:a.b.c.d` (RFC 4291 section 2.5.5.2) with `v6` false, so
 ./net/addr.xl:17:/// @contract `bytes` alone orders and compares both versions; `zone` is 0 unless the address is a scoped IPv6 one.
 ./net/addr.xl:34:/// @contract `raw` holds at least `at + 16` bytes.
+./runtime/panic.xl:14:/// @contract the program is about to end, with locks held anywhere: the hook must not wait for one. A panic in it is fatal at once.
 ./str/dec.xl:21:/// @contract `digits` has no leading zero and no trailing zero, and `point` places them so that the value is
 ./str/dec.xl:22:/// @contract `0.<digits> * 10^point`; a zero value has no digits and a zero point.
 ./str/diff.xl:20:/// @contract `oldLine` counts the old lines before this step and `newLine` the new ones, from 0; so they index the
@@ -636,5 +637,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 433 tag lines.
+Total: 434 tag lines.
 <!-- END COLLECTED TAGS -->
