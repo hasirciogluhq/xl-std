@@ -486,6 +486,7 @@ from "../encoding/utf16" import fromUtf8, toUtf8
 @library("kernel32") declare fn GetLastError() -> u32
 @library("kernel32") declare fn PeekNamedPipe(h: i64, buf: *void, size: u32, read: *u32, available: *u32, left: *u32) -> i32
 @library("kernel32") declare fn Sleep(ms: u32)
+@library("kernel32") declare fn GetTickCount64() -> u64
 @library("advapi32") declare fn OpenProcessToken(process: i64, access: u32, token: *i64) -> i32
 @library("advapi32") declare fn GetTokenInformation(token: i64, infoClass: i32, info: *u32, len: u32, returned: *u32) -> i32
 
@@ -753,15 +754,16 @@ export fn sysIsElevated() -> bool {
 /// Pipes cannot be waited on together with WaitForMultipleObjects reliably, so this polls: PeekNamedPipe reports buffered bytes, or
 /// failure when the write end has closed (end-of-file), either of which makes a read return at once. See the Linux body for the result.
 export fn sysPollIn(fds: *i32, n: usize, timeoutMs: i32) -> i32 {
-    local waited: i32 = 0
+    // Sleep(1) lasts a whole timer tick, up to 15.6 ms, so the time is read instead of counted
+    // (https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-sleep#remarks).
+    local start = GetTickCount64()
     while true {
         for i in 0..n {
             local available: u32 = 0
             if PeekNamedPipe(fds[i] as i64, nil, 0, nil, &available, nil) == 0 || available > 0 { return i as i32 }
         }
-        if timeoutMs >= 0 && waited >= timeoutMs { return -1 }
+        if timeoutMs >= 0 && GetTickCount64() - start >= timeoutMs as u64 { return -1 }
         Sleep(1)
-        waited++
     }
     return -1
 }
