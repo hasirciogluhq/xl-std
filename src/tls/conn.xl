@@ -34,8 +34,20 @@ export define TLS_1_3 = 0x0304
 export define REC_BUF = 16645             // 5 header + 2^14 + 256 (the largest TLS 1.3 record, RFC 8446 section 5.2)
 define RECV_TIMEOUT_MS = 20000
 
+/// What carries the records of a connection when that is not a socket of its own: a stream that is open already, a
+/// fiber runtime, a test. The connection is given one with `tlsClientOver` and `tlsServerOver`.
+/// @ownership the connection borrows the transport until `tlsClose`, which does not close it.
+export interface TlsTransport {
+    /// Reads up to `n` bytes into `buf`, waiting for at least one: how many, 0 at the end of the stream, < 0 on failure.
+    fn read(self, buf: *u8, n: usize) -> isize
+    /// Sends all `n` bytes of `data`; false on failure.
+    fn write(self, data: *u8, n: usize) -> bool
+}
+
 export struct TlsConn {
-    fd: i32
+    fd: i32                  // the socket, -1 when `over` is used
+    over: TlsTransport       // carries the records when `layered`
+    layered: bool
     version: u16             // TLS_1_2 or TLS_1_3 once the handshake has chosen it, 0 before
     suite: u16               // IANA cipher suite code (`tlsCipherSuiteName` names it)
     keyLen: usize            // AEAD key bytes: 16 or 32
@@ -95,6 +107,7 @@ export fn setSuite(c: *TlsConn, version: u16, cs: usize) {
 /// Resets every field of `c` to "not connected".
 export fn connReset(c: *TlsConn) {
     c.fd = -1
+    c.layered = false
     c.version = 0
     c.suite = 0
     c.open = false
@@ -114,12 +127,24 @@ export fn connReset(c: *TlsConn) {
 export fn connOpen(c: *TlsConn, fd: i32) -> i32 {
     c.fd = fd
     sysSetRecvTimeout(fd, RECV_TIMEOUT_MS)
-    local mem = sysMap(REC_BUF * 2) as *u8
-    if mem == nil {
+    local r = mapBuffers(c)
+    if r != TLS_OK {
         sysClose(fd)
         c.fd = -1
-        return TLS_ERR_MEMORY
     }
+    return r
+}
+
+/// `connOpen` on a transport, whose timeouts are its own.
+export fn connOpenOver(c: *TlsConn, over: TlsTransport) -> i32 {
+    c.over = over
+    c.layered = true
+    return mapBuffers(c)
+}
+
+fn mapBuffers(c: *TlsConn) -> i32 {
+    local mem = sysMap(REC_BUF * 2) as *u8
+    if mem == nil { return TLS_ERR_MEMORY }
     c.rec = mem
     c.out = &mem[REC_BUF]
     c.open = true
