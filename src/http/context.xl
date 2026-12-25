@@ -2,10 +2,7 @@
 // its methods: Param, Query, PostForm, GetHeader, Status, String, JSON, HTML, Data, Redirect and the file helpers. Request fields
 // are `str` views into the request buffer that the server keeps alive for the whole exchange; response headers are copied into
 // the context. Middleware calls Next() to run the rest of the chain, and Abort() to stop it.
-from "../mem/memory" import strlen
-from "../tls/tls" import TlsConn, tlsWrite
-from "../sys" import sysWrite, sysClockSeconds, sysPeerAddr
-from "../net/addr" import ipv4
+from "../sys" import sysClockSeconds
 from "../time/date" import DateTime, civilFromDays
 from "../str/str" import fromParts, fromC, eq
 from "../str/string" import String
@@ -23,9 +20,20 @@ export class Param {
     value: str
 }
 
+/// The other end of a server connection: a socket, a TLS session, or anything a program makes.
+export interface HttpStream {
+    /// Appends what arrives to `into`: the count, 0 at the end of the stream, < 0 on failure or timeout.
+    fn read(self, into: *String) -> isize
+    /// Sends all of `data`; false on failure.
+    fn write(self, data: *String) -> bool
+    /// The client's address as text ("192.0.2.7", "2001:db8::1"), or "" when there is none.
+    fn remote(self) -> String
+}
+
 export class Context {
-    fd: i32
-    tls: *TlsConn              // the TLS session of an HTTPS connection, nil for plain HTTP
+    stream: HttpStream         // where the answer goes; set only when `connected`
+    connected: bool
+    broken: bool               // a write failed: the client is gone
     method: str
     path: str                  // the path without the query string, percent-decoded
     rawQuery: str              // the query string as sent (without '?')
@@ -41,11 +49,24 @@ export class Context {
     keepAlive: bool
     statusCode: i32            // the status written, for logging
     extra: String              // response headers added with SetHeader, each "Name: value\r\n"
-    chunkedOpen: bool          // a chunked response is in progress (Stream)
+    out: String                // response bytes that were not sent yet
+    decoded: Vec<String>       // the values that Query and PostForm returned views of
 
-    fn init(self, fd: i32, tls: *TlsConn) {
-        self.fd = fd
-        self.tls = tls
+    /// A context without a connection: the answer is dropped, and `statusCode` tells what it was.
+    fn init(self) {
+        self.setup()
+    }
+
+    /// The context of one request that arrived on `stream`.
+    fn init(self, stream: HttpStream) {
+        self.setup()
+        self.stream = stream
+        self.connected = true
+    }
+
+    fn setup(self) {
+        self.connected = false
+        self.broken = false
         self.method = ""
         self.path = ""
         self.rawQuery = ""
@@ -61,7 +82,8 @@ export class Context {
         self.keepAlive = false
         self.statusCode = 0
         self.extra = String()
-        self.chunkedOpen = false
+        self.out = String()
+        self.decoded = Vec<String>()
     }
 
     // ---- request ---------------------------------------------------------------------------------
@@ -92,8 +114,7 @@ export class Context {
 
     /// The value of a query parameter, or "" when it is absent. Query values are percent-decoded and '+' is a space.
     fn Query(self, name: str) -> str {
-        local v: String = findPair(self.rawQuery, name)
-        return v.asStr()
+        return self.hold(findPair(self.rawQuery, name))
     }
 
     /// The query parameter, or `fallback` when it is absent (an empty value is present and is returned as "").
@@ -104,8 +125,13 @@ export class Context {
 
     /// A field of an application/x-www-form-urlencoded request body (HTML forms), or "".
     fn PostForm(self, name: str) -> str {
-        local v: String = findPair(self.body, name)
-        return v.asStr()
+        return self.hold(findPair(self.body, name))
+    }
+
+    /// Keeps `v` until the exchange ends and returns a view of it.
+    fn hold(self, v: String) -> str {
+        self.decoded.push(v)
+        return self.decoded.last().asStr()
     }
 
     /// A request header by name (case-insensitive), or "" when it is absent. The value is trimmed of its blanks.
@@ -116,8 +142,7 @@ export class Context {
     /// The address of the client at the other end of the connection ("192.0.2.7", "2001:db8::1"), or "" without a connection. A proxy
     /// in between shows up as the client: the forwarding headers are not read, because any client can send them.
     fn ClientIP(self) -> String {
-        local ip = ipv4(0)
-        return self.fd >= 0 && sysPeerAddr(self.fd, &ip) >= 0 ? ip.toString() : String()
+        return self.connected ? self.stream.remote() : String()
     }
 
     /// Adds a response header. Content-Length, Connection and Date are written by the response writer and cannot be set here.
@@ -169,6 +194,7 @@ export class Context {
             self.writeRaw("Transfer-Encoding: chunked\r\n")
             self.writeConnection()
         }
+        self.flush()
         self.responded = true
         self.streaming = true
         self.statusCode = code
@@ -180,13 +206,15 @@ export class Context {
         local n: usize = hexLength(data.len, &hex[0])
         self.writeBytes(&hex[0], n)
         self.writeRaw("\r\n")
-        self.writeBytes(data.ptr, data.len)
+        self.writeRaw(data)
         self.writeRaw("\r\n")
+        self.flush()
     }
 
     fn EndStream(self) {
         if !self.streaming { return }
         if !self.isHead { self.writeRaw("0\r\n\r\n") }
+        self.flush()
         self.streaming = false
     }
 
@@ -261,7 +289,8 @@ export class Context {
         self.writeBytes(&num[0], len)
         self.writeRaw("\r\n")
         self.writeConnection()
-        if !self.isHead { self.writeBytes(body.ptr, body.len) }
+        if !self.isHead { self.writeRaw(body) }
+        self.flush()
         self.responded = true
         self.statusCode = code
     }
@@ -274,15 +303,13 @@ export class Context {
         self.writeRaw(" ")
         self.writeRaw(fromC(statusText(code)))
         self.writeRaw("\r\nContent-Type: ")
-        self.writeBytes(contentType.ptr, contentType.len)
+        self.writeRaw(contentType)
         self.writeRaw("\r\nDate: ")
         local dateBuf: [u8; 40] = [0; 40]
         local dl: usize = httpDate(&dateBuf[0])
         self.writeBytes(&dateBuf[0], dl)
         self.writeRaw("\r\n")
-        if self.extra.length() > 0 {
-            self.writeBytes(self.extra.cstr(), self.extra.length())
-        }
+        self.writeRaw(self.extra.asStr())
     }
 
     fn writeConnection(self) {
@@ -294,21 +321,17 @@ export class Context {
     }
 
     fn writeRaw(self, s: str) {
-        self.writeBytes(s.ptr, s.len)
+        self.out.append(s)
     }
 
     fn writeBytes(self, data: *u8, n: usize) {
-        if self.tls != nil {
-            tlsWrite(self.tls, data, n)
-            return
-        }
-        if self.fd < 0 { return }               // no connection (a Context driven by hand): the answer is dropped
-        local done: usize = 0
-        while done < n {
-            local w: isize = sysWrite(self.fd, &data[done], n - done)
-            if w <= 0 { return }
-            done = done + (w as usize)
-        }
+        self.out.append(fromParts(data, n))
+    }
+
+    /// Sends what was written so far: one write for a whole response, or for each chunk of a stream.
+    fn flush(self) {
+        if self.connected && !self.broken && !self.stream.write(&self.out) { self.broken = true }
+        self.out.clear()
     }
 }
 
@@ -449,6 +472,7 @@ export fn statusText(status: i32) -> *u8 {
     if status == 502 { return "Bad Gateway" }
     if status == 503 { return "Service Unavailable" }
     if status == 504 { return "Gateway Timeout" }
+    if status == 505 { return "HTTP Version Not Supported" }
     return "Unknown"
 }
 

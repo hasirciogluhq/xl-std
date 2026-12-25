@@ -213,13 +213,18 @@ fn alertFor(code: i32) -> u8 {
     }
 }
 
-/// Accepts one TCP connection on `listenFd` (from `tlsListen`) and runs the server handshake. `c` is initialized
-/// here; on failure it is already closed and a negative TLS_ERR_* is returned. Use `tlsRead` / `tlsWrite` /
-/// `tlsClose` afterwards; `c.version` and `c.suite` tell what was negotiated.
+/// Accepts one TCP connection on `listenFd` (from `tlsListen`) and runs the server handshake on it, as `tlsHandshake`.
 export fn tlsAccept(listenFd: i32, cr: *TlsCredentials, c: *TlsConn) -> i32 {
     connReset(c)
     local fd = sysTcpAccept(listenFd)
-    if fd < 0 { return TLS_ERR_IO }
+    return fd < 0 ? TLS_ERR_IO : tlsHandshake(fd, cr, c)
+}
+
+/// Runs the server handshake on the accepted TCP connection `fd`, which belongs to `c` from then on. `c` is initialized
+/// here; on failure it is already closed and a negative TLS_ERR_* is returned. Use `tlsRead` / `tlsWrite` /
+/// `tlsClose` afterwards; `c.version` and `c.suite` tell what was negotiated.
+export fn tlsHandshake(fd: i32, cr: *TlsCredentials, c: *TlsConn) -> i32 {
+    connReset(c)
     local r = connOpen(c, fd)
     if r != TLS_OK { return r }
     local tmp = sysMap(HS_BUF * 2) as *u8
