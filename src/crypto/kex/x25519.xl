@@ -1,148 +1,81 @@
-// std/crypto/kex/x25519: Curve25519 Diffie-Hellman (RFC 7748) on top of `std/math/bignum`. The ladder swaps with a
-// mask, but the underlying Montgomery arithmetic is not constant-time (see std/math/bignum): fine for
-// ephemeral TLS keys against network attackers, not hardened against local timing attacks.
-from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montPow, modAdd, modSub
-from "../../math/bignum" import bnZero, bnCopy, bnFromBytes, bnToBytes, bnSub
+// std/crypto/kex/x25519: Diffie-Hellman on Curve25519 (RFC 7748 section 5, https://www.rfc-editor.org/rfc/rfc7748#section-5).
+// The time does not depend on the private scalar: the ladder does the same steps for a 0 and a 1 bit, on `field25519`.
+from "field25519" import Field25519, fieldSmall, fieldAdd, fieldSub, fieldMul, fieldSquare, fieldInvert, fieldSwap
+from "field25519" import fieldFromBytes, fieldToBytes
+from "../ct" import secureZero
 
-fn cswap(swap: u32, a: *u32, b: *u32, n: usize) {
-    local mask: u32 = 0 - swap
-    local i: usize = 0
-    while i < n {
-        local t: u32 = mask & (a[i] ^ b[i])
-        a[i] = a[i] ^ t
-        b[i] = b[i] ^ t
-        i = i + 1
-    }
-}
-
-fn reverse32(src: *u8, dst: *u8) {
-    local i: usize = 0
-    while i < 32 {
-        dst[i] = src[31 - i]
-        i = i + 1
-    }
-}
-
-/// out = X25519(scalar, u); all three are 32 little-endian bytes. False if the result is all zero
-/// (a low-order input point), which callers must treat as failure.
+/// out = X25519(scalar, u); all three are 32 little-endian bytes. False when the result is all zero: `u` is then a point of small
+/// order, and whoever calls must not use the result (RFC 7748 section 6.1).
 export fn x25519(out: *u8, scalar: *u8, u: *u8) -> bool {
     local k: [u8; 32] = [0; 32]
-    local i: usize = 0
-    while i < 32 {
-        k[i] = scalar[i]
-        i = i + 1
-    }
-    k[0] = k[0] & 248
+    for i in 0 as usize..32 { k[i] = scalar[i] }
+    k[0] &= 248
     k[31] = (k[31] & 127) | 64
 
-    local ub: [u8; 32] = [0; 32]
-    reverse32(u, &ub[0])
-    ub[0] = ub[0] & 127
+    local x1: Field25519 = Field25519 { }
+    local x2: Field25519 = Field25519 { }
+    local z2: Field25519 = Field25519 { }
+    local z3: Field25519 = Field25519 { }
+    local a24: Field25519 = Field25519 { }
+    fieldFromBytes(&x1, u)
+    local x3 = x1
+    fieldSmall(&x2, 1)
+    fieldSmall(&z2, 0)
+    fieldSmall(&z3, 1)
+    fieldSmall(&a24, 121665)
 
-    local p: [u32; 8] = [0; 8]
-    // p = 2^255 - 19
-    i = 0
-    while i < 8 {
-        p[i] = 0xffffffff
-        i = i + 1
-    }
-    p[7] = 0x7fffffff
-    p[0] = 0xffffffed
-    local c: Mont = Mont { }
-    montInit(&c, &p[0], 8)
-
-    local ul: [u32; 8] = [0; 8]
-    bnFromBytes(&ul[0], 8, &ub[0], 32)
-    if ul[7] >= 0x80000000 { ul[7] = ul[7] & 0x7fffffff }
-
-    local x1: [u32; 8] = [0; 8]
-    local x2: [u32; 8] = [0; 8]
-    local z2: [u32; 8] = [0; 8]
-    local x3: [u32; 8] = [0; 8]
-    local z3: [u32; 8] = [0; 8]
-    montTo(&c, &x1[0], &ul[0])
-    bnCopy(&x2[0], &c.one[0], 8)
-    bnZero(&z2[0], 8)
-    bnCopy(&x3[0], &x1[0], 8)
-    bnCopy(&z3[0], &c.one[0], 8)
-
-    local a24l: [u32; 8] = [0; 8]
-    local a24: [u32; 8] = [0; 8]
-    bnZero(&a24l[0], 8)
-    a24l[0] = 121665
-    montTo(&c, &a24[0], &a24l[0])
-
-    local a: [u32; 8] = [0; 8]
-    local aa: [u32; 8] = [0; 8]
-    local b: [u32; 8] = [0; 8]
-    local bb: [u32; 8] = [0; 8]
-    local e: [u32; 8] = [0; 8]
-    local cc: [u32; 8] = [0; 8]
-    local d: [u32; 8] = [0; 8]
-    local da: [u32; 8] = [0; 8]
-    local cb: [u32; 8] = [0; 8]
-    local t: [u32; 8] = [0; 8]
+    // The names are those of the ladder in RFC 7748.
+    local a: Field25519 = Field25519 { }
+    local b: Field25519 = Field25519 { }
+    local aa: Field25519 = Field25519 { }
+    local bb: Field25519 = Field25519 { }
+    local e: Field25519 = Field25519 { }
+    local c: Field25519 = Field25519 { }
+    local d: Field25519 = Field25519 { }
     local swap: u32 = 0
-    local bit: usize = 255
-    while bit > 0 {
-        bit = bit - 1
-        local kt: u32 = ((k[bit / 8] >> ((bit % 8) as u8)) & 1) as u32
-        swap = swap ^ kt
-        cswap(swap, &x2[0], &x3[0], 8)
-        cswap(swap, &z2[0], &z3[0], 8)
-        swap = kt
-        modAdd(&c, &a[0], &x2[0], &z2[0])
-        montMul(&c, &aa[0], &a[0], &a[0])
-        modSub(&c, &b[0], &x2[0], &z2[0])
-        montMul(&c, &bb[0], &b[0], &b[0])
-        modSub(&c, &e[0], &aa[0], &bb[0])
-        modAdd(&c, &cc[0], &x3[0], &z3[0])
-        modSub(&c, &d[0], &x3[0], &z3[0])
-        montMul(&c, &da[0], &d[0], &a[0])
-        montMul(&c, &cb[0], &cc[0], &b[0])
-        modAdd(&c, &t[0], &da[0], &cb[0])
-        montMul(&c, &x3[0], &t[0], &t[0])
-        modSub(&c, &t[0], &da[0], &cb[0])
-        montMul(&c, &t[0], &t[0], &t[0])
-        montMul(&c, &z3[0], &x1[0], &t[0])
-        montMul(&c, &x2[0], &aa[0], &bb[0])
-        montMul(&c, &t[0], &a24[0], &e[0])
-        modAdd(&c, &t[0], &aa[0], &t[0])
-        montMul(&c, &z2[0], &e[0], &t[0])
+    local t = 254
+    while t >= 0 {
+        local bit = ((k[t / 8] >> (t % 8) as u8) & 1) as u32
+        fieldSwap(swap ^ bit, &x2, &x3)
+        fieldSwap(swap ^ bit, &z2, &z3)
+        swap = bit
+        fieldAdd(&a, &x2, &z2)
+        fieldSub(&b, &x2, &z2)
+        fieldAdd(&c, &x3, &z3)
+        fieldSub(&d, &x3, &z3)
+        fieldMul(&d, &d, &a)                                    // DA
+        fieldMul(&c, &c, &b)                                    // CB
+        fieldSquare(&aa, &a)
+        fieldSquare(&bb, &b)
+        fieldSub(&e, &aa, &bb)
+        fieldAdd(&x3, &d, &c)
+        fieldSquare(&x3, &x3)
+        fieldSub(&z3, &d, &c)
+        fieldSquare(&z3, &z3)
+        fieldMul(&z3, &z3, &x1)
+        fieldMul(&x2, &aa, &bb)
+        fieldMul(&z2, &e, &a24)
+        fieldAdd(&z2, &z2, &aa)
+        fieldMul(&z2, &z2, &e)
+        t--
     }
-    cswap(swap, &x2[0], &x3[0], 8)
-    cswap(swap, &z2[0], &z3[0], 8)
+    fieldSwap(swap, &x2, &x3)
+    fieldSwap(swap, &z2, &z3)
+    fieldInvert(&z2, &z2)
+    fieldMul(&x2, &x2, &z2)
+    fieldToBytes(out, &x2)
+    secureZero(&k[0], 32)
+    secureZero(&x3 as *u8, 80)
+    secureZero(&z3 as *u8, 80)
 
-    // result = x2 * z2^(p-2)
-    local two: [u32; 8] = [0; 8]
-    local exp: [u32; 8] = [0; 8]
-    bnZero(&two[0], 8)
-    two[0] = 2
-    bnSub(&exp[0], &p[0], &two[0], 8)
-    local zi: [u32; 8] = [0; 8]
-    montPow(&c, &zi[0], &z2[0], &exp[0], 8)
-    montMul(&c, &x2[0], &x2[0], &zi[0])
-    montFrom(&c, &x2[0], &x2[0])
-    local be: [u8; 32] = [0; 32]
-    bnToBytes(&x2[0], 8, &be[0], 32)
-    reverse32(&be[0], out)
-    local nz: u8 = 0
-    i = 0
-    while i < 32 {
-        nz = nz | out[i]
-        i = i + 1
-    }
-    return nz != 0
+    local any: u8 = 0
+    for i in 0 as usize..32 { any |= out[i] }
+    return any != 0
 }
 
-/// out = X25519(scalar, 9): the public key for a private scalar.
+/// out = X25519(scalar, 9): the public key of a private scalar.
 export fn x25519Base(out: *u8, scalar: *u8) -> bool {
     local nine: [u8; 32] = [0; 32]
-    local i: usize = 0
-    while i < 32 {
-        nine[i] = 0
-        i = i + 1
-    }
     nine[0] = 9
     return x25519(out, scalar, &nine[0])
 }
