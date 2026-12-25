@@ -1,4 +1,4 @@
-// The Gin-style router driven without a socket: every request is a Context with fd -1 (the answer is dropped, the status is
+// The Gin-style router driven without a socket: every request is a Context without a connection (the answer is dropped, the status is
 // recorded). Covers the Gin routing rules: static and parameter routes, catch-all, groups with their own middleware, middleware
 // order, trailing-slash redirects, 404 and the route-conflict rule.
 from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq
@@ -19,7 +19,7 @@ fn check(name: *u8, ok: bool) {
 }
 
 fn request(e: *Engine, method: str, path: str) -> Context {
-    local c: Context = Context(-1, nil)
+    local c: Context = Context()
     c.method = method
     c.path = path
     e.Serve(&c)
