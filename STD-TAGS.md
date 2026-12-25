@@ -371,13 +371,13 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/sock.xl:504:/// @platform Linux, so set the mode of an accepted connection explicitly.
 ./sys/sock.xl:579:/// @platform Windows fails with WSAEMSGSIZE (10040) for a datagram longer than `n`, and with WSAECONNRESET (10054) when an earlier
 ./sys/sock.xl:580:/// @platform send reached a closed port; the socket stays usable after both.
-./sys/windows.xl:220:/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
-./sys/windows.xl:221:/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
+./sys/windows.xl:234:/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
+./sys/windows.xl:235:/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
 ./thread/thread.xl:30:/// @platform on Linux it is the stack itself, with a guard page below it. macOS and Windows make their own guarded stack of the same
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
 
-### @spec (35)
+### @spec (36)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
@@ -415,6 +415,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:16:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-6 for the decoder's substitution rule.
 ./str/unicode.xl:62:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the sequence lengths counted.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
+./sys/linux.xl:222:/// @spec https://man7.org/linux/man-pages/man2/clock_nanosleep.2.html
 ```
 
 ### @cost (176)
@@ -632,5 +633,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 429 tag lines.
+Total: 430 tag lines.
 <!-- END COLLECTED TAGS -->

@@ -181,6 +181,20 @@ export fn sysYield() {
     NtYieldExecution()
 }
 
+// Sleep: https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-sleep. 0xffffffff (INFINITE) never returns, so a
+// longer time goes in parts.
+@library("kernel32") declare fn Sleep(ms: u32)
+
+/// Suspends the calling thread for `ms` milliseconds.
+export fn sysSleep(ms: u64) {
+    local left = ms
+    while left > 0x7fffffff {
+        Sleep(0x7fffffff)
+        left -= 0x7fffffff
+    }
+    Sleep(left as u32)
+}
+
 // ---- threads and address waits (kernel32 / KernelBase) -------------------------------------------
 //
 // CreateThread is the documented thread interface; NtCreateThreadEx is undocumented and needs the caller to build the

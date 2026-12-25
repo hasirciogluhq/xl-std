@@ -14,7 +14,6 @@ define SYS_WRITE = 1
 define SYS_MMAP = 9
 define SYS_MUNMAP = 11
 define SYS_SCHED_YIELD = 24
-define SYS_NANOSLEEP = 35
 define SYS_CLONE = 56
 define SYS_EXIT = 60
 define SYS_FUTEX = 202
@@ -31,7 +30,6 @@ define SYS_WRITE = 64
 define SYS_MMAP = 222
 define SYS_MUNMAP = 215
 define SYS_SCHED_YIELD = 124
-define SYS_NANOSLEEP = 101
 define SYS_CLONE = 220
 define SYS_EXIT = 93
 define SYS_FUTEX = 98
@@ -77,15 +75,19 @@ define SYS_EPOLL_WAIT = 256
 #if arch == "x86_64"
 define SYS_GETRANDOM = 318
 define SYS_CLOCK_GETTIME = 228
+define SYS_CLOCK_NANOSLEEP = 230
 #elif arch == "aarch64"
 define SYS_GETRANDOM = 278
 define SYS_CLOCK_GETTIME = 113
+define SYS_CLOCK_NANOSLEEP = 115
 #elif arch == "arm"
 define SYS_GETRANDOM = 384
 define SYS_CLOCK_GETTIME = 403      // clock_gettime64
+define SYS_CLOCK_NANOSLEEP = 407    // clock_nanosleep_time64
 #elif arch == "x86"
 define SYS_GETRANDOM = 355
 define SYS_CLOCK_GETTIME = 403      // clock_gettime64
+define SYS_CLOCK_NANOSLEEP = 407    // clock_nanosleep_time64
 #endif
 
 // struct epoll_event { u32 events; u64 data; }: packed on x86_64 and i386 (the data at 4), naturally
@@ -213,6 +215,14 @@ export fn sysUnmap(p: *void, size: usize) {
 
 export fn sysYield() {
     syscall(SYS_SCHED_YIELD)
+}
+
+/// Suspends the calling thread for `ms` milliseconds on CLOCK_MONOTONIC (1), which a change of the system time does not move. A signal
+/// ends the call early with the rest in `left`, and the thread sleeps on.
+/// @spec https://man7.org/linux/man-pages/man2/clock_nanosleep.2.html
+export fn sysSleep(ms: u64) {
+    local left: [i64; 2] = [(ms / 1000) as i64, (ms % 1000 * 1000000) as i64]      // struct timespec64: tv_sec, tv_nsec
+    while syscall(SYS_CLOCK_NANOSLEEP, 1, 0, &left[0], &left[0]) == -4 { }           // -EINTR
 }
 
 export fn sysThreadId() -> i64 {

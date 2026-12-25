@@ -55,6 +55,16 @@ export fn sysYield() {
     sched_yield()
 }
 
+// nanosleep(2), https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/nanosleep.2.html:
+// a libSystem function too, 0 when the time has passed and -1 when a signal ended it, with the rest in `left`.
+@library("System") declare fn nanosleep(wanted: *i64, left: *i64) -> i32
+
+/// Suspends the calling thread for `ms` milliseconds; a signal does not shorten it.
+export fn sysSleep(ms: u64) {
+    local left: [i64; 2] = [(ms / 1000) as i64, (ms % 1000 * 1000000) as i64]      // struct timespec: tv_sec, tv_nsec
+    while nanosleep(&left[0], &left[0]) != 0 { }
+}
+
 export fn sysThreadId() -> i64 {
     local id: u64 = 0
     pthread_threadid_np(nil, &id)        // nil: the calling thread

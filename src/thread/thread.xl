@@ -1,7 +1,7 @@
 // std/thread: OS threads on the raw syscalls of `std/sys` (plan 7.3). A thread's stack is mapped
 // with `sysMap`; the kernel clears `ctid` when the thread has fully exited, which is what
 // `threadJoin` waits for before the stack is released.
-from "../sys" import sysMap, sysMapGuarded, sysUnmapGuarded, sysThreadCreate, sysThreadRelease,sysThreadId, sysWait, sysWake, sysYield
+from "../sys" import sysMap, sysMapGuarded, sysUnmapGuarded, sysThreadCreate, sysThreadRelease,sysThreadId, sysWait, sysWake, sysYield, sysSleep
 from "../mem/mem" import Heap
 from "sync" import Mutex, mutexLock, mutexUnlock
 from "../runtime" import panic
@@ -144,4 +144,9 @@ export fn threadId() -> i64 {
 
 export fn threadYield() {
     sysYield()
+}
+
+/// Suspends the calling thread for at least `ms` milliseconds. Other threads go on.
+export fn sleepMs(ms: u64) {
+    sysSleep(ms)
 }
