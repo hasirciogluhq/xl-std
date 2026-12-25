@@ -1,8 +1,8 @@
 // std/crypto/sig/rsaenc: RSA encryption and decryption (RFC 8017, https://www.rfc-editor.org/rfc/rfc8017): PKCS#1 v1.5
 // (section 7.2) and OAEP (section 7.1) with MGF1 (appendix B.2.1). Moduli of 512 to 4096 bits. Keys are big-endian
 // bytes: the modulus n, the public exponent e and the private exponent d. The modular exponentiation is
-// `std/math/bignum` Montgomery arithmetic; it is not constant-time, so decryption with a secret key is exposed to
-// timing observation by a local attacker. Padding checks are done in one pass with no early exit on the data, but
+// `std/math/bignum` Montgomery arithmetic, whose time shows the size of the key and nothing of d. What the padding check of a
+// decryption takes does depend on the message. It is done in one pass with no early exit on the data, but
 // the Bleichenbacher-style oracles of PKCS#1 v1.5 are the caller's problem: prefer OAEP.
 from "../../math/bignum" import Mont, montInit, montTo, montFrom, montPow, bnZero, bnFromBytes, bnToBytes, bnCmp
 from "../hash/digest" import digest, digestLen

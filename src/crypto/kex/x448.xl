@@ -2,7 +2,7 @@
 // the curve448 Montgomery form, field GF(2^448 - 2^224 - 1), 56-byte little-endian keys and u-coordinates. The ladder
 // is the one of section 5 with a24 = (A - 2) / 4 = 39081. The scalar is clamped: the two low bits of byte 0 are cleared
 // (cofactor 4) and the top bit of byte 55 is set. Field arithmetic is `std/math/bignum` Montgomery with 14 limbs; like
-// the X25519 code it is not constant-time in the Montgomery multiplications and is meant for ephemeral keys.
+// the X25519 code its time does not depend on the private scalar.
 // Test vector (RFC 7748 section 6.2): Alice's private key 9a8f4925...c9baf574...; the public key is 9b08f7cc31b7e3e67d22d5aeae121074...
 from "../../math/bignum" import Mont, montInit, montTo, montFrom, montPow, modAdd, modSub, montMul, bnZero, bnCopy, bnSub, bnFromBytes, bnToBytes
 

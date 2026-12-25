@@ -4,12 +4,11 @@
 // RFC 8032 section 5.1.4 (unified, complete for this curve). The field and order arithmetic are `std/math/bignum`
 // Montgomery contexts with 8 limbs. Constants (d, sqrt(-1), the base point) are computed at first use from their
 // definitions, not typed in.
-// Not constant-time: the scalar multiplication branches on secret bits. Use for keys the process controls; the
-// verification path handles only pklic values.
+// Signing is constant-time: no branch and no index depends on the seed or on the nonce.
 // SHA-512 is the hash of section 5.1.6. Test vector (section 7.1, TEST 1, empty message):
 //   pklic d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
 //   signature e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b
-from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montPow, modAdd, modSub, bnFromBytes, bnCmp, bnSub, bnAdd, bnZero, bnCopy
+from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montPow, modAdd, modSub, bnFromBytes, bnCmp, bnMod, bnPick, bnZero, bnCopy
 from "../hash/sha512" import sha512
 from "../../mem/mem" import currentAllocator
 from "../../thread/sync" import Once, onceRun
@@ -210,20 +209,31 @@ fn edIdentity(out: *EdPoint) {
     fromSmall(0, &out.t[0])
 }
 
-/// out = scalar * p for a 256-bit little-endian scalar (double and add; not constant-time).
+/// out = scalar * p for a 256-bit little-endian scalar. Constant time: four bits at a time, an addition for each group (the law holds for
+/// the identity too), and the multiple of p is picked by reading all sixteen.
 fn edMul(p: *EdPoint, scalar: *u8, out: *EdPoint) {
+    local multiples: [u32; 512] = [0; 512]                      // 0 p to 15 p, 32 limbs each: x, y, z, t
     local acc: EdPoint = EdPoint { }
     local tmp: EdPoint = EdPoint { }
     edIdentity(&acc)
-    local i: i32 = 255
-    while i >= 0 {
-        edAdd(&acc, &acc, &tmp)
+    for i in 0 as usize..16 {
+        bnCopy(&multiples[i * 32], &acc as *u32, 32)
+        edAdd(&acc, p, &tmp)
         acc = tmp
-        if ((scalar[(i as usize) / 8] >> (((i as usize) % 8) as u8)) & 1) != 0 {
-            edAdd(&acc, p, &tmp)
+    }
+    edIdentity(&acc)
+    local term: EdPoint = EdPoint { }
+    local group: usize = 64
+    while group > 0 {
+        group--
+        for i in 0..4 {
+            edAdd(&acc, &acc, &tmp)
             acc = tmp
         }
-        i = i - 1
+        local digit = (scalar[group / 2] >> ((group % 2) * 4) as u8) & 15
+        bnPick(&term as *u32, &multiples[0], 16, digit as u32, 32)
+        edAdd(&acc, &term, &tmp)
+        acc = tmp
     }
     *out = acc
 }
@@ -310,34 +320,18 @@ fn decodePoint(bytes: *u8, p: *EdPoint) -> bool {
     return true
 }
 
-/// Reduces `nbytes` little-endian bytes modulo L into `out` (8 limbs), bit by bit from the top.
+/// Reduces `nbytes` little-endian bytes (32 or 64) modulo L into `out` (8 limbs).
 fn reduceL(bytes: *u8, nbytes: usize, out: *u32) {
-    bnZero(out, 8)
-    local i: i64 = (nbytes * 8) as i64 - 1
-    while i >= 0 {
-        local bit: u32 = ((bytes[(i as usize) / 8] >> (((i as usize) % 8) as u8)) & 1) as u32
-        bnAdd(out, out, out, 8)
-        out[0] = out[0] | bit
-        if bnCmp(out, &edL.m[0], 8) >= 0 {
-            bnSub(out, out, &edL.m[0], 8)
-        }
-        i = i - 1
-    }
+    local wide: [u32; 16] = [0; 16]
+    for i in 0 as usize..nbytes / 32 { leToLimbs(&bytes[i * 32], &wide[i * 8]) }
+    bnMod(out, &wide[0], nbytes / 4, &edL.m[0], 8)
 }
 
-/// a * b mod L for a, b < L (both 8 limbs), by double and add over the bits of b.
+/// a * b mod L for a, b < L (both 8 limbs).
 fn mulModL(a: *u32, b: *u32, out: *u32) {
-    local acc: [u32; 8] = [0; 8]
-    bnZero(&acc[0], 8)
-    local i: i32 = 255
-    while i >= 0 {
-        modAdd(&edL, &acc[0], &acc[0], &acc[0])
-        if ((b[(i as usize) / 32] >> (((i as usize) % 32) as u32)) & 1) != 0 {
-            modAdd(&edL, &acc[0], &acc[0], a)
-        }
-        i = i - 1
-    }
-    bnCopy(out, &acc[0], 8)
+    local bm: [u32; 8] = [0; 8]
+    montTo(&edL, &bm[0], b)
+    montMul(&edL, out, a, &bm[0])
 }
 
 /// Clamps the first 32 bytes of the hash into the secret scalar (RFC 8032 section 5.1.5).

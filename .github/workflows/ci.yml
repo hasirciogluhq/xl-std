@@ -114,6 +114,25 @@ jobs:
       - name: End-to-end programs
         run: test/e2e/run.sh
 
+  # The time and the memory accesses of the crypto must not depend on its secrets, in the code the compiler makes for each CPU.
+  constant-time:
+    name: constant time (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+        with:
+          xlc-version: ${{ inputs.xlc_version }}
+          token: ${{ secrets.XLC_TOKEN || github.token }}
+      - name: valgrind
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - name: No branch and no address from a secret
+        run: test/ct/run.sh
+
   # Windows has no bash-driven e2e leg: build the programs that need no tool natively and run them (the process test starts itself as
   # the child, the IPv6 test talks to itself over the loopback interface).
   windows:

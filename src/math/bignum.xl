@@ -1,6 +1,8 @@
 // std/math/bignum: fixed-capacity unsigned big integers (little-endian u32 limbs, up to 4160 bits) and
-// Montgomery modular arithmetic for odd moduli. Built for RSA and the NIST curves in `std/crypto/sig/ecdsa`;
-// not constant-time (only public values are verified with it, never secrets).
+// Montgomery modular arithmetic for odd moduli. Built for RSA and the elliptic curves of `std/crypto`.
+// Constant time: the work depends on the number of limbs, never on their values, so there is no branch on a limb and no index taken
+// from one. The exception is `montPowPublic`, for exponents that are no secret. What `bnIsZero` and `bnCmp` answer is for the caller
+// to keep out of a branch when it is secret.
 
 define BN_MAX = 130
 
@@ -31,23 +33,38 @@ export fn bnCopy(dst: *u32, src: *u32, n: usize) {
 }
 
 export fn bnIsZero(a: *u32, n: usize) -> bool {
-    local i: usize = 0
-    while i < n {
-        if a[i] != 0 { return false }
-        i = i + 1
-    }
-    return true
+    local any: u32 = 0
+    for i in 0 as usize..n { any |= a[i] }
+    return any == 0
+}
+
+/// 1 when a < b, else 0: the borrow of a - b.
+fn below(a: *u32, b: *u32, n: usize) -> u32 {
+    local borrow: u64 = 0
+    for i in 0 as usize..n { borrow = (((a[i] as u64) - (b[i] as u64) - borrow) >> 63) & 1 }
+    return borrow as u32
 }
 
 /// -1, 0 or 1.
 export fn bnCmp(a: *u32, b: *u32, n: usize) -> i32 {
-    local i: usize = n
-    while i > 0 {
-        i = i - 1
-        if a[i] > b[i] { return 1 }
-        if a[i] < b[i] { return -1 }
+    return below(b, a, n) as i32 - below(a, b, n) as i32
+}
+
+/// r = a when `bit` is 1; r stays when it is 0.
+export fn bnMove(r: *u32, a: *u32, bit: u32, n: usize) {
+    local mask: u32 = 0 - bit
+    for i in 0 as usize..n { r[i] ^= mask & (r[i] ^ a[i]) }
+}
+
+/// r = table[index], from `count` numbers of `n` limbs one after the other. Reads all of them: which one is wanted does not show in the
+/// cache either.
+export fn bnPick(r: *u32, table: *u32, count: usize, index: u32, n: usize) {
+    bnZero(r, n)
+    for e in 0 as usize..count {
+        local differ = (e as u32) ^ index
+        local mask: u32 = ((differ | (0 - differ)) >> 31) - 1       // all ones when e is the index
+        for i in 0 as usize..n { r[i] |= mask & table[e * n + i] }
     }
-    return 0
 }
 
 /// r = a + b; returns the carry (0 or 1). `r` may alias an operand.
@@ -115,12 +132,39 @@ fn mulInv32(m0: u32) -> u32 {
     return 0 - x
 }
 
+/// x = x + carry * 2^(32n) mod m, for a sum below 2m: subtracts m, then adds back what should have stayed.
+fn reduceOnce(x: *u32, carry: u32, m: *u32, n: usize) {
+    local borrow = bnSub(x, x, m, n)
+    addMasked(x, m, borrow & (carry ^ 1), n)
+}
+
+/// x += m when `bit` is 1.
+fn addMasked(x: *u32, m: *u32, bit: u32, n: usize) {
+    local mask: u32 = 0 - bit
+    local carry: u64 = 0
+    for i in 0 as usize..n {
+        local s: u64 = (x[i] as u64) + ((m[i] & mask) as u64) + carry
+        x[i] = (s & 0xffffffff) as u32
+        carry = s >> 32
+    }
+}
+
+/// r = a mod m, for `a` of `an` limbs and a modulus of `n`; `r` is not `a`. Bit by bit from the top, for the scalars of signatures.
+export fn bnMod(r: *u32, a: *u32, an: usize, m: *u32, n: usize) {
+    bnZero(r, n)
+    local i: usize = an * 32
+    while i > 0 {
+        i--
+        local carry = bnAdd(r, r, r, n)
+        r[0] |= (a[i / 32] >> (i % 32) as u32) & 1
+        reduceOnce(r, carry, m, n)
+    }
+}
+
 /// r = 2x mod m.
 fn modDouble(x: *u32, m: *u32, n: usize) {
     local carry: u32 = bnAdd(x, x, x, n)
-    if carry != 0 || bnCmp(x, m, n) >= 0 {
-        bnSub(x, x, m, n)
-    }
+    reduceOnce(x, carry, m, n)
 }
 
 /// Prepares `c` for the odd modulus `m[0..n]`.
@@ -130,7 +174,7 @@ export fn montInit(c: *Mont, m: *u32, n: usize) {
     bnZero(&c.m[0], BN_MAX)
     bnCopy(&c.m[0], m, n)
     c.minv = mulInv32(m[0])
-    // x = 2^(32n) mod m by doubling 1 for 32n steps, then R^2 by another 32n.
+    // R = 2^(32n) mod m by doubling 1 for 32n steps. R^2 is the Montgomery form of R: 2 to the 32n, by squaring and doubling.
     bnZero(&c.one[0], BN_MAX)
     c.one[0] = 1
     if bnCmp(&c.one[0], m, n) >= 0 { c.one[0] = 0 }
@@ -142,10 +186,11 @@ export fn montInit(c: *Mont, m: *u32, n: usize) {
     }
     bnZero(&c.r2[0], BN_MAX)
     bnCopy(&c.r2[0], &c.one[0], n)
-    i = 0
-    while i < steps {
-        modDouble(&c.r2[0], m, n)
-        i = i + 1
+    local bit: usize = 13                                       // 32n is at most 4160
+    while bit > 0 {
+        bit--
+        montMul(c, &c.r2[0], &c.r2[0], &c.r2[0])
+        if ((steps >> bit) & 1) != 0 { modDouble(&c.r2[0], m, n) }
     }
 }
 
@@ -188,9 +233,7 @@ export fn montMul(c: *Mont, r: *u32, a: *u32, b: *u32) {
         t[n] = t[n + 1] + ((s5 >> 32) as u32)
         i = i + 1
     }
-    if t[n] != 0 || bnCmp(&t[0], &c.m[0], n) >= 0 {
-        bnSub(&t[0], &t[0], &c.m[0], n)
-    }
+    reduceOnce(&t[0], t[n], &c.m[0], n)
     bnCopy(r, &t[0], n)
 }
 
@@ -210,21 +253,37 @@ export fn montFrom(c: *Mont, r: *u32, a: *u32) {
 /// r = a + b mod m (inputs < m).
 export fn modAdd(c: *Mont, r: *u32, a: *u32, b: *u32) {
     local carry: u32 = bnAdd(r, a, b, c.n)
-    if carry != 0 || bnCmp(r, &c.m[0], c.n) >= 0 {
-        bnSub(r, r, &c.m[0], c.n)
-    }
+    reduceOnce(r, carry, &c.m[0], c.n)
 }
 
 /// r = a - b mod m (inputs < m).
 export fn modSub(c: *Mont, r: *u32, a: *u32, b: *u32) {
     local borrow: u32 = bnSub(r, a, b, c.n)
-    if borrow != 0 {
-        bnAdd(r, r, &c.m[0], c.n)
-    }
+    addMasked(r, &c.m[0], borrow, c.n)
 }
 
-/// r = base^exp mod m, all in Montgomery form; `exp` has `en` limbs (a plain integer).
+/// r = base^exp mod m, all in Montgomery form; `exp` has `en` limbs (a plain integer). Four bits of the exponent at a time, with a
+/// product for each group, zero or not: the time shows `en` and nothing of `exp`.
 export fn montPow(c: *Mont, r: *u32, base: *u32, exp: *u32, en: usize) {
+    local n = c.n
+    local powers: [u32; 2080] = [0; 2080]                      // base^0 to base^15, `n` limbs each
+    bnCopy(&powers[0], &c.one[0], n)
+    for i in 1 as usize..16 { montMul(c, &powers[i * n], &powers[(i - 1) * n], base) }
+    local acc: [u32; 130] = [0; 130]
+    local factor: [u32; 130] = [0; 130]
+    bnCopy(&acc[0], &c.one[0], n)
+    local group: usize = en * 8
+    while group > 0 {
+        group--
+        for i in 0..4 { montMul(c, &acc[0], &acc[0], &acc[0]) }
+        bnPick(&factor[0], &powers[0], 16, (exp[group / 8] >> ((group % 8) * 4) as u32) & 15, n)
+        montMul(c, &acc[0], &acc[0], &factor[0])
+    }
+    bnCopy(r, &acc[0], n)
+}
+
+/// `montPow` for an exponent that everyone may know, such as the e of an RSA key: the time shows its bits, and a short one is fast.
+export fn montPowPublic(c: *Mont, r: *u32, base: *u32, exp: *u32, en: usize) {
     local acc: [u32; 130] = [0; 130]
     bnZero(&acc[0], BN_MAX)
     bnCopy(&acc[0], &c.one[0], c.n)

@@ -1,8 +1,8 @@
 // std/crypto/sig/ecdsa: ECDSA over NIST P-256 and P-384 (FIPS 186-4) and secp256k1 (SEC 2, https://www.secg.org/sec2-v2.pdf), on top of
-// `std/math/bignum`. Verification handles public inputs; `ecdsaSign` (for the TLS server) takes a secret
-// scalar and nonce. Nothing here is constant-time. Points are uncompressed affine big-endian
-// coordinates; hashes are passed in already computed.
-from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montPow, modAdd, modSub
+// `std/math/bignum`. Points are uncompressed affine big-endian coordinates; hashes are passed in already computed.
+// Signing, making a key and ECDH are constant-time: no branch and no index depends on the private scalar or on the nonce, beyond
+// whether they are in range. Verification branches, on public values only.
+from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montPow, modAdd, modSub, bnMove, bnPick
 from "../../str/chars" import hexValue
 from "../../math/bignum" import bnZero, bnCopy, bnIsZero, bnCmp, bnSub, bnFromBytes, bnToBytes
 from "../../random/entropy" import randomBytes
@@ -54,12 +54,9 @@ fn copyPt(d: *Pt, s: *Pt, n: usize) {
     bnCopy(&d.z[0], &s.z[0], n)
 }
 
+/// r = 2p. For infinity too: z = 0 gives z3 = (y + 0)^2 - y^2 - 0 = 0.
 fn pointDouble(c: *Mont, r: *Pt, p: *Pt) {
     local n: usize = c.n
-    if isInf(p) {
-        setInf(r)
-        return
-    }
     local delta: [u32; 18] = [0; 18]
     local gamma: [u32; 18] = [0; 18]
     local beta: [u32; 18] = [0; 18]
@@ -105,16 +102,15 @@ fn pointDouble(c: *Mont, r: *Pt, p: *Pt) {
     bnCopy(&r.z[0], &nz[0], n)
 }
 
+/// r = p + q for any two points; `r` is neither of them. Branches on them: for public ones.
 fn pointAdd(c: *Mont, r: *Pt, p: *Pt, q: *Pt) {
+    if pointAddApart(c, r, p, q) { pointDouble(c, r, p) }
+}
+
+/// r = p + q, for p and q that are not the same point; true, and r is of no use, when they are. Infinity is fine for each, and the time
+/// is the same in every case.
+fn pointAddApart(c: *Mont, r: *Pt, p: *Pt, q: *Pt) -> bool {
     local n: usize = c.n
-    if isInf(p) {
-        copyPt(r, q, n)
-        return
-    }
-    if isInf(q) {
-        copyPt(r, p, n)
-        return
-    }
     local z1z1: [u32; 18] = [0; 18]
     local z2z2: [u32; 18] = [0; 18]
     local u1: [u32; 18] = [0; 18]
@@ -140,14 +136,10 @@ fn pointAdd(c: *Mont, r: *Pt, p: *Pt, q: *Pt) {
     montMul(c, &s2[0], &q.y[0], &t[0])
     modSub(c, &h[0], &u2[0], &u1[0])
     modSub(c, &rr[0], &s2[0], &s1[0])
-    if bnIsZero(&h[0], n) {
-        if bnIsZero(&rr[0], n) {
-            pointDouble(c, r, p)
-        } else {
-            setInf(r)
-        }
-        return
-    }
+    // H = 0 with r != 0 is q = -p, and then Z3 = 0 below: infinity.
+    local pInf = bnIsZero(&p.z[0], n) as u32
+    local qInf = bnIsZero(&q.z[0], n) as u32
+    local same = (bnIsZero(&h[0], n) as u32) & (bnIsZero(&rr[0], n) as u32) & ((pInf | qInf) ^ 1)
     modAdd(c, &rr[0], &rr[0], &rr[0])           // r = 2 (S2 - S1)
     modAdd(c, &t[0], &h[0], &h[0])
     montMul(c, &i[0], &t[0], &t[0])             // I = (2H)^2
@@ -167,22 +159,41 @@ fn pointAdd(c: *Mont, r: *Pt, p: *Pt, q: *Pt) {
     modSub(c, &nz[0], &nz[0], &z1z1[0])
     modSub(c, &nz[0], &nz[0], &z2z2[0])
     montMul(c, &nz[0], &nz[0], &h[0])           // Z3 = ((Z1+Z2)^2 - Z1Z1 - Z2Z2) H
+    // infinity + q = q, p + infinity = p
+    bnMove(&nx[0], &q.x[0], pInf, n)
+    bnMove(&ny[0], &q.y[0], pInf, n)
+    bnMove(&nz[0], &q.z[0], pInf, n)
+    bnMove(&nx[0], &p.x[0], qInf, n)
+    bnMove(&ny[0], &p.y[0], qInf, n)
+    bnMove(&nz[0], &p.z[0], qInf, n)
     bnCopy(&r.x[0], &nx[0], n)
     bnCopy(&r.y[0], &ny[0], n)
     bnCopy(&r.z[0], &nz[0], n)
+    return same != 0
 }
 
-/// r = k * p (plain scalar of `n` limbs, MSB-first double-and-add).
+/// r = k * p for a plain scalar of `n` limbs below the order of p. Constant time: four bits of k at a time, an addition for each group,
+/// and the multiple of p is picked by reading all sixteen.
+///
+/// The addition never meets the same point twice. Before it the sum is 16 a p and the term is d p, with 16 a + d <= k below the
+/// order, so they are equal only when a = d = 0, which is infinity.
 fn pointMul(c: *Mont, r: *Pt, k: *u32, p: *Pt) {
+    local multiples: [u32; 864] = [0; 864]                      // 0 p to 15 p, 54 limbs each: x, y, z
     local acc: Pt = Pt { }
+    bnCopy(&multiples[54], p as *u32, 54)
+    pointDouble(c, &acc, p)
+    for i in 2 as usize..16 {
+        bnCopy(&multiples[i * 54], &acc as *u32, 54)
+        pointAddApart(c, &acc, &acc, p)
+    }
     setInf(&acc)
-    local bits: usize = c.n * 32
-    while bits > 0 {
-        bits = bits - 1
-        pointDouble(c, &acc, &acc)
-        if ((k[bits / 32] >> ((bits % 32) as u32)) & 1) != 0 {
-            pointAdd(c, &acc, &acc, p)
-        }
+    local term: Pt = Pt { }
+    local group: usize = c.n * 8
+    while group > 0 {
+        group--
+        for i in 0..4 { pointDouble(c, &acc, &acc) }
+        bnPick(&term as *u32, &multiples[0], 16, (k[group / 8] >> ((group % 8) * 4) as u32) & 15, 54)
+        pointAddApart(c, &acc, &acc, &term)
     }
     copyPt(r, &acc, c.n)
 }
@@ -219,7 +230,7 @@ fn curveParams(curve: i32, n: usize, p: *u32, ord: *u32, b: *u32, gx: *u32, gy: 
 /// Signs `hash[0..hlen]` with the private scalar `d` (`size` bytes big-endian) on `curve`, using the
 /// per-signature secret `k` (`size` bytes, 1 <= k < order, from a CSPRNG and never reused). Writes
 /// `r` and `s` (`size` bytes each). False when an input is out of range or this `k` gives r == 0 or
-/// s == 0 (the caller then draws another `k`). Not constant-time (double-and-add on the secret `k`).
+/// s == 0 (the caller then draws another `k`). Constant time in `d` and `k`.
 export fn ecdsaSign(curve: i32, d: *u8, hash: *u8, hlen: usize, k: *u8, r: *u8, s: *u8) -> bool {
     local size: usize = curveSize(curve)
     if size == 0 { return false }
