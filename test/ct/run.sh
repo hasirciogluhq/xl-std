@@ -20,9 +20,11 @@ for level in -O0 -O2; do
         -o "$work/secrets$level" || exit 1
 done
 
-# The places of the reports in a log, as file:line of the innermost frame, without the ones marked as public.
+# The places of the reports in a log, as file:line of the innermost frame, without the ones marked as public. For the final comparison
+# in `bnIsZero`, which the compiler puts into its caller, that is the frame of the caller.
 leaks() {
-    grep -A1 -E 'depends on uninitialised|Use of uninitialised|uninitialised byte' "$1" | grep -E ' at 0x' | sort | uniq -c |
+    awk '/depends on uninitialised|Use of uninitialised|uninitialised byte/ { want = 1; next }
+         want && / (at|by) 0x/ { if (/ at 0x/ && /::bnIsZero /) next; print; want = 0 }' "$1" | sort | uniq -c |
         while IFS= read -r report; do
             place=$(printf '%s' "$report" | sed -nE 's/.*\(([^()]+\.xl):([0-9]+)\)$/\1 \2/p')
             if [ -n "$place" ]; then

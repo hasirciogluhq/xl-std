@@ -245,8 +245,9 @@ export fn ecdsaSign(curve: i32, d: *u8, hash: *u8, hlen: usize, k: *u8, r: *u8, 
     local dl: [u32; 18] = [0; 18]
     local kl: [u32; 18] = [0; 18]
     if !bnFromBytes(&dl[0], n, d, size) || !bnFromBytes(&kl[0], n, k, size) { return false }
-    if bnIsZero(&dl[0], n) || bnIsZero(&kl[0], n) { return false }
-    if bnCmp(&dl[0], &ord[0], n) >= 0 || bnCmp(&kl[0], &ord[0], n) >= 0 { return false }
+    // whether a scalar is in range is the caller's to know, and the same for every good key
+    if bnIsZero(&dl[0], n) || bnIsZero(&kl[0], n) { return false } // ct: public
+    if bnCmp(&dl[0], &ord[0], n) >= 0 || bnCmp(&kl[0], &ord[0], n) >= 0 { return false } // ct: public
 
     local el: [u32; 18] = [0; 18]
     local ehl: usize = hlen
@@ -268,7 +269,7 @@ export fn ecdsaSign(curve: i32, d: *u8, hash: *u8, hlen: usize, k: *u8, r: *u8, 
     bnCopy(&g.z[0], &fc.one[0], n)
     local pt: Pt = Pt { }
     pointMul(&fc, &pt, &kl[0], &g)
-    if isInf(&pt) { return false }
+    if isInf(&pt) { return false } // ct: public
     local two: [u32; 18] = [0; 18]
     local exp: [u32; 18] = [0; 18]
     bnZero(&two[0], 18)
@@ -280,8 +281,9 @@ export fn ecdsaSign(curve: i32, d: *u8, hash: *u8, hlen: usize, k: *u8, r: *u8, 
     montMul(&fc, &zi[0], &zi[0], &zi[0])
     montMul(&fc, &t[0], &pt.x[0], &zi[0])
     montFrom(&fc, &t[0], &t[0])
-    if bnCmp(&t[0], &ord[0], n) >= 0 { bnSub(&t[0], &t[0], &ord[0], n) }
-    if bnIsZero(&t[0], n) { return false }
+    // r goes out with the signature
+    if bnCmp(&t[0], &ord[0], n) >= 0 { bnSub(&t[0], &t[0], &ord[0], n) } // ct: public
+    if bnIsZero(&t[0], n) { return false } // ct: public
 
     // s = k^-1 (e + r d) mod order
     local km: [u32; 18] = [0; 18]
@@ -301,7 +303,7 @@ export fn ecdsaSign(curve: i32, d: *u8, hash: *u8, hlen: usize, k: *u8, r: *u8, 
     modAdd(&oc, &sm[0], &sm[0], &em[0])
     montMul(&oc, &sm[0], &sm[0], &kinv[0])
     montFrom(&oc, &sl[0], &sm[0])
-    if bnIsZero(&sl[0], n) { return false }
+    if bnIsZero(&sl[0], n) { return false } // ct: public
     bnToBytes(&t[0], n, r, size)
     bnToBytes(&sl[0], n, s, size)
     return true
@@ -482,7 +484,7 @@ export fn ecdhPublicKey(curve: i32, d: *u8, qx: *u8, qy: *u8) -> bool {
     local n: usize = (size + 3) / 4
     local dl: [u32; 18] = [0; 18]
     if !bnFromBytes(&dl[0], n, d, size) { return false }
-    if bnIsZero(&dl[0], n) || bnCmp(&dl[0], &ord[0], n) >= 0 { return false }
+    if bnIsZero(&dl[0], n) || bnCmp(&dl[0], &ord[0], n) >= 0 { return false } // ct: public
     local fc: Mont = Mont { }
     montInit(&fc, &p[0], n)
     fc.aZero = curve == ECDSA_SECP256K1
@@ -493,7 +495,7 @@ export fn ecdhPublicKey(curve: i32, d: *u8, qx: *u8, qy: *u8) -> bool {
     bnCopy(&g.z[0], &fc.one[0], n)
     local r: Pt = Pt { }
     pointMul(&fc, &r, &dl[0], &g)
-    if isInf(&r) { return false }
+    if isInf(&r) { return false } // ct: public
     local x: [u32; 18] = [0; 18]
     local y: [u32; 18] = [0; 18]
     affineOf(&fc, n, &r, &x[0], &y[0])
@@ -516,7 +518,7 @@ export fn ecdhShared(curve: i32, d: *u8, px: *u8, py: *u8, out: *u8) -> bool {
     local n: usize = (size + 3) / 4
     local dl: [u32; 18] = [0; 18]
     if !bnFromBytes(&dl[0], n, d, size) { return false }
-    if bnIsZero(&dl[0], n) || bnCmp(&dl[0], &ord[0], n) >= 0 { return false }
+    if bnIsZero(&dl[0], n) || bnCmp(&dl[0], &ord[0], n) >= 0 { return false } // ct: public
     local fc: Mont = Mont { }
     montInit(&fc, &p[0], n)
     fc.aZero = curve == ECDSA_SECP256K1
@@ -524,7 +526,7 @@ export fn ecdhShared(curve: i32, d: *u8, px: *u8, py: *u8, out: *u8) -> bool {
     if !loadAffine(&fc, n, &b[0], px, py, size, &q) { return false }
     local r: Pt = Pt { }
     pointMul(&fc, &r, &dl[0], &q)
-    if isInf(&r) { return false }
+    if isInf(&r) { return false } // ct: public
     local x: [u32; 18] = [0; 18]
     local y: [u32; 18] = [0; 18]
     affineOf(&fc, n, &r, &x[0], &y[0])
