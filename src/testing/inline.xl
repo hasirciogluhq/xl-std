@@ -10,6 +10,7 @@
 // Arguments:
 //   --format=json   one JSON object per line on stdout instead of the human report
 //   --from=N        skip the first N tests (a caller restarts after a test that killed the process)
+//   --exact         a NAME is the whole name of a test, not a part of it
 //   NAME...         run only the tests whose name contains one of the NAMEs
 //
 // JSON lines, each written with one write as soon as it is known, so a caller sees every result
@@ -98,12 +99,12 @@ fn style(code: str) -> str {
     return COLOR != 0 ? code : ""
 }
 
-/// Whether test `i` is selected by the name filters `filters` (none selects every test).
-fn selected(i: usize, filters: *Vec<String>) -> bool {
+/// Whether test `i` is selected by the name filters `filters` (none selects every test); `exact`: by its whole name.
+fn selected(i: usize, filters: *Vec<String>, exact: bool) -> bool {
     if filters.length() == 0 { return true }
     local name = fromC(tests[i].name)
     for f in *filters {
-        if contains(name, f.asStr()) { return true }
+        if exact ? name == f.asStr() : contains(name, f.asStr()) { return true }
     }
     return false
 }
@@ -111,12 +112,15 @@ fn selected(i: usize, filters: *Vec<String>) -> bool {
 /// The `testMain` role: the entry of the test program. Returns 0 when every test that ran passed.
 register(testMain) fn runInlineTests(argc: i32, argv: **u8) -> i32 {
     local json = false
+    local exact = false
     local skip: usize = 0
     local filters = Vec<String>()
     for k in 1..argc {
         local a = fromC(argv[k])
         if a == "--format=json" {
             json = true
+        } else if a == "--exact" {
+            exact = true
         } else if startsWith(a, "--from=") {
             skip = 0
             for c in a[7..a.len] { skip = skip * 10 + (c - b'0') as usize }
@@ -126,7 +130,7 @@ register(testMain) fn runInlineTests(argc: i32, argv: **u8) -> i32 {
     }
     local run = Vec<usize>()
     for i in skip..count {
-        if selected(i, &filters) { run.push(i) }
+        if selected(i, &filters, exact) { run.push(i) }
     }
     if json { print(format("{{\"event\":\"start\",\"count\":{}}}\n", run.length()).asStr()) }
     local passed: usize = 0
