@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.9.0](https://github.com/hasirciogluhq/xl-std/compare/v1.8.0...v1.9.0) (2026-12-25)
+
+
+### Features
+
+* **testing:** --exact runs an inline test by its whole name ([2d1579b](https://github.com/hasirciogluhq/xl-std/commit/2d1579b6f53a5cf9543694474a016a3943689b8b))
+* **tls:** the TLS 1.3 client answers a HelloRetryRequest ([7ee382f](https://github.com/hasirciogluhq/xl-std/commit/7ee382f66b33fbcd394f3cd807391cf895830151))
+* **tls:** TLS over any stream with tlsClientOver and tlsServerOver ([afe7991](https://github.com/hasirciogluhq/xl-std/commit/afe79919767b36672a18eb7efc5595110b758a53))
+
 ## [1.8.0](https://github.com/hasirciogluhq/xl-std/compare/v1.7.0...v1.8.0) (2026-12-25)
 
 
