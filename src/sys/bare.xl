@@ -1,0 +1,92 @@
+// std/sys/bare: the raw layer of a program without an OS (`os == "none"`: a kernel, a boot stub, firmware). There is nothing to call,
+// so the program gives the stdlib what an OS would: pages, entropy, a clock and a console, each through one function here. Set them
+// once at boot, before the first use and before other CPUs run.
+//
+// What is not given fails and is never replaced by something weaker: without entropy `sysRandom` is false (and `randomBytes` panics),
+// without pages an allocation gives nil, without a clock the time is -1, which a certificate check refuses.
+//
+// A lock that has to wait spins: `sysWait` returns at once and its callers check again. An interrupt handler must therefore not take a
+// lock that the code it interrupted may hold.
+
+/// Gives `size` bytes of zeroed memory aligned to 4096, or nil.
+global mapPages: fn(usize) -> *void = nil
+global unmapPages: fn(*void, usize) = nil
+global fillRandom: fn(*u8, usize) -> bool = nil
+global clockNanos: fn() -> i64 = nil
+global console: fn(*u8, usize) = nil
+
+/// Where memory comes from: `map(size)` gives `size` zeroed bytes aligned to 4096 or nil, `unmap(p, size)` takes them back.
+export fn bareSetPages(map: fn(usize) -> *void, unmap: fn(*void, usize)) {
+    mapPages = map
+    unmapPages = unmap
+}
+
+/// Where random bytes come from: `fill(out, n)` writes `n` bytes fit for keys and says whether it did.
+/// @contract the bytes are from a cryptographic source (RDSEED, RNDRRS, a hardware generator, a seeded DRBG), never from a timer.
+export fn bareSetEntropy(fill: fn(*u8, usize) -> bool) {
+    fillRandom = fill
+}
+
+/// What time it is: `now()` gives the nanoseconds since 1970-01-01 UTC, negative while that is not known.
+export fn bareSetClock(now: fn() -> i64) {
+    clockNanos = now
+}
+
+/// Where a panic message and `print` go (a serial port): `write(data, n)` sends all of it.
+export fn bareSetConsole(write: fn(*u8, usize)) {
+    console = write
+}
+
+export fn sysMap(size: usize) -> *void {
+    return mapPages == nil ? nil : mapPages(size)
+}
+
+export fn sysUnmap(p: *void, size: usize) {
+    if unmapPages != nil { unmapPages(p, size) }
+}
+
+export fn sysRandom(buf: *u8, n: usize) -> bool {
+    return fillRandom != nil && fillRandom(buf, n)
+}
+
+/// Nanoseconds since 1970-01-01 UTC, -1 when the program gave no clock or does not know the time.
+export fn sysClockNanos() -> i64 {
+    local now: i64 = clockNanos == nil ? -1 : clockNanos()
+    return now < 0 ? -1 : now
+}
+
+export fn sysClockSeconds() -> i64 {
+    local now = sysClockNanos()
+    return now < 0 ? -1 : now / 1000000000
+}
+
+/// Descriptors 1 and 2 are the console; there are no others.
+export fn sysWriteFile(fd: i32, buf: *u8, n: usize) -> isize {
+    if console == nil || fd < 1 || fd > 2 { return -1 }
+    console(buf, n)
+    return n as isize
+}
+
+export fn sysWrite(fd: i32, buf: *u8, n: usize) -> isize {
+    return sysWriteFile(fd, buf, n)
+}
+
+/// Stops this CPU: there is nothing to return to.
+export fn sysExit(code: i32) -> never {
+    while true { sysYield() }
+}
+
+/// Lets the CPU rest for a moment inside a waiting loop.
+export fn sysYield() {
+#if arch == "x86_64" || arch == "x86"
+    __builtin_asm("pause")
+#elif arch == "aarch64" || arch == "arm"
+    __builtin_asm("yield")
+#endif
+}
+
+export fn sysWait(addr: *u32, expected: u32) {
+    sysYield()
+}
+
+export fn sysWake(addr: *u32, count: i32) { }

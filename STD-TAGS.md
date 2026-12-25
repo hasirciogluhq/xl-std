@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (84)
+### @contract (85)
 
 ```
 ./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
@@ -241,6 +241,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:86:/// @contract `text` as the nearest `f64`, ties to even. Returns false, and leaves `out` alone, when `text` is not a
 ./str/num.xl:87:/// @contract number in the grammar the file header states, or when it rounds past DBL_MAX; a value under half the
 ./str/num.xl:88:/// @contract smallest subnormal gives a signed zero.
+./sys/bare.xl:25:/// @contract the bytes are from a cryptographic source (RDSEED, RNDRRS, a hardware generator, a seeded DRBG), never from a timer.
 ./sys/poll.xl:153:    /// @contract `unwatch` both directions of a watched descriptor before closing it.
 ./sys/poll.xl:270:    /// @contract publish the work (into a locked queue, say) before calling, and look for it after every `wait`.
 ./sys/sock.xl:401:/// @contract `fd` was created for the version of `ip` (`sysTcpSocket(ip.v6)`).
@@ -632,5 +633,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 429 tag lines.
+Total: 430 tag lines.
 <!-- END COLLECTED TAGS -->

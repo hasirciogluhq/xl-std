@@ -1,6 +1,10 @@
 // std/sys: the raw OS layer (plan 7.1). The compiler only translates `syscall`; every number
 // and structure below is xl. Native parts are chosen per OS with `#if os`; sockets are one file
 // (`sock`) that routes its own bodies, so only the OS-specific pieces differ between modules.
+// Without an OS (`none`) there is `bare` alone, whose functions the program supplies.
+#if os == "none"
+export * from "bare"
+#else
 #if os == "linux" export * from "linux"
 #if os == "macos" export * from "macos"
 #if os == "windows" export * from "windows"
@@ -10,3 +14,4 @@ export * from "env"
 export * from "proc"
 export * from "spawn"
 export * from "uring"
+#endif
