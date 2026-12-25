@@ -1,0 +1,133 @@
+// std/crypto/kex/field25519: numbers modulo p = 2^255 - 19 (RFC 7748 section 4.1, https://www.rfc-editor.org/rfc/rfc7748#section-4.1),
+// for code that must not show its secrets in its time: the same operations run whatever the values are, with no branch and no index
+// taken from one.
+//
+// A number is ten signed limbs of 26 and 25 bits in turn, so limb i weighs 2^ceil(25.5 i): ten 64-bit sums hold a product without a
+// carry on the way, on 32-bit and 64-bit processors alike. The form is that of the "ref10" implementation of Curve25519
+// (Bernstein, https://cr.yp.to/ecdh/curve25519-20060209.pdf).
+//
+// Bounds. `mul`, `square` and `fromBytes` give limbs of at most 26 (even) and 25 (odd) bits, limb 1 one more than that. `add` and `sub`
+// carry nothing and add one bit. Factors of `mul` may have been through one `add` or `sub`, not two: then the largest sum is
+// below 2^62.
+
+export struct Field25519 {
+    limb: [i64; 10]
+}
+
+/// Carries every limb into the next one; what leaves the top is worth 19 at the bottom.
+fn carry(h: *Field25519) {
+    for i in 0 as usize..9 {
+        local bits: i64 = 26 - (i & 1) as i64
+        local over = h.limb[i] >> bits                          // rounds down for a negative limb too, so what stays is not negative
+        h.limb[i] -= over << bits
+        h.limb[i + 1] += over
+    }
+    local over = h.limb[9] >> 25
+    h.limb[9] -= over << 25
+    h.limb[0] += over * 19
+    over = h.limb[0] >> 26
+    h.limb[0] -= over << 26
+    h.limb[1] += over
+}
+
+export fn fieldSmall(out: *Field25519, v: i64) {
+    for i in 0 as usize..10 { out.limb[i] = 0 }
+    out.limb[0] = v
+}
+
+export fn fieldAdd(out: *Field25519, a: *Field25519, b: *Field25519) {
+    for i in 0 as usize..10 { out.limb[i] = a.limb[i] + b.limb[i] }
+}
+
+export fn fieldSub(out: *Field25519, a: *Field25519, b: *Field25519) {
+    for i in 0 as usize..10 { out.limb[i] = a.limb[i] - b.limb[i] }
+}
+
+/// out = a * b; `out` may be one of them. The product of two odd limbs weighs one bit more than the limb it goes to, and what is above
+/// limb 9 comes back 19 times.
+export fn fieldMul(out: *Field25519, a: *Field25519, b: *Field25519) {
+    local h: Field25519 = Field25519 { }
+    local twice: [i64; 10] = [0; 10]                            // 2 b for the odd limbs of b
+    for j in 0 as usize..10 { twice[j] = b.limb[j] << (j & 1) as i64 }
+    for i in 0 as usize..10 {
+        local x = a.limb[i]
+        local x19 = x * 19
+        local f: *i64 = (i & 1) == 1 ? &twice[0] : &b.limb[0]
+        for j in 0 as usize..10 - i { h.limb[i + j] += x * f[j] }
+        for j in 10 - i..10 { h.limb[i + j - 10] += x19 * f[j] }
+    }
+    carry(&h)
+    *out = h
+}
+
+export fn fieldSquare(out: *Field25519, a: *Field25519) { fieldMul(out, a, a) }
+
+/// out = 1 / a, and 0 for 0: a^(p - 2). The exponent, 2^255 - 21, is all ones but for bits 2 and 4, and public.
+export fn fieldInvert(out: *Field25519, a: *Field25519) {
+    local base = *a
+    local r: Field25519 = Field25519 { }
+    fieldSmall(&r, 1)
+    local i = 254
+    while i >= 0 {
+        fieldSquare(&r, &r)
+        if i != 2 && i != 4 { fieldMul(&r, &r, &base) }
+        i--
+    }
+    *out = r
+}
+
+/// Exchanges `a` and `b` when `swap` is 1, and does the same work when it is 0.
+export fn fieldSwap(swap: u32, a: *Field25519, b: *Field25519) {
+    local mask = 0 as i64 - (swap as i64)
+    for i in 0 as usize..10 {
+        local t = mask & (a.limb[i] ^ b.limb[i])
+        a.limb[i] ^= t
+        b.limb[i] ^= t
+    }
+}
+
+/// Reads 32 little-endian bytes. The top bit is ignored and a value of p or more is taken modulo p (RFC 7748 section 5).
+export fn fieldFromBytes(out: *Field25519, b: *u8) {
+    local at: usize = 0                                         // the bit where the limb starts
+    for i in 0 as usize..10 {
+        local bits = 26 - (i & 1)
+        local word: u64 = 0
+        for k in 0 as usize..5 {
+            if at / 8 + k < 32 { word |= (b[at / 8 + k] as u64) << (8 * k) as u64 }
+        }
+        out.limb[i] = ((word >> (at % 8) as u64) & ((1 << bits as u64) - 1)) as i64
+        at += bits
+    }
+}
+
+/// Writes the value below p as 32 little-endian bytes (RFC 7748 section 5).
+export fn fieldToBytes(out: *u8, a: *Field25519) {
+    local h = *a
+    carry(&h)
+    carry(&h)                                                   // now 0 <= h < 2^255 + a little
+    // h + 19 reaches 2^255 exactly when h is p or more. Then taking p away is adding 19 and dropping bit 255.
+    local over: i64 = 19
+    for i in 0 as usize..10 { over = (h.limb[i] + over) >> (26 - (i & 1)) as i64 }
+    h.limb[0] += 19 * over
+    for i in 0 as usize..9 {
+        local bits: i64 = 26 - (i & 1) as i64
+        local up = h.limb[i] >> bits
+        h.limb[i] -= up << bits
+        h.limb[i + 1] += up
+    }
+    h.limb[9] &= (1 << 25) - 1
+    local word: u64 = 0
+    local have: u64 = 0
+    local at: usize = 0
+    for i in 0 as usize..10 {
+        word |= (h.limb[i] as u64) << have
+        have += (26 - (i & 1)) as u64
+        while have >= 8 {
+            out[at] = (word & 0xff) as u8
+            at++
+            word >>= 8
+            have -= 8
+        }
+    }
+    out[31] = word as u8                                        // the last 7 bits
+}
