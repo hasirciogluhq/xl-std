@@ -248,7 +248,7 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/sock.xl:552:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
 ./sys/sock.xl:553:/// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
-./tls/client.xl:201:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
+./tls/client.xl:271:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
 ./tls/server.xl:261:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
 ```
 

@@ -329,6 +329,23 @@ for p in "${pairs[@]}"; do
   done
 done
 
+# The TLS 1.3 client against an openssl server that answers its first ClientHello with a HelloRetryRequest: for another group, for a
+# cookie, for both. Native only.
+if wantName tlsretry && command -v openssl >/dev/null 2>&1; then
+  for args in "-groups P-256" "-groups P-384" "-stateless" "-stateless -groups P-256"; do
+    port=$((port + 1))
+    label="$host_os/tlsretry ($args)"
+    if ! "$xlang" build "$here/tlsretry.xl" -D "tlsPort=$port" -o "$work/tlsretry" 2>"$work/tlsretry.err"; then
+      failLine "$label" "build" "$(cat "$work/tlsretry.err")"; break
+    fi
+    # shellcheck disable=SC2086
+    openssl s_server -accept "127.0.0.1:$port" -cert "$here/tls/ec.crt" -key "$here/tls/ec.key" -tls1_3 $args -www >"$work/srv.log" 2>&1 & spid=$!
+    for _ in $(seq 100); do grep -q ACCEPT "$work/srv.log" && break; sleep 0.1; done
+    run_one "$label" "$work/tlsretry" 0 "tlsretry ok" env
+    kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; spid=
+  done
+fi
+
 # Entry-model rules, checked at compile time: name | build flags | expected (a diagnostic code that the
 # build output must contain, or `ok`: the build must succeed). Native only; no run, no Docker.
 diags=(
