@@ -636,5 +636,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 432 tag lines.
+Total: 433 tag lines.
 <!-- END COLLECTED TAGS -->
