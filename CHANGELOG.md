@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.8.0](https://github.com/hasirciogluhq/xl-std/compare/v1.7.0...v1.8.0) (2026-12-25)
+
+
+### Features
+
+* **checksum:** XXH64 and CRC-64; CRC-32 and Adler-32 are several times faster ([9f9c62e](https://github.com/hasirciogluhq/xl-std/commit/9f9c62e9f2b666181f78e5765a17d09019c97ccc))
+* **collections:** BitSet, UnionFind and Graph ([78b1d57](https://github.com/hasirciogluhq/xl-std/commit/78b1d5767947848069fe677e2eaafd1b0ff1282d))
+* **collections:** bounds, partitions, rotation and permutations on slices ([a7a1977](https://github.com/hasirciogluhq/xl-std/commit/a7a197732bbb6783d3d9687100b29489a59c8782))
+* **collections:** introsort, quickselect, partial and radix sorts; slices of a Vec ([c12b35c](https://github.com/hasirciogluhq/xl-std/commit/c12b35cf6306e5566d3f6d672638f13a0dd75fdb))
+* **http:** the server answers many connections at once ([406b057](https://github.com/hasirciogluhq/xl-std/commit/406b057467749ce2ead71d7e9a4baaed733ffbe5))
+* **math:** bit operations, isqrt, primesUpTo and factorize ([09fe45e](https://github.com/hasirciogluhq/xl-std/commit/09fe45e9b45212b51b8899ede0f3201f4277a21b))
+* **str:** linear-time find, Aho-Corasick, edit distances and unified diff ([70ec1c3](https://github.com/hasirciogluhq/xl-std/commit/70ec1c31a443953df891a4e26a1d3861dee9377d))
+* **sys:** Poller, non-blocking sockets and UDP datagrams ([41c4a93](https://github.com/hasirciogluhq/xl-std/commit/41c4a93dfae61fc21d568489f46fa51c4a18eb13))
+* **thread:** stack size of a thread, guard page, send timeout and TCP_NODELAY ([004b7ba](https://github.com/hasirciogluhq/xl-std/commit/004b7bab53ef4a83b32b80b6f434d245a40b8761))
+
+
+### Bug Fixes
+
+* **collections:** HashSet.toVec copies keys that need drop ([3403230](https://github.com/hasirciogluhq/xl-std/commit/340323077f7cbc77ef1cf7bd6d543bbf3bd5b30a))
+* **crypto:** tables made on first use are safe when several threads start at once ([e66f2a4](https://github.com/hasirciogluhq/xl-std/commit/e66f2a42e02cfd3279f5775abcf7a4e0af8d8fbb))
+* **math:** mulMod, modPow and isPrime are correct for a modulus above 2^63 ([09fe45e](https://github.com/hasirciogluhq/xl-std/commit/09fe45e9b45212b51b8899ede0f3201f4277a21b))
+* **sys:** macOS waits block in the kernel instead of spinning ([5f09208](https://github.com/hasirciogluhq/xl-std/commit/5f092085b6cd31e2e0868b792129d637ee01aa0e))
+* **tls:** answer TLS 1.3 clients without a usable key share with a HelloRetryRequest ([6b9140f](https://github.com/hasirciogluhq/xl-std/commit/6b9140ff9e8c2949cc5c7229053d07663ddc4db6))
+
+
+### Performance
+
+* **collections:** push calls reserve only when the storage is full ([622e1f8](https://github.com/hasirciogluhq/xl-std/commit/622e1f80cf6b3c29318cad3438753a979c48d4d5))
+
 ## [1.7.0](https://github.com/hasirciogluhq/xl-std/compare/v1.6.6...v1.7.0) (2026-12-25)
 
 
