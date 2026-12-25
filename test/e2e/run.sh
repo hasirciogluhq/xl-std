@@ -213,16 +213,19 @@ if [ "${XLANG_E2E_S3:-}" = 1 ] && wantName s3; then
 fi
 
 # The inline test runner, native only: built with `--test` when the compiler has it (xlc docs/tests.md),
-# run with `--format=json`; two tests fail, so the exit is 1, and every result line is checked.
+# run with `--format=json`; two tests fail, so the exit is 1, and every result line is checked. `--exact`
+# takes whole names: `add` is only a part of two.
 if wantName inline && "$xlc" --help 2>/dev/null | grep -q -- '--test '; then
   if "$xlang" build "$here/inline.xl" --test -o "$work/inline" 2>"$work/inline.err"; then
     out=$("$work/inline" --format=json 2>&1); code=$?
+    exact=$("$work/inline" --format=json --exact add addWorks 2>&1)
     if [ "$code" = 1 ] && grep -qF '"event":"pass","index":0,"name":"addWorks"' <<<"$out" &&
       grep -qF '"message":"assertion failed"' <<<"$out" && grep -qF '"name":"outOfBounds"' <<<"$out" &&
-      grep -qF '"event":"done","passed":2,"failed":2' <<<"$out" && ! grep -qF 'main is not' <<<"$out"; then
+      grep -qF '"event":"done","passed":2,"failed":2' <<<"$out" && ! grep -qF 'main is not' <<<"$out" &&
+      grep -qF '"event":"start","count":1}' <<<"$exact"; then
       okLine "$host_os/inline"
     else
-      failLine "$host_os/inline" "exit $code (want 1)" "$out"
+      failLine "$host_os/inline" "exit $code (want 1)" "$out$exact"
     fi
   else
     failLine "$host_os/inline" "build" "$(cat "$work/inline.err")"
