@@ -18,6 +18,8 @@
 //   x86     3 ebx, 4 esi, 5 edi
 //   arm     3..9 r4..r10, then d8..d15 from byte 40
 // Words 28 (next record) and 30 (message buffer) belong to this file.
+// 64-bit Windows unwinds through the system instead (std/runtime/seh).
+#if !(os == "windows" && (arch == "x86_64" || arch == "aarch64"))
 from "../thread/sync" import Mutex, mutexLock, mutexUnlock
 from "../sys" import sysWriteFile, sysExit
 
@@ -228,3 +230,4 @@ register(unwind) fn unwindHook(op: i32, snapshot: *usize, message: *u8) {
     }
     unwindTo(frame, target)
 }
+#endif
