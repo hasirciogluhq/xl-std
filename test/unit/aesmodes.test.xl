@@ -1,0 +1,126 @@
+// AES in its modes, and CMAC. The key is 00 01 02..., the IV f0 f1... and the data 80 bytes 00 01 02...: more than the four blocks that
+// go through the cipher at once. The expected values come from OpenSSL 4.1.1; the one of XTS is vector 1 of IEEE 1619-2007 annex B.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expect
+from "std/crypto/cipher/aes" import aesKeyExpand, aesEncrypt, aesDecrypt, aesRounds
+from "std/crypto/cipher/aesgcm" import aesGcmSeal, aesGcmOpen
+from "std/crypto/cipher/aesmodes" import aesEcbEncrypt, aesEcbDecrypt, aesCbcEncrypt, aesCbcDecrypt, aesCtrXor, aesXtsEncrypt, aesXtsDecrypt
+from "std/crypto/cipher/aesmodes" import aesCcmSeal, aesCcmOpen
+from "std/crypto/ct" import constantTimeEq
+from "std/crypto/hash/aesmac" import cmacAes
+from "std/encoding/hex" import hexDecode
+
+struct Data { b: [u8; 80] }
+
+fn hex(text: str) -> Data {
+    local v: Data = Data { }
+    hexDecode(text.ptr, text.len, &v.b[0])
+    return v
+}
+
+fn count(from0: u8) -> Data {
+    local v: Data = Data { }
+    for i in 0 as usize..80 { v.b[i] = from0 + i as u8 }
+    return v
+}
+
+fn is(t: *T, got: *Data, want: str, what: str) {
+    local w = hex(want)
+    expect(t, constantTimeEq(&got.b[0], &w.b[0], want.len / 2), what.ptr)
+}
+
+fn modes(t: *T, keyLen: usize, ecb: str, cbc: str, ctr: str, cmac: str) {
+    local key = count(0)
+    local iv = count(0xf0)
+    local plain = count(0)
+    local out: Data = Data { }
+    aesEcbEncrypt(&key.b[0], keyLen, &plain.b[0], 80, &out.b[0])
+    is(t, &out, ecb, "ECB")
+    aesEcbDecrypt(&key.b[0], keyLen, &out.b[0], 80, &out.b[0])
+    expect(t, constantTimeEq(&out.b[0], &plain.b[0], 80), "ECB back")
+    aesCbcEncrypt(&key.b[0], keyLen, &iv.b[0], &plain.b[0], 80, &out.b[0])
+    is(t, &out, cbc, "CBC")
+    aesCbcDecrypt(&key.b[0], keyLen, &iv.b[0], &out.b[0], 80, &out.b[0])
+    expect(t, constantTimeEq(&out.b[0], &plain.b[0], 80), "CBC back, in place")
+    // lengths that end inside a block, inside a group of four blocks and after one
+    for n in 0 as usize..81 {
+        local part: Data = Data { }
+        aesCtrXor(&key.b[0], keyLen, &iv.b[0], &plain.b[0], n, &part.b[0])
+        local want = hex(ctr)
+        for i in n..80 { want.b[i] = 0 }
+        expect(t, constantTimeEq(&part.b[0], &want.b[0], 80), "CTR")
+    }
+    cmacAes(&key.b[0], keyLen, &plain.b[0], 50, &out.b[0])
+    is(t, &out, cmac, "CMAC")
+    // the interface for one block
+    local rk: [u8; 240] = [0; 240]
+    aesKeyExpand(&key.b[0], keyLen, &rk[0])
+    out = plain
+    aesEncrypt(&rk[0], aesRounds(keyLen), &out.b[0], &out.b[0])
+    local want = hex(ecb)
+    expect(t, constantTimeEq(&out.b[0], &want.b[0], 16), "one block")
+    aesDecrypt(&rk[0], aesRounds(keyLen), &out.b[0], &out.b[0])
+    expect(t, constantTimeEq(&out.b[0], &plain.b[0], 80), "one block back")
+}
+
+fn aes128(t: *T) {
+    modes(t, 16,
+          "0a940bb5416ef045f1c39458c653ea5a07feef74e1d5036e900eee118e9492935be87e2e5b447c944b21c9af7756c0d803f2c3bdca826bf082d7cfb035cdb8c1d533e59b45a153ed7e5e9c5dfcfd4aaa",
+          "753d5eacf88ed4c2c30496112e5f2221380449120c43e61d91c66cae5065cdada92a5c417f7993023b11fdc5780e1efb5a37fceabb2046eb70a92e5d6156e19334403be8cf760aa5514eee342889312d",
+          "66a6c5eb3057374f9f58d40c3f1ba3a2a290c513a38b2ababcb469a0728101f5f250b075587ecdbad3a8a17263bf7b5e40e95469088a6e706f543923735d09a52b40e06b69d31525cccb9359b3b3cf72",
+          "9f4183a8979385aa2c68a6ab024b8f89")
+}
+
+fn aes192(t: *T) {
+    modes(t, 24,
+          "0060bffe46834bb8da5cf9a61ff220ae93ae3b7f9fc2e8159d05a6a9f5e24f2d779fe44f29fffa2c25d3464fc3db3c496825f06f75185d483b2153786312819e27549e3127592d93f091608d27e966d4",
+          "8109f00b4324e87d610d74c4e2ca931c682ca0dc59afb401b0c88076930072a4028a66bd8a30ca9804e8086fc7c72a5e07b675bdbedf37c88e832670b19e5fe4a3eb315bb2def1ea5510bda4f4bbb737",
+          "2b834a5150f76f97bbd03c09fce8a6fccb193990dd81e1269f7692df37dcb71bff5b59e566ef3ac19384779ddead63e28a7f8dd8837e4b304e866dcbebec22d36baee087176afa99215010394b1d4c91",
+          "3af81c76bfbbc85e2b60ce7d0bf9d1ed")
+}
+
+fn aes256(t: *T) {
+    modes(t, 32,
+          "5a6e045708fb7196f02e553d02c3a692e9c3ef8ab23453e6f0749cd636e7a88e61a6936e4e8f101c1cc1f993b542a0d4e2740e8afad4e4d15d0d661b382eca89a37edf3f975abaef937b62c78d5bb157",
+          "904ce45cf22ed0d1be643f5fc86504cd5657deaccfb95ef5a793ca2db1f9a645923ef857a0910a8065d65bd40834fa0bf866efb370d5414ea4a194604380057b54958fe419863b109ffff2f91f089a43",
+          "9201cf8e279386cc5260ec5f4c3f6d1bda4e6953e53f22d676be4f3a566a9891b94d0378303dd3bf50ac0a3bb979dca07959f11ee2c5d1152b22e6cfc05e669bf645399a3d39bca5b2c455922bdb7bd8",
+          "3d79205fd78ed4808426b8d8cdda0fc9")
+}
+
+fn xts(t: *T) {
+    local zero: Data = Data { }
+    local out: Data = Data { }
+    aesXtsEncrypt(&zero.b[0], 16, &zero.b[0], &zero.b[0], 32, &out.b[0])
+    is(t, &out, "917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e", "vector 1")
+    aesXtsEncrypt(&zero.b[0], 16, &zero.b[0], &zero.b[0], 80, &out.b[0])
+    aesXtsDecrypt(&zero.b[0], 16, &zero.b[0], &out.b[0], 80, &out.b[0])
+    expect(t, constantTimeEq(&out.b[0], &zero.b[0], 80), "back, five blocks")
+}
+
+fn sealed(t: *T) {
+    local key = count(0)
+    local plain = count(0x20)
+    local out: Data = Data { }
+    local back: Data = Data { }
+    local tag: [u8; 16] = [0; 16]
+    for n in 0 as usize..81 {
+        aesGcmSeal(&key.b[0], 32, &key.b[0], &plain.b[0], n / 2, &plain.b[0], n, &out.b[0], &tag[0])
+        expect(t, aesGcmOpen(&key.b[0], 32, &key.b[0], &plain.b[0], n / 2, &out.b[0], n, &tag[0], &back.b[0]), "GCM opens")
+        expect(t, constantTimeEq(&back.b[0], &plain.b[0], n), "GCM back")
+        tag[n % 16] ^= 0x10
+        expect(t, !aesGcmOpen(&key.b[0], 32, &key.b[0], &plain.b[0], n / 2, &out.b[0], n, &tag[0], &back.b[0]), "GCM with a wrong tag")
+        aesCcmSeal(&key.b[0], 24, &key.b[0], 12, &plain.b[0], n / 2, &plain.b[0], n, &out.b[0], 16, &tag[0])
+        expect(t, aesCcmOpen(&key.b[0], 24, &key.b[0], 12, &plain.b[0], n / 2, &out.b[0], n, &tag[0], 16, &back.b[0]), "CCM opens")
+        expect(t, constantTimeEq(&back.b[0], &plain.b[0], n), "CCM back")
+    }
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "AES-128", aes128)
+    test(&s, "AES-192", aes192)
+    test(&s, "AES-256", aes256)
+    test(&s, "XTS", xts)
+    test(&s, "GCM and CCM, every length", sealed)
+    return suiteRun(&s)
+}

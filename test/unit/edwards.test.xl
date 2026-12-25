@@ -1,0 +1,68 @@
+// Ed25519, Ed448 and X448 with the seed 00 01 02...: the keys and the signatures of "abc" are those OpenSSL 4.1.1 makes.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expect
+from "std/crypto/ct" import constantTimeEq
+from "std/crypto/kex/x448" import x448, x448Base
+from "std/crypto/sig/ed25519" import ed25519PublicKey, ed25519Sign, ed25519Verify
+from "std/crypto/sig/ed448" import ed448PublicKey, ed448Sign, ed448Verify
+from "std/encoding/hex" import hexDecode
+
+fn is(t: *T, got: *u8, want: str, what: str) {
+    local w: [u8; 114] = [0; 114]
+    hexDecode(want.ptr, want.len, &w[0])
+    expect(t, constantTimeEq(got, &w[0], want.len / 2), what.ptr)
+}
+
+fn ed25519(t: *T) {
+    local seed: [u8; 32] = [0; 32]
+    for i in 0 as usize..32 { seed[i] = i as u8 }
+    local pk: [u8; 32] = [0; 32]
+    local sig: [u8; 64] = [0; 64]
+    ed25519PublicKey(&seed[0], &pk[0])
+    is(t, &pk[0], "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8", "key")
+    ed25519Sign(&seed[0], "abc", 3, &sig[0])
+    is(t, &sig[0], "cc46d62d3754f41754b27b6ea2cb2c272bafa7a5a1f6062bd060f414e50caaeac2da66ad39cef4424a90236ea907b7d8057e3443dc5abfc9986967ee7213a407", "signature")
+    expect(t, ed25519Verify(&pk[0], "abc", 3, &sig[0]), "verifies")
+    expect(t, !ed25519Verify(&pk[0], "abd", 3, &sig[0]), "another message")
+    sig[33] ^= 1
+    expect(t, !ed25519Verify(&pk[0], "abc", 3, &sig[0]), "another signature")
+}
+
+fn ed448(t: *T) {
+    local seed: [u8; 57] = [0; 57]
+    for i in 0 as usize..57 { seed[i] = i as u8 }
+    local pk: [u8; 57] = [0; 57]
+    local sig: [u8; 114] = [0; 114]
+    ed448PublicKey(&seed[0], &pk[0])
+    is(t, &pk[0], "18d0a70e42a742dfb561279893385061d7b4dad8f6feed4791eaab66b2f4a4f02fc09462a8bfb1842d0bac60e8a1b3e55ba2407f33226f3800", "key")
+    ed448Sign(&seed[0], "abc", 3, &sig[0])
+    is(t, &sig[0], "824d0bd89164ff94dc74449cdf96347d22291de67166901ddc348505e37e7185b59580d906b70a9a2dd7c9b7a96c3539faa4d357903ca1a40023c3683b761d292a5854a09f6dd6466f1c1b881e1a621dc04ce89cc156b8fac7d197f9cb66fbc85d8d8a049b71df4e16e12e9171e66af02b00", "signature")
+    expect(t, ed448Verify(&pk[0], "abc", 3, &sig[0]), "verifies")
+    expect(t, !ed448Verify(&pk[0], "abd", 3, &sig[0]), "another message")
+    sig[60] ^= 1
+    expect(t, !ed448Verify(&pk[0], "abc", 3, &sig[0]), "another signature")
+}
+
+fn curve448(t: *T) {
+    local a: [u8; 56] = [0; 56]
+    for i in 0 as usize..56 { a[i] = i as u8 }
+    local pa: [u8; 56] = [0; 56]
+    expect(t, x448Base(&pa[0], &a[0]), "a result")
+    is(t, &pa[0], "3c6fd1d02960e0d9e93308fc65736141c30db307977f81b7b10996e51e53f573e5c86621205ff491209d3b7cd7933428177ba4defae14dc1", "key")
+    local b: [u8; 56] = [9; 56]
+    local pb: [u8; 56] = [0; 56]
+    local one: [u8; 56] = [0; 56]
+    local other: [u8; 56] = [0; 56]
+    x448Base(&pb[0], &b[0])
+    x448(&one[0], &a[0], &pb[0])
+    x448(&other[0], &b[0], &pa[0])
+    expect(t, constantTimeEq(&one[0], &other[0], 56), "the same secret on both sides")
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "Ed25519", ed25519)
+    test(&s, "Ed448", ed448)
+    test(&s, "X448", curve448)
+    return suiteRun(&s)
+}

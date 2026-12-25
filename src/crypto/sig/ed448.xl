@@ -5,10 +5,9 @@
 // T) with X*Y = Z*T, in Montgomery form, and the unified addition law with a = 1 (H = B - A; the law for a = -1 used by Ed25519
 // has H = B + A). The hash is SHAKE256 (FIPS 202) with the dom4 prefix "SigEd448" || 0x00 || 0x00 (RFC 8032 section 2.5, phflag 0
 // and an empty context). Encodings are 57 bytes: y little-endian, and bit 7 of byte 56 is the low bit of x.
-// Not constant-time: the scalar multiplication branches on secret bits. Scalars are reduced with the integer routines of
-// std/math/bigint (no Montgomery form), so the sign and verify paths are slow but simple.
+// Signing is constant-time: no branch and no index depends on the seed or on the nonce.
 from "../../math/bignum" import Mont, montInit, montMul, montTo, montFrom, montPow, modAdd, modSub, bnZero, bnCopy, bnCmp, bnIsZero
-from "../../math/bigint" import bigintAdd, bigintMul, bigintDivMod, bigintSub
+from "../../math/bignum" import bnMod, bnPick
 from "../hash/sha3" import shake256
 from "../../mem/mem" import currentAllocator
 from "../../thread/sync" import Once, onceRun
@@ -34,7 +33,7 @@ global ed448F: Mont          // GF(p)
 global ed448Once: Once
 global ed448D: [u32; 14]    // d, Montgomery form
 global ed448Base: Ed448Point // B, Montgomery form
-global ed448L: [u32; 14]    // L as plain limbs (for the integer reductions)
+global ed448L: Mont         // the group order L
 global ed448PM2: [u32; 14]  // p - 2 (inversion exponent)
 global ed448Sqrt: [u32; 14] // (p + 1) / 4 (square root exponent, p = 3 mod 4)
 
@@ -108,7 +107,9 @@ fn edConstants() {
     local p: [u32; 14] = [0; 14]
     hexToLimbs(ED448_P, &p[0], 14)
     montInit(&ed448F, &p[0], 14)
-    hexToLimbs(ED448_L, &ed448L[0], 14)
+    local l: [u32; 14] = [0; 14]
+    hexToLimbs(ED448_L, &l[0], 14)
+    montInit(&ed448L, &l[0], 14)
     hexToLimbs(ED448_PM2, &ed448PM2[0], 14)
     hexToLimbs(ED448_SQRT, &ed448Sqrt[0], 14)
     local dp: [u32; 14] = [0; 14]
@@ -163,23 +164,31 @@ fn edIdentity(out: *Ed448Point) {
     fromSmall(0, &out.t[0])
 }
 
-/// out = k * p for a little-endian scalar of `nbytes` bytes (double and add, not constant-time).
+/// out = k * p for a little-endian scalar of `nbytes` bytes. Constant time: four bits at a time, an addition for each group (the law holds
+/// for the identity too), and the multiple of p is picked by reading all sixteen.
 fn edMul(p: *Ed448Point, k: *u8, nbytes: usize, out: *Ed448Point) {
-    local kl: [u32; 15] = [0; 15]
-    leToLimbs(k, nbytes, &kl[0], 15)
+    local multiples: [u32; 896] = [0; 896]                      // 0 p to 15 p, 56 limbs each: x, y, z, t
     local acc: Ed448Point = Ed448Point { }
     local tmp: Ed448Point = Ed448Point { }
     edIdentity(&acc)
-    local i: i32 = ((nbytes * 8) as i32) - 1
-    while i >= 0 {
-        edAdd(&acc, &acc, &tmp)
+    for i in 0 as usize..16 {
+        bnCopy(&multiples[i * 56], &acc as *u32, 56)
+        edAdd(&acc, p, &tmp)
         acc = tmp
-        local bit: u32 = (kl[(i as usize) / 32] >> (((i as usize) % 32) as u32)) & 1
-        if bit != 0 {
-            edAdd(&acc, p, &tmp)
+    }
+    edIdentity(&acc)
+    local term: Ed448Point = Ed448Point { }
+    local group: usize = nbytes * 2
+    while group > 0 {
+        group--
+        for i in 0..4 {
+            edAdd(&acc, &acc, &tmp)
             acc = tmp
         }
-        i = i - 1
+        local digit = (k[group / 2] >> ((group % 2) * 4) as u8) & 15
+        bnPick(&term as *u32, &multiples[0], 16, digit as u32, 56)
+        edAdd(&acc, &term, &tmp)
+        acc = tmp
     }
     *out = acc
 }
@@ -286,10 +295,7 @@ fn hashToScalar(a: *u8, an: usize, b: *u8, bn: usize, c: *u8, cn: usize, k: *u32
     currentAllocator.free(buf as *void)
     local wide: [u32; 30] = [0; 30]
     leToLimbs(&digest[0], 114, &wide[0], 30)
-    local q: [u32; 30] = [0; 30]
-    local r: [u32; 14] = [0; 14]
-    bigintDivMod(&wide[0], 30, &ed448L[0], 14, &q[0], &r[0])
-    bnCopy(k, &r[0], 14)
+    bnMod(k, &wide[0], 30, &ed448L.m[0], 14)
 }
 
 /// The clamped secret scalar of a seed (RFC 8032 section 5.2.5): the first 57 bytes of SHAKE256(seed), with the two low bits of
@@ -339,18 +345,13 @@ export fn ed448Sign(seed: *u8, msg: *u8, mlen: usize, sig: *u8) {
     // k = H(dom4 || R || A || M) mod L, S = (r + k a) mod L
     local k: [u32; 14] = [0; 14]
     hashToScalar(sig, 57, &pk[0], 57, msg, mlen, &k[0])
-    local a14: [u32; 14] = [0; 14]
-    leToLimbs(&a[0], 57, &a14[0], 14)
-    local prod: [u32; 28] = [0; 28]
-    bigintMul(&k[0], 14, &a14[0], 14, &prod[0])
-    local rext: [u32; 28] = [0; 28]
-    bnZero(&rext[0], 28)
-    bnCopy(&rext[0], &r[0], 14)
-    local sum: [u32; 28] = [0; 28]
-    bigintAdd(&prod[0], &rext[0], 28, &sum[0])
-    local q: [u32; 28] = [0; 28]
+    local wide: [u32; 14] = [0; 14]
+    leToLimbs(&a[0], 56, &wide[0], 14)
     local S: [u32; 14] = [0; 14]
-    bigintDivMod(&sum[0], 28, &ed448L[0], 14, &q[0], &S[0])
+    bnMod(&S[0], &wide[0], 14, &ed448L.m[0], 14)
+    montTo(&ed448L, &S[0], &S[0])
+    montMul(&ed448L, &S[0], &S[0], &k[0])
+    modAdd(&ed448L, &S[0], &S[0], &r[0])
     limbsToLe(&S[0], 14, &sig[57], 56)
     sig[113] = 0
 }
@@ -366,7 +367,7 @@ export fn ed448Verify(pk: *u8, msg: *u8, mlen: usize, sig: *u8) -> bool {
     if sig[113] != 0 { return false }
     local S: [u32; 14] = [0; 14]
     leToLimbs(&sig[57], 56, &S[0], 14)
-    if bnCmp(&S[0], &ed448L[0], 14) >= 0 { return false }
+    if bnCmp(&S[0], &ed448L.m[0], 14) >= 0 { return false }
     local k: [u32; 14] = [0; 14]
     hashToScalar(sig, 57, pk, 57, msg, mlen, &k[0])
     local sBytes: [u8; 56] = [0; 56]

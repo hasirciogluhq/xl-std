@@ -1,202 +1,178 @@
-// std/crypto/cipher/aesgcm: AES-128-GCM (FIPS 197, NIST SP 800-38D) with a 12-byte nonce and a 16-byte tag, the
-// TLS 1.3 mandatory-to-implement AEAD. Table-driven S-box built on first use; the GHASH multiply is
-// bitwise. Not constant-time (the S-box lookups are data dependent): intended for a client whose
-// peers cannot observe its cache, like the rest of this stdlib's crypto. `ct`/`pt` may alias.
-from "aes" import aesEncrypt, aesKeyExpand, aesRounds
+// std/crypto/cipher/aesgcm: AES-GCM (NIST SP 800-38D) with a 12-byte nonce and a 16-byte tag, the AEAD that TLS 1.3 requires. Keys are
+// 16, 24 or 32 bytes. `ct` and `pt` may be the same buffer.
+// Constant time: no branch and no index depends on the key or on the data. AES is bitsliced (see aes.xl), and GHASH multiplies with
+// the integer multiplication of the processor, spread out so that carries cannot reach a bit that counts.
+from "aes" import AesKey, aesKey, aesBlocks
 
 fn load64(p: *u8) -> u64 {
     local v: u64 = 0
-    local i: usize = 0
-    while i < 8 {
-        v = (v << 8) | (p[i] as u64)
-        i = i + 1
-    }
+    for i in 0 as usize..8 { v = (v << 8) | (p[i] as u64) }
     return v
 }
 
 fn store64(p: *u8, v: u64) {
-    local i: usize = 0
-    while i < 8 {
-        p[i] = ((v >> (((7 - i) * 8) as u64)) & 0xff) as u8
-        i = i + 1
-    }
+    for i in 0 as usize..8 { p[i] = ((v >> ((7 - i) * 8) as u64) & 0xff) as u8 }
 }
 
-/// GHASH state: `y = (y xor block) * h` in GF(2^128) with the GCM bit order.
+/// GHASH (section 6.4) under way: `y = (y xor block) * h` in GF(2^128) with the bit order of GCM. "Reversed" is with the 64 bits in
+/// the opposite order.
 struct Ghash {
     hh: u64
     hl: u64
+    hhr: u64              // hh and hl reversed
+    hlr: u64
     yh: u64
     yl: u64
 }
 
+/// The bits of `v` in the opposite order.
+fn reverse(v: u64) -> u64 {
+    local x = v
+    x = ((x & 0x5555555555555555) << 1) | ((x >> 1) & 0x5555555555555555)
+    x = ((x & 0x3333333333333333) << 2) | ((x >> 2) & 0x3333333333333333)
+    x = ((x & 0x0f0f0f0f0f0f0f0f) << 4) | ((x >> 4) & 0x0f0f0f0f0f0f0f0f)
+    x = ((x & 0x00ff00ff00ff00ff) << 8) | ((x >> 8) & 0x00ff00ff00ff00ff)
+    x = ((x & 0x0000ffff0000ffff) << 16) | ((x >> 16) & 0x0000ffff0000ffff)
+    return (x << 32) | (x >> 32)
+}
+
+/// The low 64 bits of the product without carries (polynomials over GF(2)). Each factor is cut into four with three zeros between
+/// two bits: at most 16 ones meet in a column, and what they carry does not reach the next bit that counts.
+/// Pornin, https://www.bearssl.org/constanttime.html#ghash-for-gcm.
+fn clmul(x: u64, y: u64) -> u64 {
+    local x0 = x & 0x1111111111111111
+    local x1 = x & 0x2222222222222222
+    local x2 = x & 0x4444444444444444
+    local x3 = x & 0x8888888888888888
+    local y0 = y & 0x1111111111111111
+    local y1 = y & 0x2222222222222222
+    local y2 = y & 0x4444444444444444
+    local y3 = y & 0x8888888888888888
+    local z0 = (x0 * y0) ^ (x1 * y3) ^ (x2 * y2) ^ (x3 * y1)
+    local z1 = (x0 * y1) ^ (x1 * y0) ^ (x2 * y3) ^ (x3 * y2)
+    local z2 = (x0 * y2) ^ (x1 * y1) ^ (x2 * y0) ^ (x3 * y3)
+    local z3 = (x0 * y3) ^ (x1 * y2) ^ (x2 * y1) ^ (x3 * y0)
+    return (z0 & 0x1111111111111111) | (z1 & 0x2222222222222222) | (z2 & 0x4444444444444444) | (z3 & 0x8888888888888888)
+}
+
+fn ghashStart(g: *Ghash, h: *u8) {
+    g.hh = load64(h)
+    g.hl = load64(&h[8])
+    g.hhr = reverse(g.hh)
+    g.hlr = reverse(g.hl)
+    g.yh = 0
+    g.yl = 0
+}
+
 fn ghashBlock(g: *Ghash, block: *u8) {
-    local xh: u64 = g.yh ^ load64(block)
-    local xl: u64 = g.yl ^ load64(&block[8])
-    local zh: u64 = 0
-    local zl: u64 = 0
-    local vh: u64 = g.hh
-    local vl: u64 = g.hl
-    local i: usize = 0
-    while i < 128 {
-        local bit: u64 = 0
-        if i < 64 {
-            bit = (xh >> ((63 - i) as u64)) & 1
-        } else {
-            bit = (xl >> ((127 - i) as u64)) & 1
-        }
-        if bit != 0 {
-            zh = zh ^ vh
-            zl = zl ^ vl
-        }
-        local lsb: u64 = vl & 1
-        vl = (vl >> 1) | (vh << 63)
-        vh = vh >> 1
-        if lsb != 0 { vh = vh ^ 0xe100000000000000 }
-        i = i + 1
-    }
-    g.yh = zh
-    g.yl = zl
+    local xh = g.yh ^ load64(block)
+    local xl = g.yl ^ load64(&block[8])
+    local xhr = reverse(xh)
+    local xlr = reverse(xl)
+    // Three products of 64 by 64 bits (Karatsuba). The high half of one is the low half of the product of the reversed factors.
+    local lo = clmul(xl, g.hl)
+    local hi = clmul(xh, g.hh)
+    local mid = clmul(xl ^ xh, g.hl ^ g.hh) ^ lo ^ hi
+    local loTop = clmul(xlr, g.hlr)
+    local hiTop = clmul(xhr, g.hhr)
+    local midTop = clmul(xlr ^ xhr, g.hlr ^ g.hhr) ^ loTop ^ hiTop
+    local v0 = lo
+    local v1 = (reverse(loTop) >> 1) ^ mid
+    local v2 = hi ^ (reverse(midTop) >> 1)
+    local v3 = reverse(hiTop) >> 1
+    // The bit order of GCM puts the product one bit off.
+    v3 = (v3 << 1) | (v2 >> 63)
+    v2 = (v2 << 1) | (v1 >> 63)
+    v1 = (v1 << 1) | (v0 >> 63)
+    v0 = v0 << 1
+    // modulo x^128 + x^7 + x^2 + x + 1
+    v2 ^= v0 ^ (v0 >> 1) ^ (v0 >> 2) ^ (v0 >> 7)
+    v1 ^= (v0 << 63) ^ (v0 << 62) ^ (v0 << 57)
+    v3 ^= v1 ^ (v1 >> 1) ^ (v1 >> 2) ^ (v1 >> 7)
+    v2 ^= (v1 << 63) ^ (v1 << 62) ^ (v1 << 57)
+    g.yh = v3
+    g.yl = v2
 }
 
 /// Absorbs `n` bytes, zero-padded to a multiple of 16.
 fn ghashData(g: *Ghash, data: *u8, n: usize) {
-    local block: [u8; 16] = [0; 16]
     local at: usize = 0
-    while at < n {
-        local take: usize = n - at
-        if take > 16 { take = 16 }
-        local i: usize = 0
-        while i < 16 {
-            block[i] = 0
-            if i < take { block[i] = data[at + i] }
-            i = i + 1
-        }
+    while at + 16 <= n {
+        ghashBlock(g, &data[at])
+        at += 16
+    }
+    if at < n {
+        local block: [u8; 16] = [0; 16]
+        for i in 0 as usize..n - at { block[i] = data[at + i] }
         ghashBlock(g, &block[0])
-        at = at + 16
     }
 }
 
-fn incCounter(ctr: *u8) {
-    local i: usize = 15
-    local carry: bool = true
-    while carry && i >= 12 {
-        ctr[i] = ctr[i] + 1
-        carry = ctr[i] == 0
-        i = i - 1
-    }
+/// Block `counter` of the key stream of `nonce` (section 7.1: the nonce, then 32 bits that count from 1, which is J0).
+fn counterBlock(nonce: *u8, counter: u32, out: *u8) {
+    for i in 0 as usize..12 { out[i] = nonce[i] }
+    for i in 0 as usize..4 { out[12 + i] = ((counter >> ((3 - i) * 8) as u32) & 0xff) as u8 }
 }
 
-/// CTR keystream starting at counter block `start` (already incremented past J0).
-fn ctrXor(rk: *u8, rounds: usize, ctr: *u8, in: *u8, n: usize, out: *u8) {
-    local ks: [u8; 16] = [0; 16]
+/// Encrypts or decrypts `n` bytes: the key stream starts at counter 2.
+fn ctrXor(k: *AesKey, nonce: *u8, in: *u8, n: usize, out: *u8) {
+    local ks: [u8; 64] = [0; 64]
+    local counter: u32 = 2
     local at: usize = 0
     while at < n {
-        aesEncrypt(rk, rounds, ctr, &ks[0])
-        incCounter(ctr)
-        local take: usize = n - at
-        if take > 16 { take = 16 }
-        local i: usize = 0
-        while i < take {
-            out[at + i] = in[at + i] ^ ks[i]
-            i = i + 1
-        }
-        at = at + 16
+        local take = n - at < 64 ? n - at : 64
+        local blocks = (take + 15) / 16
+        for b in 0 as usize..blocks { counterBlock(nonce, counter + (b as u32), &ks[b * 16]) }
+        aesBlocks(k, &ks[0], &ks[0], blocks)
+        for i in 0 as usize..take { out[at + i] = in[at + i] ^ ks[i] }
+        counter += blocks as u32
+        at += take
     }
 }
 
-fn tagFor(rk: *u8, rounds: usize, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8) {
-    local zero: [u8; 16] = [0; 16]
-    local hb: [u8; 16] = [0; 16]
-    local i: usize = 0
-    while i < 16 {
-        zero[i] = 0
-        i = i + 1
-    }
-    aesEncrypt(rk, rounds, &zero[0], &hb[0])
+fn tagFor(k: *AesKey, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8) {
+    // H = E(K, 0) and E(K, J0)
+    local two: [u8; 32] = [0; 32]
+    counterBlock(nonce, 1, &two[16])
+    aesBlocks(k, &two[0], &two[0], 2)
     local g: Ghash = Ghash { }
-    g.hh = load64(&hb[0])
-    g.hl = load64(&hb[8])
-    g.yh = 0
-    g.yl = 0
+    ghashStart(&g, &two[0])
     ghashData(&g, aad, alen)
     ghashData(&g, ct, n)
-    local lens: [u8; 16] = [0; 16]
-    store64(&lens[0], (alen as u64) * 8)
-    store64(&lens[8], (n as u64) * 8)
-    ghashBlock(&g, &lens[0])
-    // tag = E(K, J0) xor GHASH
-    local j0: [u8; 16] = [0; 16]
-    i = 0
-    while i < 12 {
-        j0[i] = nonce[i]
-        i = i + 1
-    }
-    j0[12] = 0
-    j0[13] = 0
-    j0[14] = 0
-    j0[15] = 1
-    local ej: [u8; 16] = [0; 16]
-    aesEncrypt(rk, rounds, &j0[0], &ej[0])
-    local gb: [u8; 16] = [0; 16]
-    store64(&gb[0], g.yh)
-    store64(&gb[8], g.yl)
-    i = 0
-    while i < 16 {
-        tag[i] = ej[i] ^ gb[i]
-        i = i + 1
-    }
-}
-
-fn startCounter(nonce: *u8, ctr: *u8) {
-    local i: usize = 0
-    while i < 12 {
-        ctr[i] = nonce[i]
-        i = i + 1
-    }
-    ctr[12] = 0
-    ctr[13] = 0
-    ctr[14] = 0
-    ctr[15] = 2          // J0 + 1
+    local block: [u8; 16] = [0; 16]
+    store64(&block[0], (alen as u64) * 8)
+    store64(&block[8], (n as u64) * 8)
+    ghashBlock(&g, &block[0])
+    store64(&block[0], g.yh)
+    store64(&block[8], g.yl)
+    for i in 0 as usize..16 { tag[i] = two[16 + i] ^ block[i] }
 }
 
 /// Block cipher check value: `out[0..16] = AES-128(key, in[0..16])` (exported for known-answer tests).
 export fn aes128EncryptBlock(key: *u8, in: *u8, out: *u8) {
-    local rk: [u8; 176] = [0; 176]
-    aesKeyExpand(key, 16, &rk[0])
-    aesEncrypt(&rk[0], 10, in, out)
+    local k: AesKey = AesKey { }
+    aesKey(&k, key, 16)
+    aesBlocks(&k, in, out, 1)
 }
 
 /// Encrypts `pt[0..n]` into `ct` (may alias) and writes the 16-byte `tag`. `key` is `keyLen` bytes (16, 24 or 32;
 /// AES-128, -192 or -256), `nonce` 12 bytes. Panics on any other key length.
 export fn aesGcmSeal(key: *u8, keyLen: usize, nonce: *u8, aad: *u8, alen: usize, pt: *u8, n: usize, ct: *u8, tag: *u8) {
-    local rounds: usize = aesRounds(keyLen)
-    if rounds == 0 { panic("aesGcmSeal: the key must be 16, 24 or 32 bytes") }
-    local rk: [u8; 240] = [0; 240]
-    aesKeyExpand(key, keyLen, &rk[0])
-    local ctr: [u8; 16] = [0; 16]
-    startCounter(nonce, &ctr[0])
-    ctrXor(&rk[0], rounds, &ctr[0], pt, n, ct)
-    tagFor(&rk[0], rounds, nonce, aad, alen, ct, n, tag)
+    local k: AesKey = AesKey { }
+    if !aesKey(&k, key, keyLen) { panic("aesGcmSeal: the key must be 16, 24 or 32 bytes") }
+    ctrXor(&k, nonce, pt, n, ct)
+    tagFor(&k, nonce, aad, alen, ct, n, tag)
 }
 
 /// Verifies the tag and, only if it matches, decrypts `ct[0..n]` into `pt` (may alias).
 export fn aesGcmOpen(key: *u8, keyLen: usize, nonce: *u8, aad: *u8, alen: usize, ct: *u8, n: usize, tag: *u8, pt: *u8) -> bool {
-    local rounds: usize = aesRounds(keyLen)
-    if rounds == 0 { panic("aesGcmOpen: the key must be 16, 24 or 32 bytes") }
-    local rk: [u8; 240] = [0; 240]
-    aesKeyExpand(key, keyLen, &rk[0])
+    local k: AesKey = AesKey { }
+    if !aesKey(&k, key, keyLen) { panic("aesGcmOpen: the key must be 16, 24 or 32 bytes") }
     local want: [u8; 16] = [0; 16]
-    tagFor(&rk[0], rounds, nonce, aad, alen, ct, n, &want[0])
+    tagFor(&k, nonce, aad, alen, ct, n, &want[0])
     local diff: u8 = 0
-    local i: usize = 0
-    while i < 16 {
-        diff = diff | (want[i] ^ tag[i])
-        i = i + 1
-    }
+    for i in 0 as usize..16 { diff |= want[i] ^ tag[i] }
     if diff != 0 { return false }
-    local ctr: [u8; 16] = [0; 16]
-    startCounter(nonce, &ctr[0])
-    ctrXor(&rk[0], rounds, &ctr[0], ct, n, pt)
+    ctrXor(&k, nonce, ct, n, pt)
     return true
 }
