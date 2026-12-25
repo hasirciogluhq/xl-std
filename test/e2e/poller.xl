@@ -13,10 +13,11 @@ fn check(ok: bool, what: str) {
     failures++
 }
 
-/// Waits for exactly the tokens of `want` (a sum of distinct powers of two); false when they do not arrive within two seconds.
+/// Waits for exactly the tokens of `want` (a sum of distinct powers of two); false when they do not arrive in ten seconds. Windows
+/// alone takes two to report a refused connect, since it sends the SYN three times.
 fn expect(p: *Poller, want: usize) -> bool {
     local seen: usize = 0
-    local limit = sysClockNanos() + 2000000000
+    local limit = sysClockNanos() + 10000000000
     while seen != want && sysClockNanos() < limit {
         local got = Vec<usize>()
         p.wait(&got, 100)
