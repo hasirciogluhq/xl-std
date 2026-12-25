@@ -18,8 +18,8 @@
 1. Fork, branch from `main`, keep the change focused.
 2. Run the tests of what you changed, then the full suites once:
    ```
-   xlc index.xl --check -DfeatureDefaultAllocator=true
-   test/unit/run.sh
+   xl check --std=src src/index.xl
+   xl test --std=src test/unit
    test/e2e/run.sh
    ```
 3. Add or update tests (`test/unit/*.test.xl`, `test/e2e/` and `tests.txt`) and the matching pages in [xlang-docs](https://github.com/hasirciogluhq/xlang-docs).
