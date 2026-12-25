@@ -1,0 +1,185 @@
+// The stdlib in a kernel for x86-64: no OS, so the program supplies pages, entropy, a clock and a console (std/sys/bare) and the
+// allocator, `String` and std/crypto work on them. QEMU loads the image through its PVH note; the boot code is that of the xlc
+// repository, test/e2e/bare/x86_64.xl. run.sh builds it with `--target x86_64-unknown-none` and boots it with
+//   qemu-system-x86_64 -cpu max -m 256 -kernel kernel -display none -serial stdio -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=4
+// The exit code is 33 (16 * 2 + 1) when every check passed.
+from "std/sys" import bareSetPages, bareSetEntropy, bareSetClock, bareSetConsole, sysRandom, sysClockSeconds, sysWriteFile
+from "std/str/string" import String
+from "std/crypto/hash/sha256" import sha256
+from "std/crypto/kex/x25519" import x25519, x25519Base
+from "std/crypto/cipher/aesgcm" import aesGcmSeal, aesGcmOpen
+from "std/crypto/cipher/chacha20poly1305" import aeadSeal, aeadOpen
+from "std/crypto/sig/ecdsa" import ecdsaKeypair, ecdsaSign, ecdsaVerify, ECDSA_P256
+from "std/encoding/hex" import hexEncode
+
+/// @spec https://xenbits.xen.org/docs/unstable/misc/pvh.html
+@packed struct PvhNote {
+    nameSize: u32
+    descSize: u32
+    kind: u32
+    name: [u8; 4]
+    entry: fn() -> void
+}
+
+@section(".note.pvh") const pvhNote: PvhNote = PvhNote { nameSize: 4, descSize: 8, kind: 18, name: [b'X', b'e', b'n', 0], entry: start }
+
+define POOL = 33554432
+
+@align(4096) struct Page { entries: [u64; 512] }
+@align(16) struct Stack { bytes: [u8; 262144] }
+@align(4096) struct Pool { bytes: [u8; POOL] }
+
+global pml4: Page
+global pdpt: Page
+global directory: Page
+global stack: Stack
+global pool: Pool
+global poolUsed: usize = 0
+
+// null, 64-bit code (0x08), data (0x10)
+const gdt: [u64; 3] = [0, 0x00af9a000000ffff, 0x00cf92000000ffff]
+
+declare fn _xl_initAll()
+
+@entry @naked fn start() {
+    __builtin_asm(".code32\ncli\ncld\nmov esp, {0}\nadd esp, 262144", in(sym) stack)
+    // The first entry of the two upper tables, then 512 pages of 2 MiB.
+    __builtin_asm(".code32\nmov eax, {1}\nor eax, 3\nmov [{0}], eax", in(sym) pml4, in(sym) pdpt)
+    __builtin_asm(".code32\nmov eax, {1}\nor eax, 3\nmov [{0}], eax", in(sym) pdpt, in(sym) directory)
+    __builtin_asm(".code32\nmov edi, {0}\nmov eax, 0x83\nmov ecx, 512\n1:\nmov [edi], eax\nadd eax, 0x200000\nadd edi, 8\nsub ecx, 1\njnz 1b",
+                  in(sym) directory)
+    // CR4.PAE and the SSE bits, EFER.LME, then CR0.PG (and CR0.MP).
+    __builtin_asm(".code32\nmov eax, {0}\nmov cr3, eax\nmov eax, cr4\nor eax, 0x620\nmov cr4, eax", in(sym) pml4)
+    __builtin_asm(".code32\nmov ecx, 0xc0000080\nrdmsr\nor eax, 0x100\nwrmsr")
+    __builtin_asm(".code32\nmov eax, cr0\nor eax, 0x80000002\nmov cr0, eax")
+    __builtin_asm(".code32\nsub esp, 8\nmov word ptr [esp], 23\nmov eax, {0}\nmov [esp + 2], eax\nlgdt [esp]", in(sym) gdt)
+    __builtin_asm(".code32\nmov eax, {0}\npush 8\npush eax\nretf", in(sym) start64)
+}
+
+@naked fn start64() {
+    __builtin_asm("mov eax, 16\nmov ds, eax\nmov es, eax\nmov ss, eax\nlea rsp, [rip + {0}]\nadd rsp, 262144\nxor ebp, ebp", in(sym) stack)
+    __builtin_asm("call {0}\n1:\nhlt\njmp 1b", in(sym) kernelMain)
+}
+
+fn outb(port: u16, value: u8) {
+    __builtin_asm("out dx, al", in("rdx") port as u64, in("rax") value as u64)
+}
+
+fn inb(port: u16) -> u8 {
+    local v: u64 = 0
+    __builtin_asm("in al, dx", in("rdx") port as u64, inout("rax") v)
+    return v as u8
+}
+
+fn serial(data: *u8, n: usize) {
+    for i in 0..n {
+        while (inb(0x3fd) & 0x20) == 0 { }
+        outb(0x3f8, data[i])
+    }
+}
+
+/// Ends the machine: QEMU exits with `code * 2 + 1`.
+fn exit(code: u8) {
+    outb(0xf4, code)
+    while true { __builtin_asm("cli\nhlt") }
+}
+
+/// Pages out of a fixed pool that is never given back; `.bss` is zero.
+fn poolMap(size: usize) -> *void {
+    local bytes = (size + 4095) / 4096 * 4096
+    if poolUsed + bytes > POOL { return nil }
+    local p = &pool.bytes[poolUsed]
+    poolUsed += bytes
+    return p as *void
+}
+
+fn poolUnmap(p: *void, size: usize) { }
+
+/// `rdseed rax; setc cl; movzx ecx, cl; ret` in bytes, as the assembler of xlc does not know RDSEED. The page tables above map all
+/// memory as executable.
+/// @spec https://www.felixcloutier.com/x86/rdseed
+const rdseedCode: [u8; 11] = [0x48, 0x0f, 0xc7, 0xf8, 0x0f, 0x92, 0xc1, 0x0f, 0xb6, 0xc9, 0xc3]
+
+/// Random bytes from the CPU, which may run dry for a moment: false when it stays dry.
+fn seed(out: *u8, n: usize) -> bool {
+    for i in 0..n {
+        local v: u64 = 0
+        local ok: u64 = 0
+        for attempt in 0..1000 {
+            __builtin_asm("call {0}", in(sym) rdseedCode, out("rax") v, out("rcx") ok)
+            if ok == 1 { break }
+        }
+        if ok != 1 { return false }
+        out[i] = v as u8
+    }
+    return true
+}
+
+fn now() -> i64 { return 1766620800000000000 }
+
+fn check(what: str, ok: bool) {
+    if ok { return }
+    local line = String("FAIL: ")
+    line.append(what)
+    line.append("\n")
+    sysWriteFile(1, line.ptr, line.length())
+    exit(1)
+}
+
+fn hexOf(p: *u8, n: usize) -> String {
+    local out: [u8; 129] = [0; 129]
+    hexEncode(p, n, &out[0])
+    local text = String()
+    for i in 0..2 * n { text.push(out[i]) }
+    return text
+}
+
+fn kernelMain() {
+    local buf: [u8; 64] = [0; 64]
+    // Nothing is made up for what the program has not given.
+    if sysRandom(&buf[0], 32) || sysClockSeconds() != -1 { exit(2) }
+    bareSetPages(poolMap, poolUnmap)
+    bareSetEntropy(seed)
+    bareSetClock(now)
+    bareSetConsole(serial)
+    _xl_initAll()
+    check("clock", sysClockSeconds() == 1766620800)
+
+    // FIPS 180-4 example "abc"
+    sha256("abc", 3, &buf[0])
+    check("sha256", hexOf(&buf[0], 32).equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+
+    local a: [u8; 32] = [0; 32]
+    local b: [u8; 32] = [0; 32]
+    check("entropy", sysRandom(&a[0], 32) && sysRandom(&b[0], 32) && !hexOf(&a[0], 32).equals(&hexOf(&b[0], 32)))
+    local pa: [u8; 32] = [0; 32]
+    local pb: [u8; 32] = [0; 32]
+    local sa: [u8; 32] = [0; 32]
+    local sb: [u8; 32] = [0; 32]
+    x25519Base(&pa[0], &a[0])
+    x25519Base(&pb[0], &b[0])
+    check("x25519", x25519(&sa[0], &a[0], &pb[0]) && x25519(&sb[0], &b[0], &pa[0]) && hexOf(&sa[0], 32).equals(&hexOf(&sb[0], 32)))
+
+    local key: [u8; 48] = [0; 48]
+    local x: [u8; 48] = [0; 48]
+    local y: [u8; 48] = [0; 48]
+    local r: [u8; 48] = [0; 48]
+    local s: [u8; 48] = [0; 48]
+    check("keypair", ecdsaKeypair(ECDSA_P256, &key[0], &x[0], &y[0]))
+    check("sign", ecdsaSign(ECDSA_P256, &key[0], &buf[0], 32, &a[0], &r[0], &s[0]))
+    check("verify", ecdsaVerify(ECDSA_P256, &x[0], &y[0], &buf[0], 32, &r[0], &s[0]))
+    buf[0] ^= 1
+    check("verify a changed hash", !ecdsaVerify(ECDSA_P256, &x[0], &y[0], &buf[0], 32, &r[0], &s[0]))
+
+    local text: [u8; 64] = [7; 64]
+    local tag: [u8; 16] = [0; 16]
+    aesGcmSeal(&sa[0], 32, &pa[0], &pb[0], 5, &text[0], 64, &text[0], &tag[0])
+    check("aes-gcm", text[0] != 7 && aesGcmOpen(&sa[0], 32, &pa[0], &pb[0], 5, &text[0], 64, &tag[0], &text[0]) && text[63] == 7)
+    aeadSeal(&sa[0], &pa[0], &pb[0], 5, &text[0], 64, &text[0], &tag[0])
+    tag[0] ^= 1
+    check("chacha20-poly1305", !aeadOpen(&sa[0], &pa[0], &pb[0], 5, &text[0], 64, &tag[0], &text[0]))
+
+    local done = String("stdlib without an OS ok\n")
+    sysWriteFile(1, done.ptr, done.length())
+    exit(16)
+}

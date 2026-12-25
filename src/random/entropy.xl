@@ -27,9 +27,12 @@ export fn randomI64() -> i64 {
 }
 
 /// A uniformly random f64 in [0, 1): 53 random bits scaled by 2^-53, so every representable step is equally likely.
+/// Not on a Cortex-M, whose FPU has no f64.
+#if !(os == "none" && arch == "arm")
 export fn randomF64() -> f64 {
     return (randomU64() >> 11) as f64 * (1.0 / 9007199254740992.0)
 }
+#endif
 
 /// A uniformly random integer in [0, bound), without modulo bias: values below 2^64 mod bound are rejected
 /// (classic rejection sampling; Lemire's multiply-shift needs a 128-bit product, which the language lacks).
