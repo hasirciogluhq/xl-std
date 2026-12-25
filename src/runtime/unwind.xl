@@ -66,6 +66,19 @@ fn tryLeave(snap: *usize) {
     mutexUnlock(&tryLock)
 }
 
+/// Forgets every active `try` whose record is on the stack between `low` and `high`. Code that leaves those frames without unwinding
+/// them, by setting the stack pointer back (a crash guard, a coroutine that is thrown away), calls it before their memory is used again.
+export fn forgetTries(low: usize, high: usize) {
+    mutexLock(&tryLock)
+    local link: *usize = &tryHead
+    while *link != 0 {
+        local record = *link
+        local next: *usize = (record + WORD_NEXT * sizeOf(usize)) as *usize
+        if record >= low && record < high { *link = *next } else { link = next }
+    }
+    mutexUnlock(&tryLock)
+}
+
 /// The active `try` hosted by the frame `fp`, or 0.
 fn tryOf(fp: usize) -> usize {
     mutexLock(&tryLock)
