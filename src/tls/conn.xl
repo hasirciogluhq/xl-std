@@ -18,7 +18,7 @@ export define TLS_ERR_SIGNATURE = -6      // CertificateVerify or ServerKeyExcha
 export define TLS_ERR_FINISHED = -7       // Finished MAC mismatch
 export define TLS_ERR_ENTROPY = -8
 export define TLS_ERR_MEMORY = -9
-export define TLS_ERR_RETRY = -10         // HelloRetryRequest (unsupported)
+export define TLS_ERR_RETRY = -10         // a HelloRetryRequest for something the client did not offer
 export define TLS_ERR_UNSUPPORTED = -11   // no cipher suite, group or signature scheme in common
 export define TLS_ERR_CLOCK = -12
 export define TLS_ERR_DNS = -13
@@ -163,7 +163,7 @@ export fn tlsErrorText(code: i32) -> *u8 {
         case TLS_ERR_FINISHED { return "handshake Finished MAC mismatch" }
         case TLS_ERR_ENTROPY { return "no random bytes available" }
         case TLS_ERR_MEMORY { return "out of memory" }
-        case TLS_ERR_RETRY { return "the server asked for another key share (HelloRetryRequest), which the client does not support" }
+        case TLS_ERR_RETRY { return "the server asked for a key share the client does not have (HelloRetryRequest)" }
         case TLS_ERR_UNSUPPORTED { return "no cipher suite, group or signature scheme in common" }
         case TLS_ERR_CLOCK { return "system clock unavailable" }
         case TLS_ERR_DNS { return "host name could not be resolved" }

@@ -11,12 +11,13 @@ from "sign" import schemeAlg, verifySigned, verifyContent13
 from "wire" import get16, get24, ctEq
 
 export fn client13(c: *TlsConn, h: *Hs, ch: *ClientHs) -> i32 {
-    local shared: [u8; 32] = [0; 32]
-    if kexShared(&ch.x, &ch.share[0], ch.shareLen, &shared[0]) == 0 { return TLS_ERR_PROTOCOL }
+    local shared: [u8; 48] = [0; 48]
+    local sharedLen = kexShared(&ch.x, &ch.share[0], ch.shareLen, &shared[0])
+    if sharedLen == 0 { return TLS_ERR_PROTOCOL }
     local th: [u8; 48] = [0; 48]
     local hl = trHash(&h.th, &th[0])
     local k: Schedule13 = Schedule13 { }
-    schedule13(&k, c.hashAlg, &shared[0], 32, &th[0])
+    schedule13(&k, c.hashAlg, &shared[0], sharedLen, &th[0])
     if !sendCcs(c) { return TLS_ERR_IO }                      // before any protected record of ours
     install13(c, &k.sHs[0], false)
     install13(c, &k.cHs[0], true)
