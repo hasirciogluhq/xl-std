@@ -5,6 +5,7 @@
 // message goes to stderr and the process exits with status 134. A program that registers its own `panic`
 // replaces this.
 from "fatal" import fatalPanic
+export { setPanicHook } from "fatal"
 #if os == "windows" && (arch == "x86_64" || arch == "aarch64")
 from "seh" import unwindPanic
 #else

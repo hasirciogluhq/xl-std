@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.10.0](https://github.com/hasirciogluhq/xl-std/compare/v1.9.0...v1.10.0) (2026-12-25)
+
+
+### Features
+
+* **crypto:** ML-KEM-768 and ML-KEM-1024 (FIPS 203) ([f7ad921](https://github.com/hasirciogluhq/xl-std/commit/f7ad92102b69f8aa20988d4ccf331069c498e3ae))
+* **runtime:** `setPanicHook` and `forgetTries`, for crash reporters and guards ([eda756e](https://github.com/hasirciogluhq/xl-std/commit/eda756eb59db00be6a8d7a6c2f2ca385ccd943ea))
+* **sys:** the stdlib works without an OS, on what the program supplies ([0bd8dbc](https://github.com/hasirciogluhq/xl-std/commit/0bd8dbcab4e7e9bdabb976ef93249906084368d8))
+* **thread:** sleepMs suspends the calling thread ([e5c53c4](https://github.com/hasirciogluhq/xl-std/commit/e5c53c4100a3f72fd505add3c4851a9d0b46768d))
+
+
+### Bug Fixes
+
+* **collections:** `Option.take`, `Result.takeOk` and `takeErr` work with payloads that need drop ([cc57df5](https://github.com/hasirciogluhq/xl-std/commit/cc57df5f3ebe1957e0ab36c5c85a7ab9ad266bb7))
+* **collections:** Option.take, Result.takeOk and takeErr work with payloads that need drop ([dd73304](https://github.com/hasirciogluhq/xl-std/commit/dd73304c6cb269d5baefc79dbda7c39735e4a5c8))
+* **crypto:** X25519 takes the same time for every private key ([f0241c6](https://github.com/hasirciogluhq/xl-std/commit/f0241c6da89d5406a0f4d27d32c4710599d751df))
+* **sys:** the poll timeout on Windows counts milliseconds, not timer ticks ([e3f4a67](https://github.com/hasirciogluhq/xl-std/commit/e3f4a67ae76d65c61963f65e00a67fb160426e65))
+* **tls:** the certificate checks of xl-xls 0.1.1 ([a442005](https://github.com/hasirciogluhq/xl-std/commit/a442005ec43600c09d773ea85e55e03ca2474b66))
+
 ## [1.9.0](https://github.com/hasirciogluhq/xl-std/compare/v1.8.0...v1.9.0) (2026-12-25)
 
 

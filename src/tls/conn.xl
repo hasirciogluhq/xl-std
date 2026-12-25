@@ -1,3 +1,4 @@
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
 // std/tls/conn: the connection state shared by the client and the server, the result codes, the protocol versions and
 // the cipher suite table. Only ECDHE key exchange with AEAD ciphers exists, as in rustls:
 //   TLS 1.3 (RFC 8446)  TLS_CHACHA20_POLY1305_SHA256 0x1303, TLS_AES_128_GCM_SHA256 0x1301, TLS_AES_256_GCM_SHA384 0x1302
@@ -5,7 +6,10 @@
 //                       AES_128_GCM_SHA256 (0xC02B / 0xC02F) and AES_256_GCM_SHA384 (0xC02C / 0xC030, RFC 5289)
 // The lists are in preference order: ChaCha20 first (constant-time in software), then AES-128, then AES-256.
 // Registry: https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-parameters-4
-from "../sys" import sysClose, sysMap, sysSetRecvTimeout
+from "../sys" import sysMap
+#if os != "none"
+from "../sys" import sysClose, sysSetRecvTimeout
+#endif
 from "../crypto/hash/digest" import DIGEST_SHA256, DIGEST_SHA384
 
 export define TLS_OK = 0
@@ -123,6 +127,7 @@ export fn connReset(c: *TlsConn) {
     c.out = nil
 }
 
+#if os != "none"
 /// Takes over the connected socket `fd`: sets the receive timeout and maps the two record buffers.
 export fn connOpen(c: *TlsConn, fd: i32) -> i32 {
     c.fd = fd
@@ -134,6 +139,7 @@ export fn connOpen(c: *TlsConn, fd: i32) -> i32 {
     }
     return r
 }
+#endif
 
 /// `connOpen` on a transport, whose timeouts are its own.
 export fn connOpenOver(c: *TlsConn, over: TlsTransport) -> i32 {

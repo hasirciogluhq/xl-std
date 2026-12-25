@@ -15,9 +15,11 @@ src/
 test/
   unit/           `*.test.xl` suites (std/testing), platform independent (no OS access); run.sh builds and runs them
   e2e/            platform-related programs (OS, CPU, network); tests.txt is the table, run.sh and runner.xl run it
-scripts/          tags.sh (STD-TAGS.md) and install-hooks.sh
+scripts/          tags.sh (STD-TAGS.md), tls.sh (the copy of xl-xls in src/tls) and install-hooks.sh
 .github/          CI and release workflows, and the script that installs the compiler
 ```
+
+`src/tls` is a copy of [xl-xls](https://github.com/hasirciogluhq/xl-xls), written by `scripts/tls.sh sync` from the release the script names: change TLS there, not here. CI refuses a copy that differs.
 
 `src/` is the root of the library because `xlang.toml` names it as `[package] root`; a release archive flattens `src/` to the archive root, because the module root is what the compiler is given. Tests, CI files and this README are not part of a release archive.
 
@@ -53,18 +55,18 @@ A `Command` holds the child: `start`, `wait`, `tryWait`, `isRunning`, `terminate
 ## Tests
 
 ```
-xlc src/index.xl --check -DfeatureDefaultAllocator=true      # type-check the whole library (add --target <triple>)
-test/unit/run.sh                                         # unit suites on the host
+xl check --std=src src/index.xl                          # type-check the whole library (add --target <triple>)
+xl test --std=src test/unit                              # unit suites on the host
 test/e2e/run.sh                                          # end-to-end programs: host, Linux containers (Docker), Windows (CrossOver `cxrun`)
                                                          # Linux armv7 and i686 run too when the compiler has those targets
 XLANG_E2E_FILTER='^process$' test/e2e/run.sh             # one program
 ```
 
-Both scripts take the compiler as the first argument (default `$XLC`, then `xlc` on `PATH`). While working, run only the tests of what changed; run the whole suite once at the end.
+`test/e2e/run.sh` takes the compiler as the first argument (default `$XLC`, then `xlc` on `PATH`). While working, run only the tests of what changed; run the whole suite once at the end.
 
 ## CI and releases
 
-`.github/workflows/ci.yml` installs `xlc` with `.github/scripts/install-xlc.sh`: the newest **stable** release of the compiler when it has one, otherwise the newest **pre-release** (`-rc.N`). It then type-checks the library for every supported target and runs the unit and end-to-end suites on Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows. While the compiler repository is private, add the repository secret `XLC_TOKEN` (a token with read access to it).
+`.github/workflows/ci.yml` installs `xl` and `xlc` with the toolchain action of [xlang](https://github.com/hasirciogluhq/xlang): the newest **stable** release when there is one, otherwise the newest **pre-release** (`-rc.N`). It then type-checks the library for every supported target and runs the unit and end-to-end suites on Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows. While the compiler repository is private, add the repository secret `XLC_TOKEN` (a token with read access to it).
 
 Releases are made by [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/) on `main` (`feat(net): ...`, `fix(tls): ...`). It keeps a release pull request open; merging it writes `CHANGELOG.md`, tags the merge commit and starts `.github/workflows/release.yml`, which checks the tag (`vMAJOR.MINOR.PATCH`, a suffix after `-` makes it a pre-release), runs the CI workflow, and attaches `xl-std_<version>.tar.gz` and its checksum to the GitHub release, a draft until then. A tag never moves.
 

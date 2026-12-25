@@ -1,0 +1,46 @@
+// The panic hook is called for a panic no `try` catches, with its message and before that is written, and not for a caught one. A
+// panic in the hook ends the program without another call. The `try` records that `forgetTries` takes out are not found by a later panic.
+from "std" import print, panic, setPanicHook, forgetTries
+
+global calls: i32 = 0
+
+fn report(message: *u8) {
+    calls += 1
+    print("hook\n")
+    try { panic("caught in the hook") } catch { print("still caught\n") }
+    if calls == 1 { panic("in the hook") }
+}
+
+/// Leaves the record of a `try` in the list, as code does that sets the stack pointer back.
+fn leaveTry() {
+    local here: usize = 0
+    try {
+        // Everything up to 4 KiB around this frame: the record is part of it.
+        local at = &here as usize
+        forgetTries(at - 4096, at + 4096)
+#if os == "windows" && (arch == "x86_64" || arch == "aarch64")
+        // The system finds a `try` by its frame, and this one is still there.
+        return
+#endif
+        panic("not for the inner try")
+    } catch { print("wrong: the inner try\n") }
+}
+
+/// Puts 16 KiB of stack between the two `try`.
+fn apart(n: i32) -> i32 {
+    local pad: [u8; 8192] = [n as u8; 8192]
+    if n == 0 { leaveTry() } else { apart(n - 1) }
+    return pad[9] as i32
+}
+
+@entry fn main() -> i32 {
+    setPanicHook(report)
+    try { panic("caught") } catch { }
+    if calls != 0 { return 1 }
+    try {
+        apart(1)
+        panic("not caught by the inner try")
+    } catch { print("outer\n") }
+    if calls != 0 { return 2 }
+    panic("fatal")
+}

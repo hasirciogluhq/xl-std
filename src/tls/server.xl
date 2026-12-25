@@ -1,16 +1,16 @@
-// std/tls/server: `tlsListen`, `tlsAccept` and the ClientHello, after which `server13` or `server12` finishes the
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
+// std/tls/server: the server entry points and the ClientHello, after which `server13` or `server12` finishes the
 // handshake. The server takes the newest version both sides allow (`TlsCredentials.minVersion` / `maxVersion`),
 // the client's first cipher suite it supports (for TLS 1.2 one that matches the key type: ECDSA suites for an EC
 // key, RSA suites for an RSA key), its first group among x25519, P-256 and P-384, and a signature scheme for the key
 // (`pickScheme`). A TLS 1.3 client whose key shares are all for groups the server does not have (X25519MLKEM768)
 // gets a HelloRetryRequest for the first group in its list that the server has. No client certificates, no resumption.
 // A TLS 1.2 ClientHello carrying TLS_FALLBACK_SCSV while TLS 1.3 is allowed is a downgrade (RFC 7507 section 3).
-from "../sys" import sysTcpSocket, sysListen, sysTcpAccept, sysClose, sysMap, sysUnmap
-from "../net/addr" import IpAddr, ipv4
-from "../crypto/x509/x509" import KEY_RSA, KEY_EC_P384
-from "conn" import TlsConn, TLS_OK, TLS_ERR_IO, TLS_ERR_PROTOCOL, TLS_ERR_VERSION, TLS_ERR_MEMORY
+from "../sys" import sysMap, sysUnmap
+from "x509/cert" import KEY_RSA, KEY_EC_P384
+from "conn" import TlsConn, TLS_OK, TLS_ERR_PROTOCOL, TLS_ERR_VERSION, TLS_ERR_MEMORY
 from "conn" import TLS_ERR_UNSUPPORTED, TLS_ERR_FINISHED, TLS_ERR_DOWNGRADE, TLS_1_2, TLS_1_3
-from "conn" import TlsTransport, connReset, connOpen, connOpenOver, setSuite, isSuite13, isSuite12, suiteEcdsa
+from "conn" import TlsTransport, connReset, connOpenOver, setSuite, isSuite13, isSuite12, suiteEcdsa
 from "credentials" import TlsCredentials
 from "keys" import trInit, trUpdate
 from "record" import fail, sendAlert
@@ -19,24 +19,6 @@ from "sign" import pickScheme
 from "server13" import server13, retry13
 from "server12" import server12
 from "wire" import get16, copyBytes, ctEq
-
-/// `tlsListenIp` on a host-order IPv4 address (`0` = every interface).
-export fn tlsListen(ip: u32, port: u16) -> i32 {
-    local a = ipv4(ip)
-    return tlsListenIp(&a, port)
-}
-
-/// Binds a listening TCP socket on `ip:port` (`::` takes IPv6 and IPv4 clients on every interface). Returns the descriptor for
-/// `tlsAccept`, or -1. Close it with `sys.sysClose`.
-export fn tlsListenIp(ip: *IpAddr, port: u16) -> i32 {
-    local fd = sysTcpSocket(ip.v6)
-    if fd < 0 { return -1 }
-    if sysListen(fd, ip, port) < 0 {
-        sysClose(fd)
-        return -1
-    }
-    return fd
-}
 
 /// The first group of a supported_groups list that the server has, or 0.
 fn firstKnown(groups: *u8, len: usize) -> usize {
@@ -240,22 +222,6 @@ fn alertFor(code: i32) -> u8 {
     }
 }
 
-/// Accepts one TCP connection on `listenFd` (from `tlsListen`) and runs the server handshake on it, as `tlsHandshake`.
-export fn tlsAccept(listenFd: i32, cr: *TlsCredentials, c: *TlsConn) -> i32 {
-    connReset(c)
-    local fd = sysTcpAccept(listenFd)
-    return fd < 0 ? TLS_ERR_IO : tlsHandshake(fd, cr, c)
-}
-
-/// Runs the server handshake on the accepted TCP connection `fd`, which belongs to `c` from then on. `c` is initialized
-/// here; on failure it is already closed and a negative TLS_ERR_* is returned. Use `tlsRead` / `tlsWrite` /
-/// `tlsClose` afterwards; `c.version` and `c.suite` tell what was negotiated.
-export fn tlsHandshake(fd: i32, cr: *TlsCredentials, c: *TlsConn) -> i32 {
-    connReset(c)
-    local r = connOpen(c, fd)
-    return r != TLS_OK ? r : serverStart(c, cr)
-}
-
 /// `tlsHandshake` over the open stream `over` instead of a socket. `tlsClose` leaves `over` open. The credentials are only read,
 /// so any number of threads can use the same ones at once.
 /// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
@@ -266,7 +232,7 @@ export fn tlsServerOver(c: *TlsConn, over: TlsTransport, cr: *TlsCredentials) ->
 }
 
 /// The handshake on the opened `c`, which is closed when it fails.
-fn serverStart(c: *TlsConn, cr: *TlsCredentials) -> i32 {
+export fn serverStart(c: *TlsConn, cr: *TlsCredentials) -> i32 {
     local tmp = sysMap(HS_BUF * 2) as *u8
     if tmp == nil {
         c.open = false

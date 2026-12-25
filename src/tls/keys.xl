@@ -1,3 +1,4 @@
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
 // std/tls/keys: the handshake transcript and the key derivations of both versions, for SHA-256 and SHA-384 suites.
 //   TLS 1.3  HKDF (RFC 5869) with HKDF-Expand-Label and Derive-Secret, the key schedule of RFC 8446 section 7.1,
 //            traffic keys (section 7.3) and the Finished MAC (section 4.4.4).

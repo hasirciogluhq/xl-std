@@ -203,6 +203,9 @@ export fn unwindPanic(msg: *u8) {
     RaiseException(CXX, NONCONTINUABLE, 4, &args as *void)
 }
 
+/// Does nothing here: a `try` is found by its frame, so one whose frame was left without unwinding it cannot be found.
+export fn forgetTries(low: usize, high: usize) { }
+
 /// The filter for unhandled exceptions (EXCEPTION_POINTERS: the record, the context). A panic ends the process here; any other
 /// exception goes to the filter that was there before.
 export(c) fn xlUnhandled(pointers: **Record) -> i32 {

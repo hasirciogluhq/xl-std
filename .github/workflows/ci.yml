@@ -1,7 +1,7 @@
 name: ci
 
-# Tests the standard library against the xlang compiler `xlc`: the newest stable release of the compiler when it has one, otherwise
-# its newest pre-release (see .github/scripts/install-xlc.sh). Also called by the release workflow before a release is published.
+# Tests the standard library with the newest released `xl` and `xlc`: the newest stable release when there is one, otherwise the
+# newest pre-release (.github/actions/toolchain). Also called by the release workflow before a release is published.
 #
 # Reading the compiler repository needs a token while that repository is private: add the secret XLC_TOKEN (contents: read on
 # hasirciogluhq/xlc). Without it the workflow's own token is used, which works once the compiler repository is public.
@@ -31,10 +31,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  XLC_VERSION: ${{ inputs.xlc_version }}
-  GH_TOKEN: ${{ secrets.XLC_TOKEN || github.token }}
-
 jobs:
   # The comment tags follow the rules of STD-TAGS.md, and the collected view is the one the
   # source produces. Runs on one host: it is a text scan, not a compile.
@@ -49,6 +45,8 @@ jobs:
         run: |
           ./scripts/tags.sh sync
           git diff --exit-code -- STD-TAGS.md
+      - name: src/tls is the released xl-xls
+        run: ./scripts/tls.sh check
 
   # The whole stdlib must type-check for every target it supports, whatever the host is.
   check:
@@ -65,9 +63,12 @@ jobs:
           - x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
-      - run: .github/scripts/install-xlc.sh
-      - name: xlc --check src/index.xl
-        run: xlc src/index.xl --check -DfeatureDefaultAllocator=true --target ${{ matrix.target }}
+      - uses: ./.github/actions/toolchain
+        with:
+          xlc-version: ${{ inputs.xlc_version }}
+          token: ${{ secrets.XLC_TOKEN || github.token }}
+      - name: xl check src/index.xl
+        run: xl check --std=src --target ${{ matrix.target }} src/index.xl
 
   # The areas a program without an OS uses (src/sys/bare.xl) must type-check for a kernel and a microcontroller. test/e2e/run.sh boots
   # a kernel on x86-64.
@@ -76,7 +77,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: .github/scripts/install-xlc.sh
+      - uses: ./.github/actions/toolchain
+        with:
+          xlc-version: ${{ inputs.xlc_version }}
+          token: ${{ secrets.XLC_TOKEN || github.token }}
+      # xlc itself: `xl` imports the whole stdlib into every program, and most of it needs an OS.
       - name: xlc --check src/crypto/index.xl
         run: |
           for target in x86_64-unknown-none aarch64-unknown-none thumbv7em-none-eabihf; do
@@ -96,7 +101,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # xlc links every executable itself, for every CPU: the runners need no linker.
-      - run: .github/scripts/install-xlc.sh
+      - uses: ./.github/actions/toolchain
+        with:
+          xlc-version: ${{ inputs.xlc_version }}
+          token: ${{ secrets.XLC_TOKEN || github.token }}
       - name: Emulation for the foreign-architecture container legs
         if: runner.os == 'Linux'
         uses: docker/setup-qemu-action@v3
@@ -104,7 +112,7 @@ jobs:
         if: runner.arch == 'X64'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
       - name: Unit suites
-        run: test/unit/run.sh
+        run: xl test --std=src test/unit
       - name: End-to-end programs
         run: test/e2e/run.sh
 
@@ -118,15 +126,20 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - run: .github/scripts/install-xlc.sh
+      - uses: ./.github/actions/toolchain
+        with:
+          xlc-version: ${{ inputs.xlc_version }}
+          token: ${{ secrets.XLC_TOKEN || github.token }}
+      - name: Unit suites
+        run: xl test --std=src test/unit
       - name: Process test
         run: |
-          xlc test/e2e/process.xl -M std="$PWD/src" --import std -DfeatureDefaultAllocator=true -o process.exe
+          xl build --std=src test/e2e/process.xl -o process.exe
           ./process.exe
       - name: Thread, IPv6, poller, TLS and HTTP server tests
         run: |
           for t in threads ipv6 poller tlsover httpconcurrent; do
-            xlc test/e2e/$t.xl -M std="$PWD/src" --import std -DfeatureDefaultAllocator=true -o $t.exe
+            xl build --std=src test/e2e/$t.xl -o $t.exe
             ./$t.exe
           done
       - name: Panics, and C++ exceptions both ways

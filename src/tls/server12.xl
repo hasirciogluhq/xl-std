@@ -1,3 +1,4 @@
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
 // std/tls/server12: the TLS 1.2 server after the ClientHello, ECDHE only (RFC 5246 section 7.3, RFC 8422):
 //   server   ServerHello, Certificate, ServerKeyExchange (named curve + point, signed), ServerHelloDone
 //   client   ClientKeyExchange, ChangeCipherSpec, Finished

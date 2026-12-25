@@ -52,6 +52,7 @@ tests=(
   "archive|0|archive ok|0|0"
   "argv|0|argv ok|0|1"
   "panics|134|before|0|1"
+  "panichook|134|outer|0|1"
   "vecpanic|134|before|0|1"
   "threads|0|40000|1|1"
   "ipv6|0|ipv6 |1|1"

@@ -1,3 +1,4 @@
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
 // std/tls/names: the names of TLS protocol versions (RFC 8446 section 4.2.1 for 1.3; RFC 5246 appendix A.5 and RFC 6101
 // for the legacy values) and of cipher suites (IANA "TLS Cipher Suites" registry, https://www.iana.org/assignments/tls-parameters/).
 // Values are the two-byte codes on the wire. Unknown codes give "unknown" (the registry has more entries than this table).

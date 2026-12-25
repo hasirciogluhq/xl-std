@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (86)
+### @contract (87)
 
 ```
 ./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
@@ -222,7 +222,8 @@ which keeps the view in the same commit as the tag it came from.
 ./net/addr.xl:16:/// @contract an IPv4 address is held in its IPv4-mapped form `::ffff:a.b.c.d` (RFC 4291 section 2.5.5.2) with `v6` false, so
 ./net/addr.xl:17:/// @contract `bytes` alone orders and compares both versions; `zone` is 0 unless the address is a scoped IPv6 one.
 ./net/addr.xl:34:/// @contract `raw` holds at least `at + 16` bytes.
-./runtime/fatal.xl:6:/// @contract Nothing else runs: no `defer`, no drop, no `@fini`.
+./runtime/fatal.xl:9:/// @contract the program is about to end, with locks held anywhere: the hook must not wait for one. A panic in it is fatal at once.
+./runtime/fatal.xl:15:/// @contract Nothing else of the program runs: no `defer`, no drop, no `@fini`.
 ./str/dec.xl:21:/// @contract `digits` has no leading zero and no trailing zero, and `point` places them so that the value is
 ./str/dec.xl:22:/// @contract `0.<digits> * 10^point`; a zero value has no digits and a zero point.
 ./str/diff.xl:20:/// @contract `oldLine` counts the old lines before this step and `newLine` the new ones, from 0; so they index the
@@ -250,8 +251,8 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/sock.xl:552:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
 ./sys/sock.xl:553:/// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
-./tls/client.xl:271:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
-./tls/server.xl:261:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
+./tls/client.xl:258:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
+./tls/server.xl:227:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
 ```
 
 ### @ownership (99)
@@ -355,7 +356,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:83:/// @ownership the iterator borrows the bytes of `s`; `s` must outlive the loop and must not change while it runs.
 ./str/unicode.xl:101:/// @ownership `s` is borrowed for the loop; the iterator never outlives it.
 ./str/unicode.xl:110:/// @ownership `s` is borrowed and grows by at most four bytes.
-./tls/conn.xl:39:/// @ownership the connection borrows the transport until `tlsClose`, which does not close it.
+./tls/conn.xl:43:/// @ownership the connection borrows the transport until `tlsClose`, which does not close it.
 ```
 
 ### @errno (2)
@@ -640,5 +641,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 437 tag lines.
+Total: 438 tag lines.
 <!-- END COLLECTED TAGS -->
