@@ -1,5 +1,5 @@
 // Threads + mutex + condition variable on raw syscalls.
-from "std" import print, assert, Mutex, mutexLock, mutexUnlock, threadStart, threadJoin, Thread, free
+from "std" import print, assert, Mutex, mutexLock, mutexUnlock, threadStart, threadJoin, Thread, free, sleepMs, sysClockNanos
 
 global counter: i64 = 0
 global atomicCounter: u32 = 0
@@ -29,5 +29,9 @@ fn worker(arg: *void) {
     print("\n")
     assert!(counter == 40000)
     assert!(atomicCounter == 40000)
+    // the clock below is the wall clock, so this only looks for a sleep that returns at once
+    local start = sysClockNanos()
+    sleepMs(30)
+    assert!(sysClockNanos() - start > 20000000)
     return 0
 }
