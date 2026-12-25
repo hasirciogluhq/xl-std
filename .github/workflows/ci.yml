@@ -49,6 +49,8 @@ jobs:
         run: |
           ./scripts/tags.sh sync
           git diff --exit-code -- STD-TAGS.md
+      - name: src/tls is the released xl-xls
+        run: ./scripts/tls.sh check
 
   # The whole stdlib must type-check for every target it supports, whatever the host is.
   check:

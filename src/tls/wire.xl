@@ -1,7 +1,10 @@
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
 // std/tls/wire: byte helpers shared by the TLS files: big-endian writers into a caller buffer with a running length,
-// big-endian readers, a constant-time compare, and full socket reads and writes. Internal to std/tls.
+// big-endian readers, a constant-time compare, and full socket reads and writes. Internal.
 // The integer layout is the TLS presentation language (RFC 8446 section 3, https://www.rfc-editor.org/rfc/rfc8446).
+#if os != "none"
 from "../sys" import sysRead, sysWrite
+#endif
 
 export fn emit(b: *u8, n: *usize, v: u8) {
     b[*n] = v
@@ -54,6 +57,7 @@ export fn ctEq(a: *u8, b: *u8, n: usize) -> bool {
     return diff == 0
 }
 
+#if os != "none"
 export fn writeAll(fd: i32, data: *u8, n: usize) -> bool {
     local done: usize = 0
     while done < n {
@@ -73,3 +77,4 @@ export fn readFull(fd: i32, buf: *u8, n: usize) -> bool {
     }
     return true
 }
+#endif

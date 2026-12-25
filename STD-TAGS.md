@@ -249,8 +249,8 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/sock.xl:552:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
 ./sys/sock.xl:553:/// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
-./tls/client.xl:271:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
-./tls/server.xl:261:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
+./tls/client.xl:258:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
+./tls/server.xl:227:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
 ```
 
 ### @ownership (99)
@@ -354,7 +354,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:83:/// @ownership the iterator borrows the bytes of `s`; `s` must outlive the loop and must not change while it runs.
 ./str/unicode.xl:101:/// @ownership `s` is borrowed for the loop; the iterator never outlives it.
 ./str/unicode.xl:110:/// @ownership `s` is borrowed and grows by at most four bytes.
-./tls/conn.xl:39:/// @ownership the connection borrows the transport until `tlsClose`, which does not close it.
+./tls/conn.xl:43:/// @ownership the connection borrows the transport until `tlsClose`, which does not close it.
 ```
 
 ### @errno (2)

@@ -1,3 +1,4 @@
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
 // std/tls/server13: the TLS 1.3 server after the ClientHello (RFC 8446 section 2, full handshake without PSK):
 // [HelloRetryRequest and the second ClientHello,] ServerHello, the compatibility ChangeCipherSpec, EncryptedExtensions, Certificate, CertificateVerify and
 // Finished; then the client Finished. Application keys for writing switch after our Finished, for reading after the
