@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.11.0](https://github.com/hasirciogluhq/xl-std/compare/v1.10.0...v1.11.0) (2026-12-25)
+
+
+### Features
+
+* **runtime:** panics and try run on Windows exception handling, and cross C++ ([dc7f8cb](https://github.com/hasirciogluhq/xl-std/commit/dc7f8cb1bd487f504664b5395ad319b7ce72e625))
+
+
+### Bug Fixes
+
+* **sys:** each Linux thread has its own thread-local variables ([2ea003c](https://github.com/hasirciogluhq/xl-std/commit/2ea003ca66f164db9e975dc2d7b73cbd44570121))
+
 ## [1.10.0](https://github.com/hasirciogluhq/xl-std/compare/v1.9.0...v1.10.0) (2026-12-25)
 
 
