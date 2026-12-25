@@ -15,9 +15,11 @@ src/
 test/
   unit/           `*.test.xl` suites (std/testing), platform independent (no OS access); run.sh builds and runs them
   e2e/            platform-related programs (OS, CPU, network); tests.txt is the table, run.sh and runner.xl run it
-scripts/          tags.sh (STD-TAGS.md) and install-hooks.sh
+scripts/          tags.sh (STD-TAGS.md), tls.sh (the copy of xl-xls in src/tls) and install-hooks.sh
 .github/          CI and release workflows, and the script that installs the compiler
 ```
+
+`src/tls` is a copy of [xl-xls](https://github.com/hasirciogluhq/xl-xls), written by `scripts/tls.sh sync` from the release the script names: change TLS there, not here. CI refuses a copy that differs.
 
 `src/` is the root of the library because `xlang.toml` names it as `[package] root`; a release archive flattens `src/` to the archive root, because the module root is what the compiler is given. Tests, CI files and this README are not part of a release archive.
 

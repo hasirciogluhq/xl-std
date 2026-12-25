@@ -1,3 +1,4 @@
+// Copied from xl-xls by scripts/tls.sh: change it there, not here.
 // std/tls/client: the client entry points, the ClientHello and the ServerHello, after which `client13` or
 // `client12` finishes the handshake. One ClientHello offers both versions (RFC 8446 section 4.1.2 and
 // appendix D): TLS 1.3 through supported_versions and an x25519 key_share, TLS 1.2 through legacy_version 0x0303,
@@ -6,14 +7,12 @@
 // random (RFC 8446 section 4.1.3). A server that wants another group than x25519 says so in a HelloRetryRequest, and the
 // ClientHello is sent again with a share of that group (section 4.1.4).
 from "../sys" import sysMap, sysUnmap, sysRandom
-from "../net/addr" import IpAddr, ipv4, parseIp
-from "../net/dns" import dnsResolve, connectAny
+from "../net/addr" import parseIp
 from "../str/str" import fromC
 from "../str/string" import String
-from "../collections/vec" import Vec
 from "conn" import TlsConn, TLS_OK, TLS_ERR_IO, TLS_ERR_PROTOCOL, TLS_ERR_VERSION, TLS_ERR_ENTROPY, TLS_ERR_MEMORY
-from "conn" import TLS_ERR_RETRY, TLS_ERR_UNSUPPORTED, TLS_ERR_DNS, TLS_ERR_DOWNGRADE, TLS_1_2, TLS_1_3
-from "conn" import TlsTransport, connReset, connOpen, connOpenOver, setSuite, suites13, suites12, isSuite13, isSuite12
+from "conn" import TLS_ERR_RETRY, TLS_ERR_UNSUPPORTED, TLS_ERR_DOWNGRADE, TLS_1_2, TLS_1_3
+from "conn" import TlsTransport, connReset, connOpenOver, setSuite, suites13, suites12, isSuite13, isSuite12
 from "keys" import trInit, trUpdate, trHash
 from "record" import fail
 from "handshake" import Hs, ClientHs, HS_BUF, GROUP_X25519, GROUP_P256, GROUP_P384, HRR_RANDOM, nextHs, sendHs, kexNew
@@ -253,18 +252,6 @@ fn clientHandshake(c: *TlsConn, h: *Hs, ch: *ClientHs, hostLen: usize, min: u16,
     return c.version == TLS_1_3 ? client13(c, h, ch) : client12(c, h, ch)
 }
 
-/// Connects to the first of `addrs` that accepts on `port` and runs the handshake, verifying the certificate for `host` (the server
-/// name, also sent as SNI unless it is an IP literal), with a protocol version between `min` and `max` (TLS_1_2 or TLS_1_3).
-/// `c.version` and `c.suite` tell what was negotiated. `c` is initialized here; `tlsClose` is safe whether or not this succeeded.
-export fn tlsConnectAddrs(c: *TlsConn, addrs: *Vec<IpAddr>, port: u16, host: *u8, min: u16, max: u16) -> i32 {
-    connReset(c)
-    if min < TLS_1_2 || max > TLS_1_3 || min > max { return TLS_ERR_VERSION }
-    local fd = connectAny(addrs, port)
-    if fd < 0 { return TLS_ERR_IO }
-    local r = connOpen(c, fd)
-    return r != TLS_OK ? r : clientStart(c, host, min, max)
-}
-
 /// Runs the client handshake over the open stream `over`, for a protocol that switches to TLS on a connection it already uses
 /// (STARTTLS, PostgreSQL's SSLRequest) and for streams that are not a socket of this thread. The checks are those of
 /// `tlsConnectAddrs`, and so are `tlsRead`, `tlsWrite` and `tlsClose` afterwards, except that `tlsClose` leaves `over` open.
@@ -277,7 +264,7 @@ export fn tlsClientOver(c: *TlsConn, over: TlsTransport, host: *u8, min: u16, ma
 }
 
 /// The handshake on the opened `c`, which is closed when it fails.
-fn clientStart(c: *TlsConn, host: *u8, min: u16, max: u16) -> i32 {
+export fn clientStart(c: *TlsConn, host: *u8, min: u16, max: u16) -> i32 {
     local hostLen: usize = 0
     while host[hostLen] != 0 { hostLen++ }
     if hostLen == 0 || hostLen > 253 { return fail(c, TLS_ERR_PROTOCOL) }
@@ -292,26 +279,4 @@ fn clientStart(c: *TlsConn, host: *u8, min: u16, max: u16) -> i32 {
     local r = clientHandshake(c, &hs, &ch, hostLen, min, max)
     sysUnmap(hs.buf as *void, HS_BUF)
     return r != TLS_OK ? fail(c, r) : TLS_OK
-}
-
-/// `tlsConnectAddrs` to one host-order IPv4 address.
-export fn tlsConnectVersions(c: *TlsConn, ip: u32, port: u16, host: *u8, min: u16, max: u16) -> i32 {
-    local addrs = Vec<IpAddr>()
-    addrs.push(ipv4(ip))
-    return tlsConnectAddrs(c, &addrs, port, host, min, max)
-}
-
-/// `tlsConnectVersions` with TLS 1.2 and TLS 1.3 allowed (1.3 preferred).
-export fn tlsConnect(c: *TlsConn, ip: u32, port: u16, host: *u8) -> i32 {
-    return tlsConnectVersions(c, ip, port, host, TLS_1_2, TLS_1_3)
-}
-
-/// Resolves `host` (a name, or an IPv4 or IPv6 literal without brackets) with `std/net/dns` and connects to the first of its
-/// addresses that accepts, with TLS 1.2 and TLS 1.3 allowed.
-export fn tlsConnectHost(c: *TlsConn, host: *u8, port: u16) -> i32 {
-    connReset(c)
-    local name = String(fromC(host))
-    local addrs = dnsResolve(&name)
-    if addrs.isEmpty() { return TLS_ERR_DNS }
-    return tlsConnectAddrs(c, &addrs, port, host, TLS_1_2, TLS_1_3)
 }
