@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/hasirciogluhq/xl-std/compare/v2.0.0...v2.1.0) (2026-12-26)
+
+
+### Features
+
+* **sys:** add a monotonic clock and read Linux clocks through the vDSO ([1318e59](https://github.com/hasirciogluhq/xl-std/commit/1318e594bb25932f8f8c0b5975269f198862f0ca))
+
 ## [2.0.0](https://github.com/hasirciogluhq/xl-std/compare/v1.14.0...v2.0.0) (2026-12-26)
 
 
