@@ -198,6 +198,42 @@ fn stepByStep(t: *T) {
     expectFalse(t, d.receive() && d.advance())
 }
 
+/// The first line of the answer to `input` when a body may have `maxBody` bytes.
+fn limited(input: str, maxBody: usize) -> String {
+    local e = app()
+    local s = Script(input, 7)
+    local c = Connection(&s, fn(r: *void, c: *Context) { (r as *Engine).Serve(c) }, &e as *void)
+    c.maxBody = maxBody
+    while c.receive() && c.advance() { }
+    return s.output.slice(0, 12)
+}
+
+fn bodyLimit(t: *T) {
+    local plain = "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello"
+    expectEqStr(t, limited(plain, 5).asStr(), "HTTP/1.1 200")
+    expectEqStr(t, limited(plain, 4).asStr(), "HTTP/1.1 413")
+    expectEqStr(t, limited("GET /hello HTTP/1.1\r\nHost: x\r\n\r\n", 0).asStr(), "HTTP/1.1 200")
+    local chunks = "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"
+    expectEqStr(t, limited(chunks, 5).asStr(), "HTTP/1.1 200")
+    expectEqStr(t, limited(chunks, 4).asStr(), "HTTP/1.1 413")
+    // a chunk extension that never ends counts as well
+    local padded = String("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1;x=")
+    padded.append(String(200, b'a'))
+    expectEqStr(t, limited(padded.asStr(), 5).asStr(), "HTTP/1.1 413")
+
+    // the default is 1 MiB, and a server may allow more
+    local large = String("POST /size HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n")
+    large.append(String(1048577, b'a'))
+    expectTrue(t, talk(large.asStr(), 65536).startsWith("HTTP/1.1 413"))
+    local e = app()
+    e.POST("/size", fn(c: *Context) { c.String(200, c.Body().len == 1048577 ? "whole" : "cut") })
+    local s = Script(large.asStr(), 65536)
+    local c = Connection(&s, fn(r: *void, c: *Context) { (r as *Engine).Serve(c) }, &e as *void)
+    c.maxBody = 2097152
+    while c.receive() && c.advance() { }
+    expectTrue(t, s.output.endsWith("\r\n\r\nwhole"))
+}
+
 @entry fn main() -> i32 {
     local s: Suite = Suite { }
     suiteInit(&s)
@@ -209,5 +245,6 @@ fn stepByStep(t: *T) {
     test(&s, "request parts", requestParts)
     test(&s, "100-continue", continues)
     test(&s, "step by step", stepByStep)
+    test(&s, "body limit", bodyLimit)
     return suiteRun(&s)
 }
