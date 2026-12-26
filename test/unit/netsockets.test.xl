@@ -1,0 +1,56 @@
+// std/net: the parts of the sockets that need no OS: `SocketAddr`, the texts of `NetError`, the listener defaults, and the address
+// forms that are refused because other parsers read them as another host (CVE-2021-29922, RFC 6943 section 3.1.1). The sockets
+// themselves are tested by test/e2e/netsockets.xl.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEqStr, expectTrue, expectFalse, expectEq
+from "std" import String, SocketAddr, NetError, ListenOptions, ipv4, ipv6Loopback, parseIp, format
+
+fn socketAddrText(t: *T) {
+    local four = SocketAddr.of(ipv4(2130706433), 80).toString()
+    expectEqStr(t, four.asStr(), "127.0.0.1:80")
+    local six = SocketAddr.of(ipv6Loopback(), 65535).toString()
+    expectEqStr(t, six.asStr(), "[::1]:65535")
+    local shown = SocketAddr.of(ipv4(0), 0)
+    local text = format("{}", &shown)
+    expectEqStr(t, text.asStr(), "0.0.0.0:0")
+}
+
+fn socketAddrEquality(t: *T) {
+    local a = SocketAddr.of(ipv4(2130706433), 80)
+    expectTrue(t, a == SocketAddr.of(ipv4(2130706433), 80))
+    expectFalse(t, a == SocketAddr.of(ipv4(2130706433), 81))
+    expectFalse(t, a == SocketAddr.of(ipv6Loopback(), 80))
+}
+
+fn errorText(t: *T) {
+    local refused = NetError.ConnectionRefused
+    local a = refused.toString()
+    expectEqStr(t, a.asStr(), "connection refused")
+    local other = NetError.Other(12345)
+    local b = format("{}", &other)
+    expectEqStr(t, b.asStr(), "OS error 12345")
+}
+
+fn listenerDefaults(t: *T) {
+    local options = ListenOptions.defaults()
+    expectEq(t, options.backlog as i64, 128)
+    expectTrue(t, options.reuseAddress)
+    expectFalse(t, options.v6Only)
+}
+
+fn ambiguousAddresses(t: *T) {
+    for bad in ["0177.0.0.1", "127.000.000.001", "127.1", "127.0.1", "2130706433", "0x7f.0.0.1", "0x7f000001", "::ffff:0177.0.0.1"] {
+        local text = String(*bad)
+        expectTrue(t, parseIp(&text).isNone())
+    }
+}
+
+@entry fn main() -> i32 {
+    local s = Suite {}
+    suiteInit(&s)
+    test(&s, "socket address text", socketAddrText)
+    test(&s, "socket address equality", socketAddrEquality)
+    test(&s, "error text", errorText)
+    test(&s, "listener defaults", listenerDefaults)
+    test(&s, "ambiguous addresses are refused", ambiguousAddresses)
+    return suiteRun(&s)
+}

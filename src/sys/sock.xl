@@ -26,6 +26,7 @@ define IPPROTO_IPV6 = 41            // the level of the IPv6 options (https://ma
 define IPPROTO_TCP = 6              // the level of the TCP options (https://man7.org/linux/man-pages/man7/tcp.7.html)
 define TCP_NODELAY = 1              // the same number on all three (https://learn.microsoft.com/en-us/windows/win32/winsock/ipproto-tcp-socket-options)
 define ADDR_MAX = 28               // sizeof(struct sockaddr_in6), the larger of the two address structures
+define IPPROTO_IP = 0              // the level of the IPv4 options (https://man7.org/linux/man-pages/man7/ip.7.html)
 
 #if os == "linux"
 // Linux x86-64 and aarch64 numbers: https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl
@@ -46,6 +47,8 @@ define SYS_RECVFROM = 45
 define SYS_SHUTDOWN = 48
 define SYS_FCNTL = 72
 define SYS_RT_SIGACTION = 13
+define SYS_ACCEPT4 = 288
+define SYS_RECVMSG = 47
 #elif arch == "aarch64"
 define SYS_SOCKET = 198
 define SYS_CONNECT = 203
@@ -61,6 +64,8 @@ define SYS_RECVFROM = 207
 define SYS_SHUTDOWN = 210
 define SYS_FCNTL = 25
 define SYS_RT_SIGACTION = 134
+define SYS_ACCEPT4 = 242
+define SYS_RECVMSG = 212
 #elif arch == "arm"
 define SYS_SOCKET = 281
 define SYS_CONNECT = 283
@@ -76,6 +81,8 @@ define SYS_RECVFROM = 292
 define SYS_SHUTDOWN = 293
 define SYS_FCNTL = 221              // fcntl64
 define SYS_RT_SIGACTION = 174
+define SYS_ACCEPT4 = 366
+define SYS_RECVMSG = 297
 #elif arch == "x86"
 // i386 has the direct socket calls since Linux 4.3 (before, only socketcall); there is no plain accept, so accept4 with
 // flags 0 stands in for it.
@@ -93,9 +100,26 @@ define SYS_FCNTL = 221              // fcntl64
 define SYS_GETSOCKNAME = 367
 define SYS_GETPEERNAME = 368
 define SYS_RT_SIGACTION = 174
+define SYS_ACCEPT4 = 364
+define SYS_RECVMSG = 372
 #endif
 define AF_INET6 = 10                // include/linux/socket.h
 define IPV6_V6ONLY = 26             // include/uapi/linux/in6.h
+// close-on-exec at creation (include/uapi/linux/net.h), the options and the multicast requests of std/net
+// (include/uapi/asm-generic/socket.h, include/uapi/linux/in.h and in6.h) and MSG_TRUNC (include/linux/socket.h)
+define SOCK_CLOEXEC = 0x80000
+define SO_BROADCAST = 6
+define SO_KEEPALIVE = 9
+define IP_ADD_MEMBERSHIP = 35
+define IP_DROP_MEMBERSHIP = 36
+define IPV6_JOIN_GROUP = 20
+define IPV6_LEAVE_GROUP = 21
+define IP_MULTICAST_IF = 32
+define IPV6_MULTICAST_IF = 17
+define MSG_TRUNC = 0x20
+
+/// struct msghdr (include/linux/socket.h); `repr(c)` pads it right on 32 and 64 bits.
+@repr(c) struct MsgHdr { name: usize, nameLen: u32, iov: usize, iovLen: usize, control: usize, controlLen: usize, flags: i32 }
 // SOL_SOCKET and the SO_* options (https://man7.org/linux/man-pages/man7/socket.7.html)
 define SOL_SOCKET = 1
 define SO_REUSEADDR = 2
@@ -141,6 +165,21 @@ define SO_RCVTIMEO = 4102
 define SO_NOSIGPIPE = 4130          // per-socket SIGPIPE suppression (BSD-derived)
 define AF_INET6 = 30                // same header
 define IPV6_V6ONLY = 27             // https://github.com/apple-oss-distributions/xnu/blob/main/bsd/netinet6/in6.h
+// bsd/sys/socket.h, bsd/netinet/in.h, bsd/netinet6/in6.h
+define SYS_RECVMSG = 27
+define SO_BROADCAST = 32
+define SO_KEEPALIVE = 8
+define SO_SNDBUF = 4097
+define IP_ADD_MEMBERSHIP = 12
+define IP_DROP_MEMBERSHIP = 13
+define IPV6_JOIN_GROUP = 12
+define IPV6_LEAVE_GROUP = 13
+define IP_MULTICAST_IF = 9
+define IPV6_MULTICAST_IF = 9
+define MSG_TRUNC = 0x10
+
+/// struct msghdr (bsd/sys/socket.h).
+@repr(c) struct MsgHdr { name: usize, nameLen: u32, iov: usize, iovLen: i32, control: usize, controlLen: u32, flags: i32 }
 #elif os == "windows"
 // A socket fd is the SOCKET value with bit 30 set, so `sysRead`/`sysWrite`/`sysClose` tell it from a file handle.
 // Bit 30 is outside the 32-bit range of kernel handles' low bits used in practice, so the tag is unambiguous here.
@@ -177,6 +216,25 @@ define IPV6_V6ONLY = 27             // https://learn.microsoft.com/en-us/windows
 @library("ws2_32") declare fn shutdown(s: u64, how: i32) -> i32
 @library("ws2_32") declare fn WSAGetLastError() -> i32
 @library("kernel32") declare fn SetNamedPipeHandleState(h: i64, mode: *u32, maxCount: *u32, timeout: *u32) -> i32
+@library("ws2_32") declare fn WSASocketW(af: i32, kind: i32, proto: i32, info: *u8, group: u32, flags: u32) -> u64
+@library("kernel32") declare fn SetHandleInformation(h: i64, mask: u32, flags: u32) -> i32
+@library("kernel32") declare fn GetHandleInformation(h: i64, flags: *u32) -> i32
+// https://learn.microsoft.com/en-us/windows/win32/winsock/sol-socket-socket-options, ipproto-ip-socket-options and
+// ipproto-ipv6-socket-options; the WSASocketW flags of
+// https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasocketw
+define SO_REUSEADDR = 4             // only read and set on request: std never uses it on Windows, see `sysClaimAddress`
+define SO_BROADCAST = 32
+define SO_KEEPALIVE = 8
+define SO_SNDBUF = 4097
+define SO_EXCLUSIVEADDRUSE = -5
+define IP_ADD_MEMBERSHIP = 12
+define IP_DROP_MEMBERSHIP = 13
+define IPV6_JOIN_GROUP = 12
+define IPV6_LEAVE_GROUP = 13
+define IP_MULTICAST_IF = 9
+define IPV6_MULTICAST_IF = 9
+define WSA_FLAGS = 0x81            // WSA_FLAG_OVERLAPPED (what `socket` sets) | WSA_FLAG_NO_HANDLE_INHERIT
+define WSAEMSGSIZE = 10040
 global wsaReady: bool
 #endif
 
@@ -447,34 +505,36 @@ export fn sysTcpListen(fd: i32, ip: u32, port: u16) -> i32 {
 fn setOption(fd: i32, level: i32, name: i32, value: i32) -> i32 {
     local v: i32 = value
 #if os == "windows"
-    return setsockopt(socketOf(fd), level, name, &v as *u8, 4)
+    return setsockopt(socketOf(fd), level, name, &v as *u8, 4) != 0 ? sockError() : 0
 #else
     return syscall(SYS_SETSOCKOPT, fd, level, name, &v, 4) as i32
 #endif
 }
 
-/// The address the socket is bound to; returns its port, or a negative value on failure.
+/// The address the socket is bound to; returns its port, or a negative error on failure.
 /// Spec: https://man7.org/linux/man-pages/man2/getsockname.2.html
 export fn sysLocalAddr(fd: i32, ip: *IpAddr) -> i32 {
     local addr: [u8; ADDR_MAX] = [0; ADDR_MAX]
     local n: i32 = ADDR_MAX
 #if os == "windows"
-    if getsockname(socketOf(fd), &addr[0], &n) != 0 { return -1 }
+    if getsockname(socketOf(fd), &addr[0], &n) != 0 { return sockError() }
 #else
-    if syscall(SYS_GETSOCKNAME, fd, &addr[0], &n) < 0 { return -1 }
+    local r: i64 = syscall(SYS_GETSOCKNAME, fd, &addr[0], &n)
+    if r < 0 { return r as i32 }
 #endif
     return readAddr(&addr[0], ip)
 }
 
-/// The address of the connected peer; returns its port, or a negative value on failure.
+/// The address of the connected peer; returns its port, or a negative error on failure.
 /// Spec: https://man7.org/linux/man-pages/man2/getpeername.2.html
 export fn sysPeerAddr(fd: i32, ip: *IpAddr) -> i32 {
     local addr: [u8; ADDR_MAX] = [0; ADDR_MAX]
     local n: i32 = ADDR_MAX
 #if os == "windows"
-    if getpeername(socketOf(fd), &addr[0], &n) != 0 { return -1 }
+    if getpeername(socketOf(fd), &addr[0], &n) != 0 { return sockError() }
 #else
-    if syscall(SYS_GETPEERNAME, fd, &addr[0], &n) < 0 { return -1 }
+    local r: i64 = syscall(SYS_GETPEERNAME, fd, &addr[0], &n)
+    if r < 0 { return r as i32 }
 #endif
     return readAddr(&addr[0], ip)
 }
@@ -538,10 +598,16 @@ export fn sysSocketError(fd: i32) -> i32 {
 /// Ends sending on a connection: the peer reads end of file, and what it still sends can be read here. 0 on success.
 /// Spec: https://man7.org/linux/man-pages/man2/shutdown.2.html (SHUT_WR 1; SD_SEND 1 on Windows)
 export fn sysShutdownWrite(fd: i32) -> i32 {
+    return sysShutdown(fd, 1)
+}
+
+/// Ends one direction of a connection or both: `how` is 0 to stop receiving, 1 to stop sending, 2 for both (SHUT_RD, SHUT_WR,
+/// SHUT_RDWR; SD_RECEIVE, SD_SEND, SD_BOTH on Windows). 0 on success, a negative error otherwise.
+export fn sysShutdown(fd: i32, how: i32) -> i32 {
 #if os == "windows"
-    return shutdown(socketOf(fd), 1) != 0 ? sockError() : 0
+    return shutdown(socketOf(fd), how) != 0 ? sockError() : 0
 #else
-    return syscall(SYS_SHUTDOWN, fd, 1) as i32
+    return syscall(SYS_SHUTDOWN, fd, how) as i32
 #endif
 }
 
@@ -552,9 +618,14 @@ export fn sysShutdownWrite(fd: i32) -> i32 {
 /// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
 /// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
 export fn sysBind(fd: i32, ip: *IpAddr, port: u16) -> i32 {
+    if ip.v6 { setOption(fd, IPPROTO_IPV6, IPV6_V6ONLY, 1) }
+    return sysBindAddr(fd, ip, port)
+}
+
+/// Binds `fd` to `ip:port` and changes no option of it. 0 on success, a negative error otherwise.
+export fn sysBindAddr(fd: i32, ip: *IpAddr, port: u16) -> i32 {
     local addr: [u8; ADDR_MAX] = [0; ADDR_MAX]
     local n = fillAddr(&addr[0], ip, port)
-    if ip.v6 { setOption(fd, IPPROTO_IPV6, IPV6_V6ONLY, 1) }
 #if os == "windows"
     return bind(socketOf(fd), &addr[0], n) != 0 ? sockError() : 0
 #else
@@ -587,6 +658,212 @@ export fn sysRecvFrom(fd: i32, buf: *u8, n: usize, ip: *IpAddr, port: *u16) -> i
 #else
     local r: i64 = syscall(SYS_RECVFROM, fd, buf, n, 0, &addr[0], &len)
     if r < 0 { return r as isize }
+#endif
+    *port = readAddr(&addr[0], ip) as u16
+    return r as isize
+}
+
+// ---- the primitives of std/net -------------------------------------------------------------------
+//
+// Unlike the functions above, these keep the error code of the OS and make descriptors that a child process does not inherit.
+
+/// The options std/net switches on and off.
+export enum SocketOption: u8 { KeepAlive, Broadcast, NoDelay, V6Only, ReuseAddress }
+
+/// A UDP (`datagram`) or TCP socket that a child process does not inherit; a negative error on failure.
+/// @platform macOS has no flag of `socket` for this, so a `fork` of another thread between the two calls still inherits it; Windows
+/// @platform (WSA_FLAG_NO_HANDLE_INHERIT) and Linux (SOCK_CLOEXEC) set it in the call that creates the socket.
+export fn sysSocket(datagram: bool, v6: bool) -> i32 {
+    if !sockUp() { return -1 }
+    local family: i32 = v6 ? AF_INET6 : AF_INET
+    local kind: i32 = datagram ? SOCK_DGRAM : SOCK_STREAM
+    local proto: i32 = datagram ? 17 : IPPROTO_TCP
+#if os == "windows"
+    local s: u64 = WSASocketW(family, kind, proto, nil, 0, WSA_FLAGS)
+    if s == 18446744073709551615 { return sockError() }
+    local made: i32 = (s as i32) | SOCKET_TAG
+    // Room for the largest datagram: Windows has it by default, Wine passes on the limit of its host.
+    if datagram { setOption(made, SOL_SOCKET, SO_SNDBUF, 65536) }
+    return made
+#elif os == "linux"
+    return syscall(SYS_SOCKET, family, kind | SOCK_CLOEXEC, proto) as i32
+#else
+    local fd: i32 = syscall(SYS_SOCKET, family, kind, proto) as i32
+    if fd < 0 { return fd }
+    syscall(SYS_FCNTL, fd, 2, 1)                 // F_SETFD, FD_CLOEXEC
+    noSigpipe(fd)
+    // A datagram may not be longer than the send buffer, which is 9216 bytes by default (net.inet.udp.maxdgram).
+    if datagram { setOption(fd, SOL_SOCKET, SO_SNDBUF, 65536) }
+    return fd
+#endif
+}
+
+/// `sysTcpAccept` that also stores the peer as the kernel reported it with the connection, and keeps the new socket out of child
+/// processes. The new descriptor, or a negative error.
+export fn sysAccept(fd: i32, ip: *IpAddr, port: *u16) -> i32 {
+    local addr: [u8; ADDR_MAX] = [0; ADDR_MAX]
+    local len: i32 = ADDR_MAX
+#if os == "windows"
+    local s: u64 = accept(socketOf(fd), &addr[0], &len)
+    if s == 18446744073709551615 { return sockError() }
+    SetHandleInformation(s as i64, 1, 0)         // HANDLE_FLAG_INHERIT off
+    local conn: i32 = (s as i32) | SOCKET_TAG
+#elif os == "linux"
+    local conn: i32 = syscall(SYS_ACCEPT4, fd, &addr[0], &len, SOCK_CLOEXEC) as i32
+    if conn < 0 { return conn }
+#else
+    local conn: i32 = syscall(SYS_ACCEPT, fd, &addr[0], &len) as i32
+    if conn < 0 { return conn }
+    syscall(SYS_FCNTL, conn, 2, 1)
+    noSigpipe(conn)
+#endif
+    *port = readAddr(&addr[0], ip) as u16
+    return conn
+}
+
+/// Starts to accept connections on a bound TCP socket, with up to `backlog` of them waiting. 0 on success, a negative error otherwise.
+export fn sysListenBacklog(fd: i32, backlog: i32) -> i32 {
+#if os == "windows"
+    return listen(socketOf(fd), backlog) != 0 ? sockError() : 0
+#else
+    return syscall(SYS_LISTEN, fd, backlog) as i32
+#endif
+}
+
+/// Claims the address for a socket that is about to be bound.
+///
+/// With `reuse`, a port that closed connections still hold can be bound at once: SO_REUSEADDR on Linux and macOS. Windows does that
+/// for a socket without options, which other accounts cannot take over (Windows Server 2003 and later). Its SO_REUSEADDR means
+/// something else, taking a port that is in use, and is never set.
+///
+/// Without `reuse` the socket owns the address as strictly as the OS allows: on Windows SO_EXCLUSIVEADDRUSE, which also stops a
+/// process of the same account from binding a more specific address, and may keep the port busy while old connections close.
+/// @spec https://learn.microsoft.com/en-us/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse
+export fn sysClaimAddress(fd: i32, reuse: bool) -> i32 {
+#if os == "windows"
+    return reuse ? 0 : setOption(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1)
+#else
+    return reuse ? setOption(fd, SOL_SOCKET, SO_REUSEADDR, 1) : 0
+#endif
+}
+
+fn optionLevel(option: SocketOption) -> i32 {
+    switch option {
+        case SocketOption.NoDelay { return IPPROTO_TCP }
+        case SocketOption.V6Only { return IPPROTO_IPV6 }
+        case SocketOption.KeepAlive, SocketOption.Broadcast, SocketOption.ReuseAddress { return SOL_SOCKET }
+    }
+}
+
+fn optionName(option: SocketOption) -> i32 {
+    switch option {
+        case SocketOption.KeepAlive { return SO_KEEPALIVE }
+        case SocketOption.Broadcast { return SO_BROADCAST }
+        case SocketOption.NoDelay { return TCP_NODELAY }
+        case SocketOption.V6Only { return IPV6_V6ONLY }
+        case SocketOption.ReuseAddress { return SO_REUSEADDR }
+    }
+}
+
+/// Switches `option` on or off. 0 on success, a negative error otherwise.
+export fn sysSetSocketOption(fd: i32, option: SocketOption, on: bool) -> i32 {
+    return setOption(fd, optionLevel(option), optionName(option), on ? 1 : 0)
+}
+
+/// 1 when `option` is on, 0 when it is off, a negative error otherwise.
+export fn sysSocketOption(fd: i32, option: SocketOption) -> i32 {
+    local v: i32 = 0
+    local n: i32 = 4
+#if os == "windows"
+    if getsockopt(socketOf(fd), optionLevel(option), optionName(option), &v as *u8, &n) != 0 { return sockError() }
+#else
+    local r: i64 = syscall(SYS_GETSOCKOPT, fd, optionLevel(option), optionName(option), &v, &n)
+    if r < 0 { return r as i32 }
+#endif
+    return v != 0 ? 1 : 0                        // BSD answers with the bit of the option, not with 1
+}
+
+/// Whether a child process would inherit the socket.
+export fn sysIsInheritable(fd: i32) -> bool {
+#if os == "windows"
+    local flags: u32 = 0
+    return GetHandleInformation(socketOf(fd) as i64, &flags) != 0 && (flags & 1) != 0
+#else
+    local flags: i64 = syscall(SYS_FCNTL, fd, 1, 0)      // F_GETFD
+    return flags >= 0 && (flags & 1) == 0
+#endif
+}
+
+/// Joins (`join`) or leaves the IPv4 group `group` on the interface that has the address `iface` (`0.0.0.0`: the OS chooses), with a
+/// struct ip_mreq. 0 on success, a negative error otherwise. Spec: https://www.rfc-editor.org/rfc/rfc3376
+export fn sysMulticastV4(fd: i32, group: *IpAddr, iface: *IpAddr, join: bool) -> i32 {
+    local request: [u8; 8] = [0; 8]
+    for i in 0 as usize..4 {
+        request[i] = group.bytes[12 + i]
+        request[4 + i] = iface.bytes[12 + i]
+    }
+    return setRequest(fd, IPPROTO_IP, join ? IP_ADD_MEMBERSHIP : IP_DROP_MEMBERSHIP, &request[0], 8)
+}
+
+/// Joins or leaves the IPv6 group `group` on the interface with index `iface` (0: the OS chooses), with a struct ipv6_mreq (RFC 3493
+/// section 5.2). 0 on success, a negative error otherwise.
+export fn sysMulticastV6(fd: i32, group: *IpAddr, iface: u32, join: bool) -> i32 {
+    local request: [u8; 20] = [0; 20]
+    for i in 0 as usize..16 { request[i] = group.bytes[i] }
+    for i in 0 as u32..4 { request[16 + i as usize] = ((iface >> (i * 8)) & 0xff) as u8 }
+    return setRequest(fd, IPPROTO_IPV6, join ? IPV6_JOIN_GROUP : IPV6_LEAVE_GROUP, &request[0], 20)
+}
+
+/// The interface that datagrams to an IPv4 group leave through: the one with the address `iface`. 0 on success, a negative error.
+export fn sysMulticastInterfaceV4(fd: i32, iface: *IpAddr) -> i32 {
+    return setRequest(fd, IPPROTO_IP, IP_MULTICAST_IF, &iface.bytes[12], 4)
+}
+
+/// The same for IPv6 groups, by interface index (0: the OS chooses). 0 on success, a negative error otherwise.
+export fn sysMulticastInterfaceV6(fd: i32, iface: u32) -> i32 {
+    return setOption(fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, iface as i32)
+}
+
+fn setRequest(fd: i32, level: i32, name: i32, value: *u8, len: i32) -> i32 {
+#if os == "windows"
+    return setsockopt(socketOf(fd), level, name, value, len) != 0 ? sockError() : 0
+#else
+    return syscall(SYS_SETSOCKOPT, fd, level, name, value, len) as i32
+#endif
+}
+
+/// Sends to the connected peer; the bytes sent, or a negative error. Unlike `sysWrite` it also sends an empty datagram.
+export fn sysSend(fd: i32, buf: *u8, n: usize) -> isize {
+#if os == "windows"
+    return sockSend(fd, buf, n)
+#else
+    return syscall(SYS_SENDTO, fd, buf, n, 0, 0, 0) as isize
+#endif
+}
+
+/// `sysRecvFrom` that tells when the datagram was longer than `n`: `*truncated` is then true and the first `n` bytes are stored. The
+/// bytes stored, or a negative error.
+/// @spec https://man7.org/linux/man-pages/man2/recvmsg.2.html (MSG_TRUNC); Windows fails such a call with WSAEMSGSIZE after it has
+/// @spec filled the buffer and the address.
+export fn sysRecvDatagram(fd: i32, buf: *u8, n: usize, ip: *IpAddr, port: *u16, truncated: *bool) -> isize {
+    local addr: [u8; ADDR_MAX] = [0; ADDR_MAX]
+    *truncated = false
+#if os == "windows"
+    local len: i32 = ADDR_MAX
+    local size: i32 = n > 1073741824 ? 1073741824 : n as i32
+    local r: i64 = recvfrom(socketOf(fd), buf, size, 0, &addr[0], &len) as i64
+    if r < 0 {
+        local code = sockError()
+        if code != -WSAEMSGSIZE { return code as isize }
+        *truncated = true
+        r = size as i64
+    }
+#else
+    local part: [usize; 2] = [buf as usize, n]           // struct iovec
+    local msg = MsgHdr { name: &addr[0] as usize, nameLen: ADDR_MAX, iov: &part[0] as usize, iovLen: 1, control: 0, controlLen: 0, flags: 0 }
+    local r: i64 = syscall(SYS_RECVMSG, fd, &msg, 0)
+    if r < 0 { return r as isize }
+    *truncated = (msg.flags & MSG_TRUNC) != 0
 #endif
     *port = readAddr(&addr[0], ip) as u16
     return r as isize

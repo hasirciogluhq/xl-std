@@ -69,6 +69,15 @@ skipLine() {
     countAdd skip
 }
 
+## Counts each `SKIP:` line a passing program printed (a part of it that this host cannot run) as a skip, so
+## that it shows. Usage: noteSkips label output
+noteSkips() {
+    local line
+    while IFS= read -r line; do
+        [ -n "$line" ] && skipLine "$1" "${line#SKIP: }"
+    done <<<"$(grep '^SKIP: ' <<<"$2")"
+}
+
 ## True when `name` matches the XLANG_E2E_FILTER regular expression (unset or empty matches everything).
 wantName() {
     [ -z "${XLANG_E2E_FILTER:-}" ] && return 0

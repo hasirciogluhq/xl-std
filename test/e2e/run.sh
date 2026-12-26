@@ -58,6 +58,7 @@ tests=(
   "threadlocal|0|threadlocal ok|1|1"
   "ipv6|0|ipv6 |1|1"
   "poller|0|poller ok|1|1"
+  "netsockets|0|netsockets ok|1|1"
   "tlsover|0|tlsover ok|1|1"
   "httpconcurrent|0|httpconcurrent ok|1|1"
   "try|0|try ok|0|1"
@@ -95,6 +96,7 @@ run_one() {   # target-label  binary  expected-exit  expected-text  runner...
     failLine "$label" "output lacks '$text'" "$out"; return
   fi
   okLine "$label"
+  noteSkips "$label" "$out"
 }
 
 # The 32-bit Linux legs (armv7 and i686) run when the compiler under test has those targets: a compiler
@@ -170,6 +172,7 @@ linuxLeg() {  # name src plat triple want text
     failLine "linux-$tag/$name" "exit $code (want $want)" "$out"; return
   fi
   okLine "linux-$tag/$name"
+  noteSkips "linux-$tag/$name" "$out"
 }
 
 ## One Windows leg of a test: cross-build, then run it under CrossOver/Wine.
@@ -183,6 +186,7 @@ windowsLeg() {  # name src want text
     failLine "windows/$name" "exit $code (want $want)" "$out"; return
   fi
   okLine "windows/$name"
+  noteSkips "windows/$name" "$out"
 }
 
 ## Every leg of one test: native, then the two Linux containers, then Windows when available.

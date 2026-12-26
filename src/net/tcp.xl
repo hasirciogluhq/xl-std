@@ -1,0 +1,261 @@
+// std/net/tcp: `TcpStream`, one connection, and `TcpListener`, which accepts them (RFC 9293, https://www.rfc-editor.org/rfc/rfc9293).
+// A socket closes when its owner is dropped. Calls block unless the socket is switched to non-blocking; a call that a signal ended is
+// made again.
+from "../sys" import sysConnect, sysRead, sysWrite, sysShutdown, sysSocketError, sysClockNanos, sysAccept, sysBindAddr
+from "../sys" import sysListenBacklog, sysClaimAddress, sysSetNonBlocking, SocketOption, Poller
+from "../collections/result" import Result
+from "../collections/vec" import Vec
+from "../str/string" import String
+from "addr" import IpAddr, ipv4
+from "sockaddr" import SocketAddr
+from "dns" import dnsResolve
+from "error" import NetError, netError, netInterrupted, netConnecting, netReceiveShutDown
+from "socket" import SocketHandle, NET_MAX_IO, netSpare, netFilled
+
+/// The directions `TcpStream.shutdown` ends.
+export enum Shutdown: u8 { Read, Write, Both }
+
+/// How a `TcpListener` is set up. Start from `ListenOptions.defaults()`.
+export struct ListenOptions {
+    backlog: i32             // connections that may wait to be accepted; the OS caps it
+    reuseAddress: bool       // bind a port that closed connections still hold; false owns it as strictly as the OS can
+                             // (`sysClaimAddress` of std/sys says what each system does)
+    v6Only: bool             // for an IPv6 address: refuse IPv4 clients. False makes `::` serve both versions
+}
+
+impl ListenOptions {
+    /// 128 waiting connections, address reuse, both versions on `::`.
+    static fn defaults() -> ListenOptions {
+        return ListenOptions { backlog: 128, reuseAddress: true, v6Only: false }
+    }
+}
+
+/// Waits until the connection attempt on `fd` has ended, at most `ms` milliseconds (0: as long as the OS tries).
+fn waitConnected(fd: i32, ms: u32) -> Result<(), NetError> {
+    local poller = Poller()
+    if !poller.isOpen() || !poller.watch(fd, true, 0) { return Result.Err(NetError.Other(0)) }
+    defer poller.unwatch(fd, true)
+    local ready = Vec<usize>()
+    local start = sysClockNanos()
+    local left: i64 = ms == 0 ? -1 : ms as i64
+    if left > 2147483647 { left = 2147483647 }
+    // `wait` also returns 0 when a signal interrupts it, so the clock decides whether the time is up.
+    while poller.wait(&ready, left as i32) == 0 {
+        if ms == 0 { continue }
+        left = ms as i64 - (sysClockNanos() - start) / 1000000
+        if left <= 0 { return Result.Err(NetError.TimedOut) }
+        if left > 2147483647 { left = 2147483647 }
+    }
+    local pending = sysSocketError(fd)
+    if pending != 0 { return Result.Err(netError(pending)) }
+    return Result.Ok(())
+}
+
+/// A TCP connection.
+export class TcpStream {
+    sock: SocketHandle
+
+    fn init(self, sock: SocketHandle) {
+        self.sock = sock
+    }
+
+    /// Connects to `to`, waiting as long as the OS does.
+    static fn connect(to: SocketAddr) -> Result<TcpStream, NetError> {
+        return TcpStream.connectTimeout(to, 0)
+    }
+
+    /// Connects to `to` in at most `ms` milliseconds (0: no limit of its own). The stream is blocking.
+    static fn connectTimeout(to: SocketAddr, ms: u32) -> Result<TcpStream, NetError> {
+        local sock = SocketHandle.create(false, to.ip.v6)?
+        if ms > 0 { sock.setNonBlocking(true)? }
+        local r = sysConnect(sock.fd, &to.ip, to.port)
+        if r != 0 {
+            if !netConnecting(r) { return Result.Err(netError(r)) }
+            waitConnected(sock.fd, ms)?
+        }
+        if ms > 0 { sock.setNonBlocking(false)? }
+        return Result.Ok(TcpStream(sock))
+    }
+
+    /// Resolves `host` (a name or an IP literal, without brackets) and connects to the first of its addresses that accepts.
+    /// The error is that of the last address, or `NameNotFound`.
+    static fn connectHost(host: *String, port: u16) -> Result<TcpStream, NetError> {
+        return TcpStream.connectHost(host, port, 0)
+    }
+
+    /// `connectHost` with a limit of `ms` milliseconds for each address (the name lookup has its own).
+    static fn connectHost(host: *String, port: u16, ms: u32) -> Result<TcpStream, NetError> {
+        local last = NetError.NameNotFound
+        for ip in dnsResolve(host) {
+            switch TcpStream.connectTimeout(SocketAddr.of(*ip, port), ms) {
+                case Result.Ok(stream) { return Result.Ok(stream) }
+                case Result.Err(e) { last = e }
+            }
+        }
+        return Result.Err(last)
+    }
+
+    /// Receives into `buf`: the count, which is 0 at the end of the stream (and for an empty `buf`).
+    fn read(self, buf: []mut u8) -> Result<usize, NetError> {
+        return self.receive(buf.ptr, buf.len)
+    }
+
+    /// Appends at most `max` bytes to `into`, straight from the OS: the count, 0 at the end of the stream (and for `max` 0). Reusing
+    /// `into` after `clear` allocates nothing.
+    fn read(self, into: *String, max: usize) -> Result<usize, NetError> {
+        if max == 0 { return Result.Ok(0) }
+        local n = max > NET_MAX_IO ? NET_MAX_IO : max
+        local got = self.receive(netSpare(into, n), n)?
+        netFilled(into, got)
+        return Result.Ok(got)
+    }
+
+    /// Sends what the OS takes of `data` now: the count, which may be less than all of it.
+    fn write(self, data: []u8) -> Result<usize, NetError> {
+        return self.send(data.ptr, data.len)
+    }
+
+    fn write(self, data: *String) -> Result<usize, NetError> {
+        return self.send(data.ptr, data.len)
+    }
+
+    /// Sends all of `data`. After an error it is unknown how much arrived, so on a non-blocking stream use `write`.
+    fn writeAll(self, data: []u8) -> Result<(), NetError> {
+        return self.sendAll(data.ptr, data.len)
+    }
+
+    fn writeAll(self, data: *String) -> Result<(), NetError> {
+        return self.sendAll(data.ptr, data.len)
+    }
+
+    /// Ends a direction: after `Write` the peer reads the end of the stream, and what it still sends can be read here.
+    fn shutdown(self, how: Shutdown) -> Result<(), NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        return self.sock.status(sysShutdown(self.sock.fd, how as i32))
+    }
+
+    /// A `read` that waits longer than `ms` milliseconds fails with `TimedOut`; 0 waits for ever.
+    /// @platform after a timeout on Windows the connection is in an unknown state and should be closed.
+    fn setReadTimeout(self, ms: u32) -> Result<(), NetError> {
+        return self.sock.setTimeout(true, ms)
+    }
+
+    /// As `setReadTimeout`, for `write` waiting on a peer that does not read.
+    fn setWriteTimeout(self, ms: u32) -> Result<(), NetError> {
+        return self.sock.setTimeout(false, ms)
+    }
+
+    /// TCP_NODELAY: small writes leave at once.
+    fn setNoDelay(self, on: bool) -> Result<(), NetError> {
+        return self.sock.setOption(SocketOption.NoDelay, on)
+    }
+
+    /// SO_KEEPALIVE: the OS probes an idle connection and ends it when the peer is gone.
+    fn setKeepAlive(self, on: bool) -> Result<(), NetError> {
+        return self.sock.setOption(SocketOption.KeepAlive, on)
+    }
+
+    /// In non-blocking mode a call that would wait fails with `WouldBlock`.
+    fn setNonBlocking(self, on: bool) -> Result<(), NetError> {
+        return self.sock.setNonBlocking(on)
+    }
+
+    fn localAddr(self) -> Result<SocketAddr, NetError> {
+        return self.sock.localAddr()
+    }
+
+    fn peerAddr(self) -> Result<SocketAddr, NetError> {
+        return self.sock.peerAddr()
+    }
+
+    /// Closes the connection now; `drop` does it too. Every later call fails with `Closed`.
+    fn close(self) {
+        self.sock.close()
+    }
+
+    fn receive(self, buf: *u8, n: usize) -> Result<usize, NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        while true {
+            local r = sysRead(self.sock.fd, buf, n > NET_MAX_IO ? NET_MAX_IO : n)
+            if r >= 0 { return Result.Ok(r as usize) }
+            if netReceiveShutDown(r) { return Result.Ok(0) }
+            if !netInterrupted(r) { return Result.Err(self.sock.failure(r)) }
+        }
+        return Result.Err(NetError.Closed)
+    }
+
+    fn send(self, buf: *u8, n: usize) -> Result<usize, NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        while true {
+            local r = sysWrite(self.sock.fd, buf, n > NET_MAX_IO ? NET_MAX_IO : n)
+            if r >= 0 { return Result.Ok(r as usize) }
+            if !netInterrupted(r) { return Result.Err(self.sock.failure(r)) }
+        }
+        return Result.Err(NetError.Closed)
+    }
+
+    fn sendAll(self, buf: *u8, n: usize) -> Result<(), NetError> {
+        local done: usize = 0
+        while done < n {
+            local sent = self.send(&buf[done], n - done)?
+            if sent == 0 { return Result.Err(NetError.BrokenPipe) }
+            done += sent
+        }
+        return Result.Ok(())
+    }
+}
+
+/// A TCP socket that accepts connections.
+export class TcpListener {
+    sock: SocketHandle
+
+    fn init(self, sock: SocketHandle) {
+        self.sock = sock
+    }
+
+    /// Listens on `at` with `ListenOptions.defaults()`; port 0 takes a free one (`localAddr` tells which).
+    static fn bind(at: SocketAddr) -> Result<TcpListener, NetError> {
+        return TcpListener.bind(at, ListenOptions.defaults())
+    }
+
+    static fn bind(at: SocketAddr, options: ListenOptions) -> Result<TcpListener, NetError> {
+        local sock = SocketHandle.create(false, at.ip.v6)?
+        sock.status(sysClaimAddress(sock.fd, options.reuseAddress))?
+        // The default differs: off on macOS, on on Windows, a sysctl on Linux.
+        if at.ip.v6 { sock.setOption(SocketOption.V6Only, options.v6Only)? }
+        sock.status(sysBindAddr(sock.fd, &at.ip, at.port))?
+        sock.status(sysListenBacklog(sock.fd, options.backlog))?
+        return Result.Ok(TcpListener(sock))
+    }
+
+    /// The next connection and the address of its peer (an IPv4 peer of a `::` listener has an IPv4 address). The stream is
+    /// blocking, whatever the mode of the listener is.
+    fn accept(self) -> Result<(TcpStream, SocketAddr), NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        local ip = ipv4(0)
+        local port: u16 = 0
+        while true {
+            local conn = sysAccept(self.sock.fd, &ip, &port)
+            if conn >= 0 {
+                local stream = TcpStream(SocketHandle(conn, self.sock.v6))
+                // macOS and Windows hand the mode of the listener down.
+                if self.sock.nonblocking { sysSetNonBlocking(conn, false) }
+                return Result.Ok((stream, SocketAddr.of(ip, port)))
+            }
+            if !netInterrupted(conn) { return Result.Err(self.sock.failure(conn)) }
+        }
+        return Result.Err(NetError.Closed)
+    }
+
+    fn setNonBlocking(self, on: bool) -> Result<(), NetError> {
+        return self.sock.setNonBlocking(on)
+    }
+
+    fn localAddr(self) -> Result<SocketAddr, NetError> {
+        return self.sock.localAddr()
+    }
+
+    fn close(self) {
+        self.sock.close()
+    }
+}

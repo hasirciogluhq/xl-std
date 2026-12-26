@@ -12,6 +12,7 @@ run|vecpanic|134|before
 run|threads|0|40000
 run|ipv6|0|ipv6
 run|poller|0|poller ok
+run|netsockets|0|netsockets ok
 run|tlsover|0|tlsover ok
 run|httpconcurrent|0|httpconcurrent ok
 run|try|0|try ok

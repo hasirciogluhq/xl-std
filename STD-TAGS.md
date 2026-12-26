@@ -246,10 +246,10 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/bare.xl:25:/// @contract the bytes are from a cryptographic source (RDSEED, RNDRRS, a hardware generator, a seeded DRBG), never from a timer.
 ./sys/poll.xl:153:    /// @contract `unwatch` both directions of a watched descriptor before closing it.
 ./sys/poll.xl:270:    /// @contract publish the work (into a locked queue, say) before calling, and look for it after every `wait`.
-./sys/sock.xl:401:/// @contract `fd` was created for the version of `ip` (`sysTcpSocket(ip.v6)`).
-./sys/sock.xl:421:/// @contract `fd` was created for the version of `ip`. A listener on `::` takes IPv4 connections too.
-./sys/sock.xl:552:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
-./sys/sock.xl:553:/// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
+./sys/sock.xl:459:/// @contract `fd` was created for the version of `ip` (`sysTcpSocket(ip.v6)`).
+./sys/sock.xl:479:/// @contract `fd` was created for the version of `ip`. A listener on `::` takes IPv4 connections too.
+./sys/sock.xl:618:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
+./sys/sock.xl:619:/// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
 ./tls/client.xl:258:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
 ./tls/server.xl:227:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
@@ -359,30 +359,35 @@ which keeps the view in the same commit as the tag it came from.
 ./tls/conn.xl:43:/// @ownership the connection borrows the transport until `tlsClose`, which does not close it.
 ```
 
-### @errno (2)
+### @errno (3)
 
 ```
-./sys/sock.xl:284:/// @errno a host without IPv6 answers `v6` with `-EAFNOSUPPORT` (97 on Linux, 47 on macOS; WSAEAFNOSUPPORT 10047 on Windows,
-./sys/sock.xl:285:/// @errno reported as -1), so a caller that can use IPv4 falls back on any negative result.
+./net/udp.xl:87:    /// @errno `ConnectionRefused` (Linux, macOS) or `ConnectionReset` (Windows) when an earlier `send` found no socket at the port.
+./sys/sock.xl:342:/// @errno a host without IPv6 answers `v6` with `-EAFNOSUPPORT` (97 on Linux, 47 on macOS; WSAEAFNOSUPPORT 10047 on Windows,
+./sys/sock.xl:343:/// @errno reported as -1), so a caller that can use IPv4 falls back on any negative result.
 ```
 
-### @platform (11)
+### @platform (15)
 
 ```
+./net/error.xl:144:/// @platform Windows says so with WSAEWOULDBLOCK; on Linux and macOS EAGAIN is a failure of `connect` (no free port).
+./net/tcp.xl:138:    /// @platform after a timeout on Windows the connection is in an unknown state and should be closed.
 ./sys/poll.xl:154:    /// @platform Linux refuses regular files (they are always ready); Windows watches only sockets.
-./sys/sock.xl:422:/// @platform IPV6_V6ONLY is on by default on Windows, off on macOS, and a sysctl decides on Linux (net.ipv6.bindv6only), so it is
-./sys/sock.xl:423:/// @platform always cleared here (https://learn.microsoft.com/en-us/windows/win32/winsock/dual-stack-sockets).
-./sys/sock.xl:503:/// @platform a connection taken with `sysTcpAccept` inherits the mode of its listener on macOS and Windows and is blocking on
-./sys/sock.xl:504:/// @platform Linux, so set the mode of an accepted connection explicitly.
-./sys/sock.xl:579:/// @platform Windows fails with WSAEMSGSIZE (10040) for a datagram longer than `n`, and with WSAECONNRESET (10054) when an earlier
-./sys/sock.xl:580:/// @platform send reached a closed port; the socket stays usable after both.
+./sys/sock.xl:480:/// @platform IPV6_V6ONLY is on by default on Windows, off on macOS, and a sysctl decides on Linux (net.ipv6.bindv6only), so it is
+./sys/sock.xl:481:/// @platform always cleared here (https://learn.microsoft.com/en-us/windows/win32/winsock/dual-stack-sockets).
+./sys/sock.xl:563:/// @platform a connection taken with `sysTcpAccept` inherits the mode of its listener on macOS and Windows and is blocking on
+./sys/sock.xl:564:/// @platform Linux, so set the mode of an accepted connection explicitly.
+./sys/sock.xl:650:/// @platform Windows fails with WSAEMSGSIZE (10040) for a datagram longer than `n`, and with WSAECONNRESET (10054) when an earlier
+./sys/sock.xl:651:/// @platform send reached a closed port; the socket stays usable after both.
+./sys/sock.xl:674:/// @platform macOS has no flag of `socket` for this, so a `fork` of another thread between the two calls still inherits it; Windows
+./sys/sock.xl:675:/// @platform (WSA_FLAG_NO_HANDLE_INHERIT) and Linux (SOCK_CLOEXEC) set it in the call that creates the socket.
 ./sys/windows.xl:234:/// @platform Windows calls it, with the Microsoft x64 convention (the argument in rcx), and `export(c)` is what gives a function
 ./sys/windows.xl:235:/// @platform the calling convention of the target; a plain `fn` takes its argument in rdi there.
 ./thread/thread.xl:30:/// @platform on Linux it is the stack itself, with a guard page below it. macOS and Windows make their own guarded stack of the same
 ./thread/thread.xl:31:/// @platform size, and the region only carries the start arguments (see `sysThreadCreate`).
 ```
 
-### @spec (39)
+### @spec (42)
 
 ```
 ./auth/oauth.xl:14:/// @spec https://www.rfc-editor.org/rfc/rfc3986#section-2.3 for `unreserved`.
@@ -424,6 +429,9 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:62:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the sequence lengths counted.
 ./str/unicode.xl:111:/// @spec https://www.rfc-editor.org/rfc/rfc3629#section-3 for the encoding of a scalar value.
 ./sys/linux.xl:224:/// @spec https://man7.org/linux/man-pages/man2/clock_nanosleep.2.html
+./sys/sock.xl:741:/// @spec https://learn.microsoft.com/en-us/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse
+./sys/sock.xl:846:/// @spec https://man7.org/linux/man-pages/man2/recvmsg.2.html (MSG_TRUNC); Windows fails such a call with WSAEMSGSIZE after it has
+./sys/sock.xl:847:/// @spec filled the buffer and the address.
 ```
 
 ### @cost (176)
@@ -641,5 +649,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 438 tag lines.
+Total: 446 tag lines.
 <!-- END COLLECTED TAGS -->

@@ -1,0 +1,33 @@
+// std/net/sockaddr: an address and a port, the value that names one end of a connection or the sender of a datagram.
+from "../str/string" import String
+from "../str/fmt" import Display
+from "addr" import IpAddr
+
+/// An `IpAddr` and a port, copied like a number.
+export struct SocketAddr {
+    ip: IpAddr
+    port: u16
+}
+
+impl SocketAddr {
+    static fn of(ip: IpAddr, port: u16) -> SocketAddr {
+        return SocketAddr { ip: ip, port: port }
+    }
+
+    /// The `host:port` form, with an IPv6 address in brackets.
+    fn toString(self) -> String {
+        return self.ip.withPort(self.port)
+    }
+}
+
+impl Display for SocketAddr {
+    fn display(self, out: *String) {
+        local text = self.ip.withPort(self.port)
+        out.append(text.asStr())
+    }
+}
+
+/// Same address, version, zone and port.
+fn ==(a: *SocketAddr, b: *SocketAddr) -> bool {
+    return a.port == b.port && a.ip == b.ip
+}

@@ -159,6 +159,12 @@ jobs:
             xl build --std=src test/e2e/$t.xl -o $t.exe
             ./$t.exe
           done
+      - name: Sockets of std/net, without and with optimization
+        run: |
+          for level in -O0 -O2; do
+            xl build --std=src $level test/e2e/netsockets.xl -o netsockets.exe
+            ./netsockets.exe
+          done
       - name: Panics, and C++ exceptions both ways
         run: |
           std=(-M std="$PWD/src" --import std -DfeatureDefaultAllocator=true)

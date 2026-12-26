@@ -1,0 +1,218 @@
+// std/net/udp: `UdpSocket`, datagrams over IPv4 or IPv6 (RFC 768, https://www.rfc-editor.org/rfc/rfc768). A socket has one of the two
+// versions for life: an IPv6 one takes no IPv4 datagrams (IPV6_V6ONLY), so a program that serves both binds two.
+from "../sys" import sysBind, sysConnect, sysSendTo, sysSend, sysRecvDatagram, sysClaimAddress, sysMulticastV4, sysMulticastV6
+from "../sys" import SocketOption, sysMulticastInterfaceV4, sysMulticastInterfaceV6
+from "../collections/result" import Result
+from "../str/string" import String
+from "addr" import IpAddr, ipv4
+from "sockaddr" import SocketAddr
+from "error" import NetError, netInterrupted
+from "socket" import SocketHandle, netSpare, netFilled
+
+/// No datagram is longer (RFC 768: the length is 16 bits).
+define DATAGRAM_MAX = 65535
+/// The most one datagram carries: less the UDP header, and for IPv4 less its own header too. macOS would send more over IPv6 as a
+/// jumbogram (RFC 2675), which the other systems refuse.
+define PAYLOAD_V4 = 65507
+define PAYLOAD_V6 = 65527
+
+/// What one receive brought.
+export struct Received {
+    len: usize               // bytes stored
+    sender: SocketAddr
+    truncated: bool          // the datagram was longer than the room for it; the rest is gone
+}
+
+/// A UDP socket.
+export class UdpSocket {
+    sock: SocketHandle
+    connected: bool          // `connect` succeeded
+
+    fn init(self, sock: SocketHandle) {
+        self.sock = sock
+        self.connected = false
+    }
+
+    /// A socket on `at`; port 0 takes a free one (`localAddr` tells which).
+    static fn bind(at: SocketAddr) -> Result<UdpSocket, NetError> {
+        local sock = SocketHandle.create(true, at.ip.v6)?
+        sock.status(sysClaimAddress(sock.fd, false))?
+        sock.status(sysBind(sock.fd, &at.ip, at.port))?
+        return Result.Ok(UdpSocket(sock))
+    }
+
+    /// Sends one datagram to `to`, whose version is that of the socket.
+    fn sendTo(self, data: []u8, to: SocketAddr) -> Result<usize, NetError> {
+        return self.deliver(data.ptr, data.len, &to)
+    }
+
+    fn sendTo(self, data: *String, to: SocketAddr) -> Result<usize, NetError> {
+        return self.deliver(data.ptr, data.len, &to)
+    }
+
+    /// The next datagram, into `buf`.
+    fn receiveFrom(self, buf: []mut u8) -> Result<Received, NetError> {
+        return self.take(buf.ptr, buf.len)
+    }
+
+    /// The next datagram, appended to `into` with at most `max` bytes (65535 holds every one). Reusing `into` after `clear`
+    /// allocates nothing.
+    fn receiveFrom(self, into: *String, max: usize) -> Result<Received, NetError> {
+        local n = max > DATAGRAM_MAX ? DATAGRAM_MAX : max
+        // Room for one byte even for `n` 0, so that there is a buffer to close with a NUL.
+        local got = self.take(netSpare(into, n == 0 ? 1 : n), n)?
+        netFilled(into, got.len)
+        return Result.Ok(got)
+    }
+
+    /// Fixes the peer: `send` goes to it, and datagrams of others are dropped by the OS.
+    fn connect(self, to: SocketAddr) -> Result<(), NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        if to.ip.v6 != self.sock.v6 { return Result.Err(NetError.InvalidInput) }
+        self.sock.status(sysConnect(self.sock.fd, &to.ip, to.port))?
+        self.connected = true
+        return Result.Ok(())
+    }
+
+    /// Sends one datagram to the peer of `connect`.
+    fn send(self, data: []u8) -> Result<usize, NetError> {
+        return self.deliver(data.ptr, data.len)
+    }
+
+    fn send(self, data: *String) -> Result<usize, NetError> {
+        return self.deliver(data.ptr, data.len)
+    }
+
+    /// `receiveFrom` on a connected socket, whose peer is the only sender.
+    /// @errno `ConnectionRefused` (Linux, macOS) or `ConnectionReset` (Windows) when an earlier `send` found no socket at the port.
+    fn receive(self, buf: []mut u8) -> Result<Received, NetError> {
+        return self.take(buf.ptr, buf.len)
+    }
+
+    fn receive(self, into: *String, max: usize) -> Result<Received, NetError> {
+        return self.receiveFrom(into, max)
+    }
+
+    fn setReadTimeout(self, ms: u32) -> Result<(), NetError> {
+        return self.sock.setTimeout(true, ms)
+    }
+
+    fn setWriteTimeout(self, ms: u32) -> Result<(), NetError> {
+        return self.sock.setTimeout(false, ms)
+    }
+
+    /// Allows datagrams to a broadcast address.
+    fn setBroadcast(self, on: bool) -> Result<(), NetError> {
+        return self.sock.setOption(SocketOption.Broadcast, on)
+    }
+
+    /// Receives what is sent to the IPv4 group `group` on the interface with the address `iface` (`0.0.0.0`: the OS chooses).
+    fn joinMulticastV4(self, group: IpAddr, iface: IpAddr) -> Result<(), NetError> {
+        return self.membershipV4(&group, &iface, true)
+    }
+
+    fn leaveMulticastV4(self, group: IpAddr, iface: IpAddr) -> Result<(), NetError> {
+        return self.membershipV4(&group, &iface, false)
+    }
+
+    /// The same for an IPv6 group on the interface with index `iface` (0: the OS chooses).
+    fn joinMulticastV6(self, group: IpAddr, iface: u32) -> Result<(), NetError> {
+        return self.membershipV6(&group, iface, true)
+    }
+
+    fn leaveMulticastV6(self, group: IpAddr, iface: u32) -> Result<(), NetError> {
+        return self.membershipV6(&group, iface, false)
+    }
+
+    /// The interface that datagrams to an IPv4 group leave through, by its address.
+    fn setMulticastInterfaceV4(self, iface: IpAddr) -> Result<(), NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        if self.sock.v6 || iface.v6 { return Result.Err(NetError.InvalidInput) }
+        return self.sock.status(sysMulticastInterfaceV4(self.sock.fd, &iface))
+    }
+
+    /// The same for IPv6 groups, by interface index (0: the OS chooses).
+    fn setMulticastInterfaceV6(self, iface: u32) -> Result<(), NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        if !self.sock.v6 { return Result.Err(NetError.InvalidInput) }
+        return self.sock.status(sysMulticastInterfaceV6(self.sock.fd, iface))
+    }
+
+    fn setNonBlocking(self, on: bool) -> Result<(), NetError> {
+        return self.sock.setNonBlocking(on)
+    }
+
+    fn localAddr(self) -> Result<SocketAddr, NetError> {
+        return self.sock.localAddr()
+    }
+
+    fn peerAddr(self) -> Result<SocketAddr, NetError> {
+        return self.sock.peerAddr()
+    }
+
+    /// Closes the socket now; `drop` does it too.
+    fn close(self) {
+        self.sock.close()
+    }
+
+    fn deliver(self, buf: *u8, n: usize, to: *SocketAddr) -> Result<usize, NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        if to.ip.v6 != self.sock.v6 { return Result.Err(NetError.InvalidInput) }
+        if n > self.payloadMax() { return Result.Err(NetError.MessageTooLong) }
+        while true {
+            local r = sysSendTo(self.sock.fd, buf, n, &to.ip, to.port)
+            if r >= 0 { return Result.Ok(r as usize) }
+            if !netInterrupted(r) { return Result.Err(self.sock.failure(r)) }
+        }
+        return Result.Err(NetError.Closed)
+    }
+
+    fn deliver(self, buf: *u8, n: usize) -> Result<usize, NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        if n > self.payloadMax() { return Result.Err(NetError.MessageTooLong) }
+        while true {
+            local r = sysSend(self.sock.fd, buf, n)
+            if r >= 0 { return Result.Ok(r as usize) }
+            // The systems differ in what they say about a send without a peer.
+            if !netInterrupted(r) { return Result.Err(self.connected ? self.sock.failure(r) : NetError.NotConnected) }
+        }
+        return Result.Err(NetError.Closed)
+    }
+
+    fn payloadMax(self) -> usize {
+        return self.sock.v6 ? PAYLOAD_V6 : PAYLOAD_V4
+    }
+
+    fn take(self, buf: *u8, n: usize) -> Result<Received, NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        // macOS leaves the datagram in the queue when there is no room at all, so one byte of room takes it away.
+        if n == 0 {
+            local one: u8 = 0
+            local got = self.take(&one, 1)?
+            got.truncated = got.truncated || got.len > 0
+            got.len = 0
+            return Result.Ok(got)
+        }
+        local ip = ipv4(0)
+        local port: u16 = 0
+        local truncated = false
+        while true {
+            local r = sysRecvDatagram(self.sock.fd, buf, n, &ip, &port, &truncated)
+            if r >= 0 { return Result.Ok(Received { len: r as usize, sender: SocketAddr.of(ip, port), truncated: truncated }) }
+            if !netInterrupted(r) { return Result.Err(self.sock.failure(r)) }
+        }
+        return Result.Err(NetError.Closed)
+    }
+
+    fn membershipV4(self, group: *IpAddr, iface: *IpAddr, join: bool) -> Result<(), NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        if self.sock.v6 || group.v6 || iface.v6 || !group.isMulticast() { return Result.Err(NetError.InvalidInput) }
+        return self.sock.status(sysMulticastV4(self.sock.fd, group, iface, join))
+    }
+
+    fn membershipV6(self, group: *IpAddr, iface: u32, join: bool) -> Result<(), NetError> {
+        if !self.sock.open { return Result.Err(NetError.Closed) }
+        if !self.sock.v6 || !group.v6 || !group.isMulticast() { return Result.Err(NetError.InvalidInput) }
+        return self.sock.status(sysMulticastV6(self.sock.fd, group, iface, join))
+    }
+}

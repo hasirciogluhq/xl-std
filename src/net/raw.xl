@@ -1,0 +1,27 @@
+// std/net/raw: the one door from a std/net socket to the OS handle, for an event loop (`std/sys` `Poller`, or a package such as a
+// fiber runtime) that waits on many sockets itself. Imported by name (`from "std/net/raw" import rawHandle`), not part of `std`.
+//
+// The handle is a descriptor of std/sys: a file descriptor on Linux and macOS, the SOCKET with a tag bit on Windows (`socketOf`). It
+// stays owned by the socket: do not close it, and take it out of the event loop before the socket is dropped. Change the blocking
+// mode with `setNonBlocking` of the socket, which the error cases depend on.
+from "../collections/option" import Option
+from "tcp" import TcpStream, TcpListener
+from "udp" import UdpSocket
+from "socket" import SocketHandle
+
+fn handleOf(sock: *SocketHandle) -> Option<i32> {
+    return sock.open ? Option.Some(sock.fd) : Option.None
+}
+
+/// The handle of the connection; `None` once it is closed.
+export fn rawHandle(stream: *TcpStream) -> Option<i32> {
+    return handleOf(&stream.sock)
+}
+
+export fn rawHandle(listener: *TcpListener) -> Option<i32> {
+    return handleOf(&listener.sock)
+}
+
+export fn rawHandle(socket: *UdpSocket) -> Option<i32> {
+    return handleOf(&socket.sock)
+}

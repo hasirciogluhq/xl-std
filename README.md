@@ -31,6 +31,31 @@ xlc app.xl -M std=<path to this repository>/src --import std -DfeatureDefaultAll
 
 `-M std=<dir>` makes `import "std"` and `import "std/<area>"` resolve inside the directory; `--import std` loads the library so its default `register`ed functions (`alloc`, `free`, `panic`, `unwind`) and `@init` functions take part. Features are plain definitions (`-DfeatureDefaultAllocator=true`).
 
+## Sockets
+
+`std/net` has `TcpStream`, `TcpListener` and `UdpSocket` for IPv4 and IPv6 on Linux, macOS and Windows. A socket closes when its owner is dropped, and every call that can fail returns a `Result` with a `NetError`:
+
+```
+from "std" import String, Result, NetError, TcpListener, TcpStream, SocketAddr, ipv4, println
+
+fn echoOnce() -> Result<(), NetError> {
+    local listener = TcpListener.bind(SocketAddr.of(ipv4(2130706433), 0))?     // 127.0.0.1, a free port
+    local client = TcpStream.connect(listener.localAddr()?)?
+    local (server, peer) = listener.accept()?
+    client.writeAll(&String("hello"))?
+    local got = String()
+    server.read(&got, 1024)?                                                    // appends to `got`
+    println("{} from {}", &got, &peer)
+    return Result.Ok(())
+}
+```
+
+- `TcpStream.connectHost(&name, port)` resolves and tries each address; `connectTimeout` bounds a connect.
+- `ListenOptions` sets the backlog, address reuse and whether `::` also serves IPv4 (it does by default).
+- `SO_REUSEADDR` is never set on Windows, where it lets a socket take a port that is in use. UDP sockets there, and listeners with `reuseAddress = false`, are exclusive (`SO_EXCLUSIVEADDRUSE`).
+- A datagram that did not fit is reported (`Received.truncated`).
+- An event loop gets the OS handle from `std/net/raw` (`rawHandle`), which `std` does not re-export.
+
 ## Processes
 
 `std/os/process` starts and controls child processes on Linux, macOS and Windows:

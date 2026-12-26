@@ -1,0 +1,105 @@
+// std/net/socket: `SocketHandle`, the owner of one descriptor, and what TCP and UDP do alike with it: close on drop, timeouts,
+// non-blocking mode, options, the two addresses and the error of a failed call. Not part of `std/net`'s index.
+from "../sys" import sysSocket, sysClose, sysLocalAddr, sysPeerAddr, sysSetNonBlocking, sysSetRecvTimeout, sysSetSendTimeout
+from "../sys" import SocketOption, sysSetSocketOption
+from "../collections/result" import Result
+from "../str/string" import String
+from "addr" import IpAddr, ipv4
+from "sockaddr" import SocketAddr
+from "error" import NetError, netError
+
+/// The most one call to the OS is asked to move; Windows counts in `i32`, and macOS refuses a longer write.
+export define NET_MAX_IO = 1073741824
+
+export class SocketHandle {
+    fd: i32               // meaningful while `open`
+    open: bool            // false in a value of zero bytes and after `close`
+    v6: bool
+    nonblocking: bool
+
+    fn init(self, fd: i32, v6: bool) {
+        self.fd = fd
+        self.open = true
+        self.v6 = v6
+        self.nonblocking = false
+    }
+
+    fn drop(self) {
+        self.close()
+    }
+
+    fn close(self) {
+        if !self.open { return }
+        self.open = false
+        sysClose(self.fd)
+    }
+
+    static fn create(datagram: bool, v6: bool) -> Result<SocketHandle, NetError> {
+        local fd = sysSocket(datagram, v6)
+        if fd < 0 { return Result.Err(netError(fd)) }
+        return Result.Ok(SocketHandle(fd, v6))
+    }
+
+    /// The error for the negative `result` of a call on this socket. A blocking socket is told "would block" only when its time
+    /// limit has passed.
+    fn failure(self, result: i64) -> NetError {
+        local error = netError(result)
+        switch error {
+            case NetError.WouldBlock { return self.nonblocking ? NetError.WouldBlock : NetError.TimedOut }
+            default { return error }
+        }
+    }
+
+    /// The `Result` of a call that returns 0 on success.
+    fn status(self, result: i32) -> Result<(), NetError> {
+        if result != 0 { return Result.Err(self.failure(result)) }
+        return Result.Ok(())
+    }
+
+    fn localAddr(self) -> Result<SocketAddr, NetError> {
+        if !self.open { return Result.Err(NetError.Closed) }
+        local ip = ipv4(0)
+        local port = sysLocalAddr(self.fd, &ip)
+        if port < 0 { return Result.Err(netError(port)) }
+        return Result.Ok(SocketAddr.of(ip, port as u16))
+    }
+
+    fn peerAddr(self) -> Result<SocketAddr, NetError> {
+        if !self.open { return Result.Err(NetError.Closed) }
+        local ip = ipv4(0)
+        local port = sysPeerAddr(self.fd, &ip)
+        if port < 0 { return Result.Err(netError(port)) }
+        return Result.Ok(SocketAddr.of(ip, port as u16))
+    }
+
+    fn setNonBlocking(self, on: bool) -> Result<(), NetError> {
+        if !self.open { return Result.Err(NetError.Closed) }
+        if !sysSetNonBlocking(self.fd, on) { return Result.Err(NetError.InvalidInput) }
+        self.nonblocking = on
+        return Result.Ok(())
+    }
+
+    /// The receive (`read`) or send time limit in milliseconds, 0 for none.
+    fn setTimeout(self, read: bool, ms: u32) -> Result<(), NetError> {
+        if !self.open { return Result.Err(NetError.Closed) }
+        local limit: i32 = ms > 2147483647 ? 2147483647 : ms as i32
+        return self.status(read ? sysSetRecvTimeout(self.fd, limit) : sysSetSendTimeout(self.fd, limit))
+    }
+
+    fn setOption(self, option: SocketOption, on: bool) -> Result<(), NetError> {
+        if !self.open { return Result.Err(NetError.Closed) }
+        return self.status(sysSetSocketOption(self.fd, option, on))
+    }
+}
+
+/// Room for `n` more bytes after the content of `into`, without a new allocation when its capacity already has it. `n` is at least 1.
+export fn netSpare(into: *String, n: usize) -> *u8 {
+    into.reserve(into.len + n)
+    return &into.ptr[into.len]
+}
+
+/// Counts in the `n` bytes that were written into the room of `netSpare`.
+export fn netFilled(into: *String, n: usize) {
+    into.len += n
+    into.ptr[into.len] = 0
+}

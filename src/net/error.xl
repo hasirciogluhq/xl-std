@@ -1,0 +1,186 @@
+// std/net/error: why a socket operation failed, as cases a caller can tell apart, made from the error numbers of each OS.
+//   Linux    include/uapi/asm-generic/errno-base.h and errno.h
+//   macOS    https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/errno.h
+//   Windows  https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2
+from "../str/string" import String
+from "../str/fmt" import Display
+from "../str/fmtspec" import fmtAppend
+
+export enum NetError {
+    WouldBlock             // a non-blocking socket would have had to wait
+    TimedOut
+    ConnectionRefused
+    ConnectionReset
+    ConnectionAborted
+    BrokenPipe             // sending on a connection whose sending side is closed
+    NotConnected
+    AddressInUse
+    AddressNotAvailable
+    NetworkUnreachable
+    HostUnreachable
+    PermissionDenied
+    Unsupported            // no such address family on this host, for one without IPv6
+    MessageTooLong         // a datagram larger than the protocol or the OS can send
+    InvalidInput
+    NameNotFound           // the host name has no address
+    Closed                 // the socket was closed
+    Other(i32)             // the error number of the OS
+}
+
+#if os == "linux"
+define E_PERM = 1
+define E_INTR = 4
+define E_BADF = 9
+define E_AGAIN = 11
+define E_ACCES = 13
+define E_INVAL = 22
+define E_PIPE = 32
+define E_NOTSOCK = 88
+define E_DESTADDRREQ = 89
+define E_MSGSIZE = 90
+define E_AFNOSUPPORT = 97
+define E_ADDRINUSE = 98
+define E_ADDRNOTAVAIL = 99
+define E_NETDOWN = 100
+define E_NETUNREACH = 101
+define E_CONNABORTED = 103
+define E_CONNRESET = 104
+define E_NOTCONN = 107
+define E_SHUTDOWN = 108
+define E_TIMEDOUT = 110
+define E_CONNREFUSED = 111
+define E_HOSTUNREACH = 113
+define E_INPROGRESS = 115
+#elif os == "macos"
+define E_PERM = 1
+define E_INTR = 4
+define E_BADF = 9
+define E_AGAIN = 35
+define E_ACCES = 13
+define E_INVAL = 22
+define E_PIPE = 32
+define E_NOTSOCK = 38
+define E_DESTADDRREQ = 39
+define E_MSGSIZE = 40
+define E_AFNOSUPPORT = 47
+define E_ADDRINUSE = 48
+define E_ADDRNOTAVAIL = 49
+define E_NETDOWN = 50
+define E_NETUNREACH = 51
+define E_CONNABORTED = 53
+define E_CONNRESET = 54
+define E_NOTCONN = 57
+define E_SHUTDOWN = 58
+define E_TIMEDOUT = 60
+define E_CONNREFUSED = 61
+define E_HOSTUNREACH = 65
+define E_INPROGRESS = 36
+#elif os == "windows"
+define E_PERM = 1
+define E_INTR = 10004
+define E_BADF = 10009
+define E_AGAIN = 10035
+define E_ACCES = 10013
+define E_INVAL = 10022
+define E_PIPE = 109                 // ERROR_BROKEN_PIPE
+define E_NOTSOCK = 10038
+define E_DESTADDRREQ = 10039
+define E_MSGSIZE = 10040
+define E_AFNOSUPPORT = 10047
+define E_ADDRINUSE = 10048
+define E_ADDRNOTAVAIL = 10049
+define E_NETDOWN = 10050
+define E_NETUNREACH = 10051
+define E_CONNABORTED = 10053
+define E_CONNRESET = 10054
+define E_NOTCONN = 10057
+define E_SHUTDOWN = 10058
+define E_TIMEDOUT = 10060
+define E_CONNREFUSED = 10061
+define E_HOSTUNREACH = 10065
+define E_INPROGRESS = 10036
+#else
+#error "net: unknown system"
+#endif
+
+/// The case for `result`, the negative value a function of std/sys failed with.
+export fn netError(result: i64) -> NetError {
+    local code = -result
+    if code == E_AGAIN { return NetError.WouldBlock }
+    if code == E_TIMEDOUT { return NetError.TimedOut }
+    if code == E_CONNREFUSED { return NetError.ConnectionRefused }
+    if code == E_CONNRESET { return NetError.ConnectionReset }
+    if code == E_CONNABORTED { return NetError.ConnectionAborted }
+    if code == E_PIPE || code == E_SHUTDOWN { return NetError.BrokenPipe }
+    if code == E_NOTCONN || code == E_DESTADDRREQ { return NetError.NotConnected }
+    if code == E_ADDRINUSE { return NetError.AddressInUse }
+    if code == E_ADDRNOTAVAIL { return NetError.AddressNotAvailable }
+    if code == E_NETUNREACH || code == E_NETDOWN { return NetError.NetworkUnreachable }
+    if code == E_HOSTUNREACH { return NetError.HostUnreachable }
+    if code == E_ACCES || code == E_PERM { return NetError.PermissionDenied }
+    if code == E_AFNOSUPPORT { return NetError.Unsupported }
+    if code == E_MSGSIZE { return NetError.MessageTooLong }
+    if code == E_INVAL { return NetError.InvalidInput }
+    if code == E_BADF || code == E_NOTSOCK { return NetError.Closed }
+    return NetError.Other(code as i32)
+}
+
+/// Whether a receive that returned `result` only says that this side has shut its receiving direction: Windows answers that with
+/// WSAESHUTDOWN, where Linux and macOS report the end of the stream.
+export fn netReceiveShutDown(result: i64) -> bool {
+#if os == "windows"
+    return result == -E_SHUTDOWN
+#else
+    return false
+#endif
+}
+
+/// Whether a signal ended the call before it did anything, so that it is simply made again.
+export fn netInterrupted(result: i64) -> bool {
+    return result == -E_INTR
+}
+
+/// Whether a `connect` that returned `result` goes on by itself: the socket becomes writable when it has ended.
+/// @platform Windows says so with WSAEWOULDBLOCK; on Linux and macOS EAGAIN is a failure of `connect` (no free port).
+export fn netConnecting(result: i64) -> bool {
+#if os == "windows"
+    return result == -E_AGAIN || result == -E_INPROGRESS || result == -E_INTR
+#else
+    return result == -E_INPROGRESS || result == -E_INTR
+#endif
+}
+
+impl NetError {
+    /// A short text for people; programs `switch` on the case.
+    fn toString(self: *NetError) -> String {
+        local out = String()
+        switch *self {
+            case NetError.WouldBlock { out.append("operation would block") }
+            case NetError.TimedOut { out.append("timed out") }
+            case NetError.ConnectionRefused { out.append("connection refused") }
+            case NetError.ConnectionReset { out.append("connection reset by peer") }
+            case NetError.ConnectionAborted { out.append("connection aborted") }
+            case NetError.BrokenPipe { out.append("broken pipe") }
+            case NetError.NotConnected { out.append("not connected") }
+            case NetError.AddressInUse { out.append("address already in use") }
+            case NetError.AddressNotAvailable { out.append("address not available") }
+            case NetError.NetworkUnreachable { out.append("network unreachable") }
+            case NetError.HostUnreachable { out.append("host unreachable") }
+            case NetError.PermissionDenied { out.append("permission denied") }
+            case NetError.Unsupported { out.append("not supported on this host") }
+            case NetError.MessageTooLong { out.append("message too long") }
+            case NetError.InvalidInput { out.append("invalid input") }
+            case NetError.NameNotFound { out.append("host name not found") }
+            case NetError.Closed { out.append("socket closed") }
+            case NetError.Other(code) { fmtAppend(&out, "OS error {}", code) }
+        }
+        return out
+    }
+}
+
+impl Display for NetError {
+    fn display(self, out: *String) {
+        local text = self.toString()
+        out.append(text.asStr())
+    }
+}

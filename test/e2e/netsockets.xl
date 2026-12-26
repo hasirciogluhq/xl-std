@@ -1,0 +1,651 @@
+// std/net sockets on the loopback interface, port 0 throughout, nothing outside the host: TcpStream, TcpListener and UdpSocket over
+// IPv4 and IPv6, their errors, time limits, options and closing, and that another socket cannot take over a port in use. A host
+// without IPv6 (a Linux container) runs the IPv4 half and says so on a `SKIP:` line; anywhere else that is a failure.
+from "std" import String, Vec, Result, IpAddr, SocketAddr, NetError, TcpStream, TcpListener, UdpSocket, ListenOptions, Shutdown
+from "std" import Received, println, ipv4, ipv6Any, ipv6Loopback, parseIp, threadStart, threadJoin
+from "std/net/raw" import rawHandle
+from "std/sys" import sysClockNanos, sysSocket, sysClose, sysBindAddr, sysSetSocketOption, sysSocketOption, sysIsInheritable
+from "std/sys" import SocketOption, Poller
+
+define LOOPBACK = 2130706433          // 127.0.0.1
+define BIG = 8388608                  // 8 MiB, more than the buffers of a connection take at once
+define LOOPBACK_INDEX = 1             // `lo`, `lo0` and the loopback pseudo interface of Windows
+
+global failures: i32 = 0
+
+#if os == "windows"
+@library("kernel32") declare fn GetModuleHandleA(name: *u8) -> *void
+@library("kernel32") declare fn GetProcAddress(module: *void, name: *u8) -> *void
+#endif
+
+fn check(ok: bool, what: str) {
+    if ok { return }
+    failures += 1
+    println("FAIL: {}", what)
+}
+
+fn failsWith<T>(r: Result<T, NetError>, want: NetError) -> bool {
+    switch r {
+        case Result.Ok(_) {
+            println("  succeeded, expected: {}", &want)
+            return false
+        }
+        case Result.Err(e) {
+            local got = e.toString()
+            local expected = want.toString()
+            if got.equals(expected.asStr()) { return true }
+            println("  got `{}`, expected `{}`", &got, &expected)
+            return false
+        }
+    }
+}
+
+fn succeeded(r: Result<(), NetError>, what: str) {
+    switch r {
+        case Result.Ok(_) { }
+        case Result.Err(e) {
+            println("  {}", &e)
+            check(false, what)
+        }
+    }
+}
+
+/// Wine is not Windows where a port is shared: it applies the rules of its host.
+fn underWine() -> bool {
+#if os == "windows"
+    return GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nil
+#else
+    return false
+#endif
+}
+
+fn loopback(v6: bool) -> IpAddr {
+    return v6 ? ipv6Loopback() : ipv4(LOOPBACK)
+}
+
+fn anyPort(v6: bool) -> SocketAddr {
+    return SocketAddr.of(loopback(v6), 0)
+}
+
+fn zeros(n: usize) -> Vec<u8> {
+    local v = Vec<u8>()
+    v.reserve(n)
+    for i in 0..n { v.push(0) }
+    return v
+}
+
+fn millisSince(start: i64) -> i64 {
+    return (sysClockNanos() - start) / 1000000
+}
+
+fn inheritable(handle: i32) -> bool {
+    return sysIsInheritable(handle)
+}
+
+/// Reads until `into` has `n` bytes or the stream ends.
+fn readExact(stream: *TcpStream, into: *String, n: usize) -> Result<(), NetError> {
+    while into.length() < n {
+        if stream.read(into, n - into.length())? == 0 { break }
+    }
+    return Result.Ok(())
+}
+
+// ---- TCP -----------------------------------------------------------------------------------------
+
+struct Drain { stream: *TcpStream, total: usize, wrong: usize }
+
+/// Reads to the end in small pieces and checks the pattern of `bigTransfer`.
+fn drain(arg: *void) {
+    local job = arg as *Drain
+    local buf = zeros(4093)
+    while true {
+        switch job.stream.read(buf.asMutSlice()) {
+            case Result.Ok(n) {
+                if n == 0 { return }
+                for i in 0..n {
+                    if *buf.get(i) != ((job.total + i) % 251) as u8 { job.wrong += 1 }
+                }
+                job.total += n
+            }
+            case Result.Err(e) {
+                job.wrong += 1
+                return
+            }
+        }
+    }
+}
+
+fn bigTransfer(client: *TcpStream, server: *TcpStream) -> Result<(), NetError> {
+    local data = zeros(BIG)
+    for i in 0 as usize..BIG { *data.get(i) = (i % 251) as u8 }
+    local job = Drain { stream: server, total: 0, wrong: 0 }
+    local reader = threadStart(drain, &job as *void)
+    local sent = client.writeAll(data.asSlice())
+    succeeded(client.shutdown(Shutdown.Write), "shutdown write")
+    threadJoin(reader)
+    succeeded(sent, "writeAll of 8 MiB")
+    check(job.total == BIG && job.wrong == 0, "8 MiB arrive whole and in order")
+    return Result.Ok(())
+}
+
+fn basics(v6: bool) -> Result<(), NetError> {
+    local listener = TcpListener.bind(anyPort(v6))?
+    local at = listener.localAddr()?
+    check(at.port != 0 && at.ip == loopback(v6), "a listener on port 0 tells its port")
+    local client = TcpStream.connect(at)?
+    local (server, peer) = listener.accept()?
+    check(peer == client.localAddr()?, "accept names the peer")
+    check(server.peerAddr()? == peer && client.peerAddr()? == at && server.localAddr()? == at, "both ends agree on the addresses")
+
+    check(!inheritable(rawHandle(&listener).unwrap()), "the listener is not inherited by child processes")
+    check(!inheritable(rawHandle(&client).unwrap()), "the client is not inherited by child processes")
+    check(!inheritable(rawHandle(&server).unwrap()), "an accepted connection is not inherited by child processes")
+
+    // A read takes no more than there is room for, and the rest stays for the next one.
+    local text = String("0123456789")
+    client.writeAll(&text)?
+    local small = zeros(4)
+    local first = server.read(small.asMutSlice())?
+    check(first > 0 && first <= 4 && *small.get(0) == b'0', "a read into 4 bytes")
+    local rest = String()
+    readExact(&server, &rest, 10 - first)?
+    check(rest.equals(text.asStr()[first..]), "the other bytes follow")
+    check(server.read(&rest, 0)? == 0, "a read of nothing")
+    check(client.write(&String())? == 0, "a write of nothing")
+    check(server.write(&text)? == 10, "one write of 10 bytes")
+    local back = String("> ")
+    readExact(&client, &back, 12)?
+    check(back.equals("> 0123456789"), "read appends to a String")
+
+    // Time limits and non-blocking mode.
+    server.setReadTimeout(150)?
+    local start = sysClockNanos()
+    check(failsWith(server.read(small.asMutSlice()), NetError.TimedOut), "a read gives up at its time limit")
+    check(millisSince(start) >= 100, "and not before it")
+    server.setReadTimeout(0)?
+    server.setNonBlocking(true)?
+    check(failsWith(server.read(small.asMutSlice()), NetError.WouldBlock), "a non-blocking read does not wait")
+    server.setNonBlocking(false)?
+
+    client.setWriteTimeout(150)?
+    local data = zeros(BIG)
+    check(failsWith(client.writeAll(data.asSlice()), NetError.TimedOut), "a write to a peer that does not read gives up")
+    client.setWriteTimeout(0)?
+    client.setNonBlocking(true)?
+    local blocked = false
+    for i in 0..64 {
+        switch client.write(data.asSlice()) {
+            case Result.Ok(n) { check(n < BIG, "a non-blocking write takes a part") }
+            case Result.Err(e) {
+                switch e {
+                    case NetError.WouldBlock { blocked = true }
+                    default { println("  {}", &e) }
+                }
+                break
+            }
+        }
+    }
+    check(blocked, "a full connection answers a non-blocking write with WouldBlock")
+
+    // Options.
+    local handle = rawHandle(&client).unwrap()
+    client.setNoDelay(true)?
+    client.setKeepAlive(true)?
+    check(sysSocketOption(handle, SocketOption.NoDelay) == 1 && sysSocketOption(handle, SocketOption.KeepAlive) == 1, "options on")
+    client.setNoDelay(false)?
+    client.setKeepAlive(false)?
+    check(sysSocketOption(handle, SocketOption.NoDelay) == 0 && sysSocketOption(handle, SocketOption.KeepAlive) == 0, "options off")
+
+    // Closing.
+    client.close()
+    client.close()
+    check(rawHandle(&client).isNone(), "no handle after close")
+    check(failsWith(client.read(small.asMutSlice()), NetError.Closed), "read after close")
+    check(failsWith(client.write(&text), NetError.Closed), "write after close")
+    check(failsWith(client.shutdown(Shutdown.Both), NetError.Closed), "shutdown after close")
+    check(failsWith(client.peerAddr(), NetError.Closed), "peerAddr after close")
+    listener.close()
+    check(failsWith(listener.accept(), NetError.Closed), "accept after close")
+    return Result.Ok(())
+}
+
+fn halfClose(v6: bool) -> Result<(), NetError> {
+    local listener = TcpListener.bind(anyPort(v6))?
+    local client = TcpStream.connect(listener.localAddr()?)?
+    local (server, peer) = listener.accept()?
+    bigTransfer(&client, &server)?
+    // The client has ended its sending, and can still receive.
+    local got = String()
+    check(server.read(&got, 16)? == 0, "the end of the stream is 0")
+    server.writeAll(&String("bye"))?
+    readExact(&client, &got, 3)?
+    check(got.equals("bye"), "receive after shutdown of the sending side")
+    check(failsWith(client.write(&got), NetError.BrokenPipe), "a write after shutdown of the sending side")
+    client.shutdown(Shutdown.Read)?
+    check(client.read(&got, 16)? == 0, "a read after shutdown of the receiving side")
+    return Result.Ok(())
+}
+
+/// The peer goes away while this side still sends: an error, and no SIGPIPE that ends the process.
+fn earlyClose(v6: bool) -> Result<(), NetError> {
+    local listener = TcpListener.bind(anyPort(v6))?
+    local client = TcpStream.connect(listener.localAddr()?)?
+    {
+        local (server, peer) = listener.accept()?
+    }                                              // dropped here, which closes it
+    local got = String()
+    client.setReadTimeout(2000)?
+    check(client.read(&got, 16)? == 0, "drop closes the connection: the peer reads the end")
+    local data = String("late")
+    local reported = false
+    for i in 0..200 {
+        switch client.write(&data) {
+            case Result.Ok(_) { }
+            case Result.Err(e) {
+                switch e {
+                    case NetError.BrokenPipe, NetError.ConnectionReset, NetError.ConnectionAborted { reported = true }
+                    default { println("  {}", &e) }
+                }
+                break
+            }
+        }
+    }
+    check(reported, "writing to a closed peer fails")
+    return Result.Ok(())
+}
+
+/// An address at which nothing listens: a listener that was dropped.
+fn deadAddress(v6: bool) -> Result<SocketAddr, NetError> {
+    local listener = TcpListener.bind(anyPort(v6))?
+    return listener.localAddr()
+}
+
+fn refusedAndByName(v6: bool) -> Result<(), NetError> {
+    local dead = deadAddress(v6)?
+    check(failsWith(TcpStream.connect(dead), NetError.ConnectionRefused), "connect to a dropped listener")
+    check(failsWith(TcpStream.connectTimeout(dead, 10000), NetError.ConnectionRefused), "the same with a time limit")
+
+    local listener = TcpListener.bind(anyPort(v6))?
+    local at = listener.localAddr()?
+    local literal = String(v6 ? "::1" : "127.0.0.1")
+    local byLiteral = TcpStream.connectHost(&literal, at.port)?
+    check(byLiteral.peerAddr()? == at, "connectHost with an IP literal")
+    local limited = TcpStream.connectTimeout(at, 5000)?
+    local (one, first) = listener.accept()?
+    local (two, second) = listener.accept()?
+    // The connection made with a time limit is blocking again.
+    limited.setReadTimeout(150)?
+    local start = sysClockNanos()
+    local got = String()
+    check(failsWith(limited.read(&got, 1), NetError.TimedOut) && millisSince(start) >= 100, "blocking after connectTimeout")
+    return Result.Ok(())
+}
+
+fn byName() -> Result<(), NetError> {
+    local listener = TcpListener.bind(anyPort(false))?
+    local port = listener.localAddr()?.port
+    local name = String("localhost")
+    local client = TcpStream.connectHost(&name, port, 5000)?          // ::1 refuses, 127.0.0.1 accepts
+    check(client.peerAddr()?.ip == loopback(false), "connectHost tries each address of a name")
+    local nothing = String()
+    check(failsWith(TcpStream.connectHost(&nothing, port), NetError.NameNotFound), "a name without an address")
+    return Result.Ok(())
+}
+
+/// A listener whose queue is full answers no new attempt on Linux, so there the time limit of `connectTimeout` is what ends it.
+/// macOS and Windows reset or refuse such an attempt at once, so they only show that it fails.
+fn connectTimeout() -> Result<(), NetError> {
+    local options = ListenOptions.defaults()
+    options.backlog = 1
+    local listener = TcpListener.bind(anyPort(false), options)?
+    local at = listener.localAddr()?
+    local held = Vec<TcpStream>()
+    for i in 0..600 {
+        local start = sysClockNanos()
+        switch TcpStream.connectTimeout(at, 300) {
+            case Result.Ok(stream) { held.push(stream) }
+            case Result.Err(e) {
+#if os == "linux"
+                local got = e.toString()
+                check(got.equals("timed out"), "connect to a full queue times out")
+                local waited = millisSince(start)
+                check(waited >= 250 && waited < 5000, "after its own time limit")
+#else
+                switch e {
+                    case NetError.ConnectionRefused, NetError.ConnectionReset, NetError.TimedOut { }
+                    default {
+                        println("  {}", &e)
+                        check(false, "connect to a full queue")
+                    }
+                }
+#endif
+                return Result.Ok(())
+            }
+        }
+    }
+    check(false, "the queue of a listener with backlog 1 never filled")
+    return Result.Ok(())
+}
+
+fn nonBlockingAccept(v6: bool) -> Result<(), NetError> {
+    local listener = TcpListener.bind(anyPort(v6))?
+    listener.setNonBlocking(true)?
+    check(failsWith(listener.accept(), NetError.WouldBlock), "a non-blocking accept does not wait")
+    // The handle drives a Poller, as an event loop does.
+    local poller = Poller()
+    local handle = rawHandle(&listener).unwrap()
+    check(poller.watch(handle, false, 7), "watch the listener")
+    local client = TcpStream.connect(listener.localAddr()?)?
+    local ready = Vec<usize>()
+    check(poller.wait(&ready, 5000) == 1 && *ready.get(0) == 7, "the listener becomes readable")
+    local (server, peer) = listener.accept()?
+    server.setReadTimeout(150)?
+    local start = sysClockNanos()
+    local got = String()
+    check(failsWith(server.read(&got, 1), NetError.TimedOut) && millisSince(start) >= 100, "the accepted stream is blocking")
+    return Result.Ok(())
+}
+
+/// Another socket cannot take a port that is in use, and a new listener can take the port of one that has just closed.
+fn ownership(v6: bool) -> Result<(), NetError> {
+    local at = anyPort(v6)
+    {
+        local listener = TcpListener.bind(at)?
+        at = listener.localAddr()?
+        check(failsWith(TcpListener.bind(at), NetError.AddressInUse), "a second listener on the port")
+        local thief = sysSocket(false, v6)
+        check(thief >= 0, "a raw socket")
+        defer sysClose(thief)
+        check(sysSetSocketOption(thief, SocketOption.ReuseAddress, true) == 0, "SO_REUSEADDR on the raw socket")
+        check(sysBindAddr(thief, &at.ip, at.port) != 0, "SO_REUSEADDR does not take over a listening port")
+
+        // The server closes first, so its end of the connection is left in TIME_WAIT on the port.
+        local client = TcpStream.connect(at)?
+        local (server, peer) = listener.accept()?
+        server.close()
+        local got = String()
+        client.setReadTimeout(2000)?
+        check(client.read(&got, 1)? == 0, "the client sees the close")
+    }
+    if underWine() {
+        println("SKIP: rebinding a port in TIME_WAIT, Wine applies the rules of its host")
+    } else {
+        local again = TcpListener.bind(at)?
+        check(again.localAddr()? == at, "the port is free for a new listener at once")
+    }
+
+    // A listener that owns its address strictly, on every interface: nobody gets in with a more specific address. macOS (as
+    // every BSD) lets a socket of the same user do that, so it is not asked there.
+#if os != "macos"
+    if underWine() {
+        println("SKIP: a strict wildcard listener, Wine does not apply SO_EXCLUSIVEADDRUSE")
+        return Result.Ok(())
+    }
+    local options = ListenOptions.defaults()
+    options.reuseAddress = false
+    local any = v6 ? ipv6Any() : ipv4(0)
+    local owner = TcpListener.bind(SocketAddr.of(any, 0), options)?
+    local narrow = SocketAddr.of(loopback(v6), owner.localAddr()?.port)
+    local thief = sysSocket(false, v6)
+    defer sysClose(thief)
+    sysSetSocketOption(thief, SocketOption.ReuseAddress, true)
+    check(sysBindAddr(thief, &narrow.ip, narrow.port) != 0, "SO_REUSEADDR does not get in under a strict wildcard listener")
+#endif
+    return Result.Ok(())
+}
+
+fn dualStack() -> Result<(), NetError> {
+    local both = TcpListener.bind(SocketAddr.of(ipv6Any(), 0))?
+    local port = both.localAddr()?.port
+    local four = TcpStream.connect(SocketAddr.of(loopback(false), port))?
+    local (server, peer) = both.accept()?
+    check(!peer.ip.v6 && peer.ip == loopback(false), "an IPv4 client of :: is named by its IPv4 address")
+    check(!server.peerAddr()?.ip.v6, "and peerAddr says the same")
+    local six = TcpStream.connect(SocketAddr.of(loopback(true), port))?
+    local (server6, peer6) = both.accept()?
+    check(peer6.ip == loopback(true), "an IPv6 client of ::")
+
+    local options = ListenOptions.defaults()
+    options.v6Only = true
+    local only = TcpListener.bind(SocketAddr.of(ipv6Any(), 0), options)?
+    local onlyPort = only.localAddr()?.port
+    check(failsWith(TcpStream.connectTimeout(SocketAddr.of(loopback(false), onlyPort), 10000), NetError.ConnectionRefused),
+          "a v6Only listener refuses IPv4")
+    local allowed = TcpStream.connect(SocketAddr.of(loopback(true), onlyPort))?
+    return Result.Ok(())
+}
+
+// ---- UDP -----------------------------------------------------------------------------------------
+
+fn datagrams(v6: bool) -> Result<(), NetError> {
+    local a = UdpSocket.bind(anyPort(v6))?
+    local b = UdpSocket.bind(anyPort(v6))?
+    local atA = a.localAddr()?
+    local atB = b.localAddr()?
+    check(atA.port != 0 && atA.port != atB.port, "two sockets, two ports")
+    check(!inheritable(rawHandle(&a).unwrap()), "a UDP socket is not inherited by child processes")
+    a.setReadTimeout(3000)?
+    b.setReadTimeout(3000)?
+
+    local text = String("datagram")
+    check(a.sendTo(&text, atB)? == 8, "sendTo")
+    local got = String("> ")
+    local r = b.receiveFrom(&got, 1500)?
+    check(r.len == 8 && !r.truncated && r.sender == atA && got.equals("> datagram"), "receiveFrom names the sender")
+
+    // Empty.
+    check(a.sendTo(&String(), atB)? == 0, "an empty datagram is sent")
+    got.clear()
+    r = b.receiveFrom(&got, 1500)?
+    check(r.len == 0 && !r.truncated && r.sender == atA, "and received")
+
+    // Truncation is told, the exact size is not truncation, and the next datagram is whole.
+    local long = zeros(100)
+    for i in 0 as usize..100 { *long.get(i) = i as u8 }
+    a.sendTo(long.asSlice(), atB)?
+    a.sendTo(long.asSlice(), atB)?
+    a.sendTo(&text, atB)?
+    local small = zeros(10)
+    r = b.receiveFrom(small.asMutSlice())?
+    check(r.len == 10 && r.truncated && r.sender == atA && *small.get(9) == 9, "a cut datagram is reported")
+    local exact = zeros(100)
+    r = b.receiveFrom(exact.asMutSlice())?
+    check(r.len == 100 && !r.truncated && *exact.get(99) == 99, "an exact fit is not cut")
+    got.clear()
+    r = b.receiveFrom(&got, 1500)?
+    check(!r.truncated && got.equals("datagram"), "the next datagram is untouched")
+    a.sendTo(&text, atB)?
+    r = b.receiveFrom(&got, 0)?
+    check(r.len == 0 && r.truncated && got.equals("datagram"), "no room at all")
+
+    // The largest datagrams: 65535 less the UDP header, and for IPv4 less its own header too.
+    local max: usize = v6 ? 65527 : 65507
+    local huge = zeros(max + 1)
+    *huge.get(max - 1) = 42
+    check(failsWith(a.sendTo(huge.asSlice(), atB), NetError.MessageTooLong), "one byte more than the largest")
+    check(failsWith(a.sendTo(zeros(70000).asSlice(), atB), NetError.MessageTooLong), "far more than the largest")
+    check(a.sendTo(huge.asSlice()[..max], atB)? == max, "the largest datagram is sent")
+    got.clear()
+    r = b.receiveFrom(&got, 65535)?
+    check(r.len == max && !r.truncated && got.at(max - 1) == 42, "and received whole")
+
+    // Taking over the port, before the sockets are connected (a socket of another peer may share the port of a connected one).
+    local thief = sysSocket(true, v6)
+    check(thief >= 0, "a raw socket")
+    defer sysClose(thief)
+    check(sysSetSocketOption(thief, SocketOption.ReuseAddress, true) == 0, "SO_REUSEADDR on the raw socket")
+    check(sysBindAddr(thief, &atB.ip, atB.port) != 0, "SO_REUSEADDR does not take over a bound UDP port")
+    check(failsWith(UdpSocket.bind(atB), NetError.AddressInUse), "a second socket on the port")
+
+    // Connected.
+    check(failsWith(a.send(&text), NetError.NotConnected), "send before connect")
+    a.connect(atB)?
+    b.connect(atA)?
+    check(a.peerAddr()? == atB, "peerAddr of a connected socket")
+    check(a.send(&text)? == 8 && b.send(long.asSlice())? == 100, "send")
+    got.clear()
+    r = b.receive(&got, 1500)?
+    check(r.len == 8 && got.equals("datagram") && r.sender == atA, "receive into a String")
+    r = a.receive(small.asMutSlice())?
+    check(r.len == 10 && r.truncated, "receive reports a cut datagram too")
+    check(a.send(&String())? == 0, "an empty datagram on a connected socket")
+    got.clear()
+    r = b.receive(&got, 1500)?
+    check(r.len == 0, "arrives")
+
+    // Time limit, non-blocking mode, the wrong version.
+    b.setReadTimeout(150)?
+    local start = sysClockNanos()
+    check(failsWith(b.receiveFrom(&got, 16), NetError.TimedOut) && millisSince(start) >= 100, "receive gives up at its limit")
+    b.setNonBlocking(true)?
+    check(failsWith(b.receive(small.asMutSlice()), NetError.WouldBlock), "a non-blocking receive does not wait")
+    local other = SocketAddr.of(loopback(!v6), atB.port)
+    check(failsWith(a.sendTo(&text, other), NetError.InvalidInput), "sendTo an address of the other version")
+    check(failsWith(a.connect(other), NetError.InvalidInput), "connect to the other version")
+
+    a.setBroadcast(true)?
+    check(sysSocketOption(rawHandle(&a).unwrap(), SocketOption.Broadcast) == 1, "broadcast on")
+    a.setBroadcast(false)?
+    check(sysSocketOption(rawHandle(&a).unwrap(), SocketOption.Broadcast) == 0, "broadcast off")
+
+    // Closing frees the port.
+    a.close()
+    check(failsWith(a.send(&text), NetError.Closed), "send after close")
+    check(failsWith(a.receiveFrom(&got, 16), NetError.Closed), "receive after close")
+    local again = UdpSocket.bind(atA)?
+    return Result.Ok(())
+}
+
+fn multicastV4() -> Result<(), NetError> {
+    local group = parseIp(&String("239.255.77.7")).unwrap()
+    local local4 = loopback(false)
+    local receiver = UdpSocket.bind(SocketAddr.of(ipv4(0), 0))?
+    local sender = UdpSocket.bind(anyPort(false))?
+    local to = SocketAddr.of(group, receiver.localAddr()?.port)
+    receiver.setReadTimeout(3000)?
+    receiver.joinMulticastV4(group, local4)?
+    sender.setMulticastInterfaceV4(local4)?
+    local text = String("to the group")
+    sender.sendTo(&text, to)?
+    local got = String()
+    receiver.receiveFrom(&got, 1500)?
+    check(got.equals(text.asStr()), "a member of an IPv4 group receives")
+    receiver.leaveMulticastV4(group, local4)?
+    sender.sendTo(&text, to)?
+    receiver.setReadTimeout(300)?
+    check(failsWith(receiver.receiveFrom(&got, 1500), NetError.TimedOut), "after leaving it does not")
+    check(receiver.leaveMulticastV4(group, local4).isErr(), "leaving twice fails")
+    check(failsWith(receiver.joinMulticastV4(local4, local4), NetError.InvalidInput), "a unicast address is no group")
+    check(failsWith(receiver.joinMulticastV6(ipv6Any(), 0), NetError.InvalidInput), "an IPv6 group on an IPv4 socket")
+    return Result.Ok(())
+}
+
+/// Emulators lack some IPv6 multicast options: QEMU's user emulation, which runs the 32-bit Linux builds on a 64-bit host, does not
+/// pass them on (ENOPROTOOPT, 92), and Wine has no IPv6 group (WSAEOPNOTSUPP, 10045). Real kernels have them, so only those two
+/// errors of those two cases are excused, and it is told.
+fn emulatorRefuses(e: *NetError) -> bool {
+    local missing: i32 = 0
+#if os == "linux" && pointerWidth == 32
+    missing = 92
+#elif os == "windows"
+    if underWine() { missing = 10045 }
+#endif
+    switch *e {
+        case NetError.Other(code) {
+            if missing == 0 || code != missing { return false }
+            println("SKIP: IPv6 multicast, the emulator does not have it")
+            return true
+        }
+        default { return false }
+    }
+}
+
+fn multicastV6() -> Result<(), NetError> {
+    local group = parseIp(&String("ff02::1:7777")).unwrap()
+    local receiver = UdpSocket.bind(SocketAddr.of(ipv6Any(), 0))?
+    local sender = UdpSocket.bind(SocketAddr.of(ipv6Any(), 0))?
+    local to = SocketAddr.of(group, receiver.localAddr()?.port)
+    to.ip.zone = LOOPBACK_INDEX
+    switch receiver.joinMulticastV6(group, LOOPBACK_INDEX) {
+        case Result.Ok(_) { }
+        case Result.Err(e) {
+            if emulatorRefuses(&e) { return Result.Ok(()) }
+            println("  {}", &e)
+            check(false, "join an IPv6 group")
+            return Result.Ok(())
+        }
+    }
+    switch sender.setMulticastInterfaceV6(LOOPBACK_INDEX) {
+        case Result.Ok(_) { }
+        case Result.Err(e) {
+            if emulatorRefuses(&e) { return Result.Ok(()) }
+            println("  {}", &e)
+            check(false, "choose the IPv6 multicast interface")
+            return Result.Ok(())
+        }
+    }
+    receiver.setReadTimeout(3000)?
+    local text = String("to the group")
+    switch sender.sendTo(&text, to) {
+        case Result.Ok(_) {
+            local got = String()
+            receiver.receiveFrom(&got, 1500)?
+            check(got.equals(text.asStr()), "a member of an IPv6 group receives")
+        }
+        case Result.Err(e) {
+#if os == "linux"
+            // The loopback interface of Linux has no IPv6 multicast route.
+            println("SKIP: IPv6 multicast delivery over loopback: {}", &e)
+#else
+            println("  {}", &e)
+            check(false, "send to an IPv6 group")
+#endif
+        }
+    }
+    receiver.leaveMulticastV6(group, LOOPBACK_INDEX)?
+    check(receiver.leaveMulticastV6(group, LOOPBACK_INDEX).isErr(), "leaving an IPv6 group twice fails")
+    check(failsWith(receiver.joinMulticastV4(ipv4(0xEFFF4D07), ipv4(0)), NetError.InvalidInput), "an IPv4 group on an IPv6 socket")
+    return Result.Ok(())
+}
+
+fn section(r: Result<(), NetError>, name: str) {
+    succeeded(r, name)
+}
+
+@entry fn main() -> i32 {
+    section(basics(false), "IPv4 stream basics")
+    section(halfClose(false), "IPv4 half close")
+    section(earlyClose(false), "IPv4 early close")
+    section(refusedAndByName(false), "IPv4 refused")
+    section(byName(), "by name")
+    section(connectTimeout(), "connect time limit")
+    section(nonBlockingAccept(false), "IPv4 non-blocking accept")
+    section(ownership(false), "IPv4 port ownership")
+    section(datagrams(false), "IPv4 datagrams")
+    section(multicastV4(), "IPv4 multicast")
+
+    local hasV6 = true
+    switch UdpSocket.bind(anyPort(true)) {
+        case Result.Ok(_) { }
+        case Result.Err(e) {
+            hasV6 = false
+#if os != "linux"
+            check(false, "bind ::1")
+#endif
+            println("SKIP: all IPv6 socket tests, no IPv6 on this host: {}", &e)
+        }
+    }
+    if hasV6 {
+        section(basics(true), "IPv6 stream basics")
+        section(halfClose(true), "IPv6 half close")
+        section(earlyClose(true), "IPv6 early close")
+        section(refusedAndByName(true), "IPv6 refused")
+        section(nonBlockingAccept(true), "IPv6 non-blocking accept")
+        section(ownership(true), "IPv6 port ownership")
+        section(dualStack(), "dual stack")
+        section(datagrams(true), "IPv6 datagrams")
+        section(multicastV6(), "IPv6 multicast")
+    }
+    if failures == 0 { println("netsockets ok") }
+    return failures == 0 ? 0 : 1
+}
