@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.14.0](https://github.com/hasirciogluhq/xl-std/compare/v1.13.0...v1.14.0) (2026-12-26)
+
+
+### Features
+
+* **net:** add TcpStream, TcpListener and UdpSocket ([181d581](https://github.com/hasirciogluhq/xl-std/commit/181d5810e7cd4c6029d845694c3de552c88793d5))
+* **str:** String lends its text as str and Vec its elements as a slice ([9e3e7c4](https://github.com/hasirciogluhq/xl-std/commit/9e3e7c4e2b73928fe65da7f6a26ce66a5035bbec))
+
+
+### Bug Fixes
+
+* **io:** fsReadAllString reads only regular files, to their end, and never panics on a stated size ([2bd6d81](https://github.com/hasirciogluhq/xl-std/commit/2bd6d818a8061d308d27d7bd211b9fc27b75a4df))
+* **io:** pass statx a pointer to its empty path, so fsReadAllString reads on x86-64 Linux ([0636cc2](https://github.com/hasirciogluhq/xl-std/commit/0636cc2a1224f8ab033fd4da937d88fdca4e2fa2))
+
 ## [1.13.0](https://github.com/hasirciogluhq/xl-std/compare/v1.12.0...v1.13.0) (2026-12-26)
 
 
