@@ -1,4 +1,4 @@
-// std/crypto/x509/x509: a DER reader and X.509 v3 certificate parser (RFC 5280) for the TLS client. It reads
+// std/crypto/x509/x509: a DER reader and X.509 v3 certificate parser (RFC 5280) for a TLS client. It reads
 // exactly what chain validation needs: names, validity, public key (RSA, EC P-256 / P-384), the
 // signature, basicConstraints / keyUsage / subjectAltName. Nothing is copied or allocated: a `Cert`
 // holds pointers into the DER buffer it was parsed from, which must outlive it.

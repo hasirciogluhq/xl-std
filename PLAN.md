@@ -29,7 +29,6 @@ Finished work lives in the code, `xlang-docs/std/` and git history.
 - Path module: `join`, `parent`, `fileName`, `extension`, `normalize`, `relative`, per-OS separators.
 - `copyFile`, recursive `walkDir`, `tempFile`, `tempDir`.
 - Remove the `fs*` family (`*u8` paths); `files.*` on `*String` is the only file API.
-- Compression and archive on `Reader` / `Writer` (streaming gzip, tar).
 
 ## 6. OS
 - Signal handling (SIGINT, SIGTERM; `SetConsoleCtrlHandler` on Windows).
@@ -49,22 +48,8 @@ Finished work lives in the code, `xlang-docs/std/` and git history.
 ## 8. Encoding
 - JSON value tree (`parse` → `JsonValue`, serialize); one JSON module, remove `json.xl` (`*u8`).
 - CSV writer; `csvRecord` on `*String`.
-- URL encoding and query strings in `encoding` (moved out of `http/url`).
+- URL encoding and query strings in `encoding`.
 - INI and `.env`; YAML and XML later.
-
-## 9. TLS
-- Public API and record/handshake buffers on `String`, `Vec` and the phase 5 streams (`tlsConnect`, `tlsRead`, `tlsWrite`, credential loaders).
-- One PEM reader: `tls/truststore` keeps its own copy of `encoding/pem` (block scan and base64 table).
-- TLS 1.3 client: HelloRetryRequest; P-256 / P-384 key shares. X25519MLKEM768 in both roles.
-- ALPN (RFC 7301); server-side SNI with several certificates; client certificates.
-- Session resumption: 1.3 PSK tickets, 1.2 tickets (RFC 5077).
-- AES-CCM suites; Ed25519 certificates.
-
-## 10. HTTP
-- Client per RFC 9110/9112: keep-alive and pooling, chunked request bodies, decompression, cookies (RFC 6265), proxies, `Expect: 100-continue`, an exchange timeout.
-- Static files and range requests.
-- WebSocket (RFC 6455).
-- HTTP/2 (RFC 9113, 7541; needs ALPN).
 
 ## Later
 - Regex.
@@ -74,5 +59,4 @@ Finished work lives in the code, `xlang-docs/std/` and git history.
 - `testing`: generic `expectEq<T>`, benchmarks.
 
 ## Decisions
-- TLS older than 1.2, RSA key transport, FFDHE and CBC suites stay out, as in rustls (RFC 8996 deprecates TLS 1.0 and 1.1).
-- No TLS 1.3 0-RTT (replay risk, RFC 8446 section 8).
+- TLS, HTTP, S3, compression and archives stay out of the standard library; they are packages.

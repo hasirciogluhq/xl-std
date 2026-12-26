@@ -8,18 +8,25 @@ The standard library of the [xlang](https://github.com/hasirciogluhq/xlang) lang
 xlang.toml        the package: name, and `root = "src"` (the import root; a package user imports "github.com/hasirciogluhq/xl-std")
 src/
   index.xl        re-exports every area (`import "std"` gives all of it)
-  <area>/         one folder per area, each with its own index.xl: runtime, mem, str, collections, io, os, sys, net, tls, http, ...
+  <area>/         one folder per area, each with its own index.xl: runtime, mem, str, collections, io, os, sys, net, crypto, encoding, ...
     index.xl      what the area exports
     <file>.xl     the code; siblings import as "name", parents as "../name"
   sys/            the only place with OS calls (syscalls, libSystem, kernel32/ntdll), one file per area, routed with `#if os`
 test/
   unit/           `*.test.xl` suites (std/testing), platform independent (no OS access); run.sh builds and runs them
   e2e/            platform-related programs (OS, CPU, network); tests.txt is the table, run.sh and runner.xl run it
-scripts/          tags.sh (STD-TAGS.md), tls.sh (the copy of xl-xls in src/tls) and install-hooks.sh
+scripts/          tags.sh (STD-TAGS.md) and install-hooks.sh
 .github/          CI and release workflows, and the script that installs the compiler
 ```
 
-`src/tls` is a copy of [xl-xls](https://github.com/hasirciogluhq/xl-xls), written by `scripts/tls.sh sync` from the release the script names: change TLS there, not here. CI refuses a copy that differs.
+TLS, HTTP, S3, compression and archives are not part of the standard library; they are packages:
+
+| Package | Content |
+|---|---|
+| [xl-xls](https://github.com/hasirciogluhq/xl-xls) | TLS |
+| [xl-http](https://github.com/hasirciogluhq/xl-http), [xl-web](https://github.com/hasirciogluhq/xl-web), [xl-fetch](https://github.com/hasirciogluhq/xl-fetch) | HTTP protocol, server, client |
+| [xl-s3](https://github.com/hasirciogluhq/xl-s3) | S3 and SigV4 |
+| [xl-compress](https://github.com/hasirciogluhq/xl-compress) | DEFLATE, zlib, gzip |
 
 `src/` is the root of the library because `xlang.toml` names it as `[package] root`; a release archive flattens `src/` to the archive root, because the module root is what the compiler is given. Tests, CI files and this README are not part of a release archive.
 
@@ -124,7 +131,7 @@ XLANG_E2E_FILTER='^process$' test/e2e/run.sh             # one program
 
 `.github/workflows/ci.yml` installs `xl` and `xlc` with the toolchain action of [xlang](https://github.com/hasirciogluhq/xlang): the newest **stable** release when there is one, otherwise the newest **pre-release** (`-rc.N`). It then type-checks the library for every supported target and runs the unit and end-to-end suites on Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows. While the compiler repository is private, add the repository secret `XLC_TOKEN` (a token with read access to it).
 
-Releases are made by [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/) on `main` (`feat(net): ...`, `fix(tls): ...`). It keeps a release pull request open; merging it writes `CHANGELOG.md`, tags the merge commit and starts `.github/workflows/release.yml`, which checks the tag (`vMAJOR.MINOR.PATCH`, a suffix after `-` makes it a pre-release), runs the CI workflow, and attaches `xl-std_<version>.tar.gz` and its checksum to the GitHub release, a draft until then. A tag never moves.
+Releases are made by [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/) on `main` (`feat(net): ...`, `fix(net): ...`). It keeps a release pull request open; merging it writes `CHANGELOG.md`, tags the merge commit and starts `.github/workflows/release.yml`, which checks the tag (`vMAJOR.MINOR.PATCH`, a suffix after `-` makes it a pre-release), runs the CI workflow, and attaches `xl-std_<version>.tar.gz` and its checksum to the GitHub release, a draft until then. A tag never moves.
 
 ## Comment tags
 

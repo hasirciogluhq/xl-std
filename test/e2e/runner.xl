@@ -1,7 +1,7 @@
 // Native end-to-end runner, written in xlang with the stdlib's own `std/os/process`. It reads the table `tests.txt` (see its header),
 // builds every program with `xlc` against this repository's stdlib, starts it as a child process and compares the exit code and the
 // output. Exit status: 0 when every entry passed, 1 otherwise. Runs on Linux and macOS (an entry point with arguments is not available
-// on Windows); the Docker and CrossOver legs and the TLS server/client pairs are in `run.sh`.
+// on Windows); the Docker and CrossOver legs are in `run.sh`.
 //
 //   xlc test/e2e/runner.xl -M std=. --import std -DfeatureDefaultAllocator=true -o e2e-runner
 //   ./e2e-runner <path/to/xlc> <stdlib root> <test/e2e directory> [name-filter]

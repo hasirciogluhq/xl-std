@@ -1,4 +1,4 @@
-// std/crypto/x509/privkey: private keys for the TLS server, parsed from PEM or DER.
+// std/crypto/x509/privkey: private keys for a TLS server, parsed from PEM or DER.
 //   PKCS#8   `-----BEGIN PRIVATE KEY-----`      (RSA or EC P-256 / P-384 inside)
 //   PKCS#1   `-----BEGIN RSA PRIVATE KEY-----`  (RSA)
 //   SEC1     `-----BEGIN EC PRIVATE KEY-----`   (EC P-256 / P-384)

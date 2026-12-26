@@ -103,7 +103,7 @@ Not for a comment that says which line is which OS; that is what `#if` says alre
 A citation for a rule the code implements: an RFC, a man page, a vendor document, a protocol
 specification. The URL, the section, and the one sentence being implemented.
 
-    /// @spec https://www.rfc-editor.org/rfc/rfc6265#section-5.2 for the cookie date parser.
+    /// @spec https://www.rfc-editor.org/rfc/rfc6761#section-6.3 for the answer of `localhost`.
 
 ## @cost
 
@@ -119,8 +119,8 @@ A known gap with a reason and a boundary, not a wish. Names what is missing, why
 now, and what would make it wrong later. A gap that a user can meet also goes into
 `xlang-docs/known-limitations.md` in the documentation repository.
 
-    /// @todo only TLS 1.3 session tickets are resumed; a TLS 1.2 server falls back to a full
-    /// @todo handshake, which is correct but slower, so this is a cost and not an error.
+    /// @todo there is no TCP fallback for a truncated answer; hosts with that many records are
+    /// @todo rare, and such a lookup fails instead of returning a part of them.
 
 ## @safety
 
@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (87)
+### @contract (85)
 
 ```
 ./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
@@ -251,11 +251,9 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/sock.xl:618:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
 ./sys/sock.xl:619:/// @contract an answer to an IPv4 peer needs an IPv4 socket, so `::` does not take IPv4 datagrams (IPV6_V6ONLY is set).
 ./thread/thread.xl:83:/// @contract `threadValid` of the result tells whether the thread started; it does not when the OS refuses the stack or the thread.
-./tls/client.xl:258:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
-./tls/server.xl:227:/// @contract one caller at a time: `tlsRead` may have to send (a KeyUpdate, an alert), so it does not overlap a `tlsWrite` that waits.
 ```
 
-### @ownership (99)
+### @ownership (98)
 
 ```
 ./collections/arc.xl:20:/// @ownership dropping the last handle drops the value and frees the block.
@@ -356,7 +354,6 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:83:/// @ownership the iterator borrows the bytes of `s`; `s` must outlive the loop and must not change while it runs.
 ./str/unicode.xl:101:/// @ownership `s` is borrowed for the loop; the iterator never outlives it.
 ./str/unicode.xl:110:/// @ownership `s` is borrowed and grows by at most four bytes.
-./tls/conn.xl:43:/// @ownership the connection borrows the transport until `tlsClose`, which does not close it.
 ```
 
 ### @errno (3)
@@ -649,5 +646,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 446 tag lines.
+Total: 443 tag lines.
 <!-- END COLLECTED TAGS -->

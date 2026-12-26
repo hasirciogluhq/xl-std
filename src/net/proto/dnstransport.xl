@@ -1,5 +1,5 @@
 // std/net/proto/dnstransport: DNS over TCP framing (RFC 1035 section 4.2.2: a 2-byte big-endian length, then the message), used by
-// DNS over TLS (RFC 7858, port 853, carried by the TLS client of std/tls) and by DNS over HTTPS (RFC 8484, section 4.1: the query
+// DNS over TLS (RFC 7858, port 853, carried by a TLS client, such as xl-xls) and by DNS over HTTPS (RFC 8484, section 4.1: the query
 // message is base64url-encoded without padding into the `dns` parameter of a GET request). EDNS0 (RFC 6891, section 6.1.2): the
 // query carries one OPT record in the additional section, with the requester's UDP payload size in its CLASS field.
 from "../../encoding/base64" import base64UrlEncodeRaw

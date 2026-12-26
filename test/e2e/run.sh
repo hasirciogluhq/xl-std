@@ -11,16 +11,11 @@
 #   XLANG_E2E_FILTER=<regex>   run only the tests whose name matches (a POSIX extended regular expression,
 #                              for example `math_` or `^(big|try)$`). Matches the test name, not the leg.
 #   XLANG_E2E_JOBS=<n>         concurrent legs (default: the CPU count). Each leg builds in its own process.
-#   XLANG_E2E_NET=1            adds the tests that need the Internet.
-#   XLANG_E2E_S3=1             adds s3.xl, which needs an S3-compatible server on 127.0.0.1:18333 with the
-#                              access key testkey / testsecret, for example SeaweedFS:
-#   docker run -d -p 18333:8333 -v "$PWD/test/e2e/seaweedfs.json:/etc/seaweedfs/s3.json" chrislusf/seaweedfs server -s3 -s3.config=/etc/seaweedfs/s3.json
 #
 # A Docker registry failure is a SKIP, not a FAIL: alpine:3 is pulled once up front (3 attempts), and a
 # container that never starts (exit 125) is retried once. Only a wrong result or a build error fails.
 #
-# The independent legs (one per test and target) run in a pool of XLANG_E2E_JOBS workers: see lib.sh. The
-# server/client pairs keep their own sequential loop, because each one needs a free port and a running peer.
+# The legs (one per test and target) run in a pool of XLANG_E2E_JOBS workers: see lib.sh.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../src" && pwd)    # the stdlib: this repository's src/ (index.xl at its root, xlang.toml `root`)
@@ -34,7 +29,7 @@ xlbuild() {
 }
 xlang=xlbuild
 work=$(mktemp -d)
-trap 'rm -rf "$work"; [ -n "${spid:-}" ] && kill "$spid" 2>/dev/null' EXIT
+trap 'rm -rf "$work"' EXIT
 pass=0; fail=0; skip=0
 . "$here/lib.sh"
 poolInit "$work/count"
@@ -50,7 +45,6 @@ tests=(
   "fsjson|0||0|1"
   "files|0|files ok|0|1"
   "filemeta|0|filemeta ok|0|1"
-  "archive|0|archive ok|0|0"
   "argv|0|argv ok|0|1"
   "panics|134|before|0|1"
   "panichook|134|outer|0|1"
@@ -60,8 +54,6 @@ tests=(
   "ipv6|0|ipv6 |1|1"
   "poller|0|poller ok|1|1"
   "netsockets|0|netsockets ok|1|1"
-  "tlsover|0|tlsover ok|1|1"
-  "httpconcurrent|0|httpconcurrent ok|1|1"
   "try|0|try ok|0|1"
   "random|0|random ok|0|0"
   "stat|0|stat ok|0|0"
@@ -70,18 +62,7 @@ tests=(
   "printpanic|134|format: 2 placeholders, got 1 arguments|0|1"
   "entry_order|3|initA initB entry finiB finiA|0|1"
 )
-[ "${XLANG_E2E_NET:-}" = 1 ] && tests+=("https|0|https ok|0|1")
 
-# server program | client program | text the client prints on success. The server runs in the background
-# (it serves until the client asks it to quit); the client's exit status and output are the result.
-# Each pair runs with an RSA and an ECDSA certificate (`-D tlsEc=1`), unoptimized and at -O2 (the release
-# builds of `xl` are -O2, so a bug that only shows under optimization must fail here), each on its own port.
-# The TLS pair also runs with the server limited to TLS 1.2 (`-D tls12=1`).
-pairs=(
-  "tlsserver|tlsclient|tlsclient ok"
-  "httpsserver|httpsclient|httpsclient ok"
-)
-port=15000
 win_triple=x86_64-pc-windows-msvc
 
 host_os=$(uname -s)
@@ -123,9 +104,8 @@ pull_images() {
   done
 }
 
-# Docker tests per run: one Linux leg per test and platform, and four legs per server/client pair (2
-# certificates x the 2 64-bit architectures). They are counted as skipped when the registry is unavailable.
-docker_legs=$(( ${#platforms[@]} * ${#tests[@]} + 4 * ${#pairs[@]} ))
+# Docker tests per run: one Linux leg per test and platform. They are counted as skipped when the registry is unavailable.
+docker_legs=$(( ${#platforms[@]} * ${#tests[@]} ))
 docker_ok=0
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   if pull_images; then
@@ -211,15 +191,6 @@ testLegs() {  # name want text win
   fi
 }
 
-# S3 runs natively only: the server listens on the host's loopback, which a Docker container does not reach.
-if [ "${XLANG_E2E_S3:-}" = 1 ] && wantName s3; then
-  if "$xlang" build "$here/s3.xl" -o "$work/s3" 2>"$work/s3.err"; then
-    run_one "$host_os/s3" "$work/s3" 0 "s3 ok" env
-  else
-    failLine "$host_os/s3" "build" "$(cat "$work/s3.err")"
-  fi
-fi
-
 # Threads in a process with a C library: `pthread_create` starts them (src/sys/linux.xl).
 if [ "$host_os" = Linux ]; then
   for name in threads threadlocal env; do
@@ -283,112 +254,6 @@ if wantName wincxx && command -v cxrun >/dev/null 2>&1 && command -v clang >/dev
   else
     failLine "windows/wincxx" "build" "$(cat "$work/wincxx.err")"
   fi
-fi
-
-# Server/client pairs (TLS 1.3 server, HTTPS server): see `pairs` above. These stay sequential: each needs
-# its own port and a live peer, so overlapping them would only make a failure harder to attribute.
-run_pair() {   # label server-bin client-bin text mode(native|docker:PLAT|windows) port retry(1: also try a TLS 1.3 HelloRetryRequest)
-  local label=$1 srv=$2 cli=$3 text=$4 mode=$5 port=$6 retry=$7 out code
-  case "$mode" in
-    native)
-      "$srv" >"$work/srv.log" 2>&1 & spid=$!
-      # wait until the server accepts on its port (up to 10 s), instead of a fixed sleep that races a loaded machine
-      for _ in $(seq 100); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.1; done
-      # A client whose only key share is for a group the server lacks (P-521 here, X25519MLKEM768 in OpenSSL 3.5)
-      # must get a HelloRetryRequest. Before the client below, which ends the server.
-      if [ "$retry" = 1 ] && command -v openssl >/dev/null 2>&1; then
-        out=$(printf 'GET /\r\n\r\n' | openssl s_client -connect "127.0.0.1:$port" -tls1_3 -groups P-521:X25519 -quiet 2>&1)
-        if ! grep -qF "hello tls13" <<<"$out"; then
-          kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; spid=
-          failLine "$label" "HelloRetryRequest" "$out"; return
-        fi
-      fi
-      out=$("$cli" 2>&1); code=$?
-      ;;
-    docker:*)
-      local plat=${mode#docker:} try
-      for try in 1 2; do   # 125: the container never started; retried once, then SKIP
-        out=$(docker run --rm --platform "linux/$plat" -v "$(dirname "$srv")":/w alpine:3 sh -c \
-          "/w/$(basename "$srv") >/dev/null 2>&1 & sleep 1; /w/$(basename "$cli")" 2>&1); code=$?
-        [ "$code" != 125 ] && break
-      done
-      if [ "$code" = 125 ]; then
-        skipLine "$label" "docker: $(head -1 <<<"$out")"; return
-      fi
-      ;;
-    windows)
-      cxrun "$srv" >"$work/srv.log" 2>&1 & spid=$!
-      sleep 6
-      out=$(cxrun "$cli" 2>&1 | grep -v dosdevices; exit "${PIPESTATUS[0]}"); code=$?
-      ;;
-  esac
-  if [ -n "${spid:-}" ]; then
-    # the server ends itself after `/quit`; give it a moment, then make sure it is gone
-    for _ in 1 2 3 4 5 6; do kill -0 "$spid" 2>/dev/null || break; sleep 0.5; done
-    kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; spid=
-  fi
-  if [ "$code" != 0 ] || ! grep -qF "$text" <<<"$out"; then
-    failLine "$label" "exit $code" "$out"
-  else
-    okLine "$label"
-  fi
-}
-
-for p in "${pairs[@]}"; do
-  IFS='|' read -r srvname cliname text <<<"$p"
-  wantName "$srvname" || wantName "$cliname" || continue
-  variants="rsa ec rsa-O2 ec-O2"
-  [ "$srvname" = tlsserver ] && variants="$variants rsa-12 ec-12"   # the server limited to TLS 1.2
-  for variant in $variants; do
-    cert=${variant%%-*}
-    extra=(); [ "$cert" = ec ] && extra=(-D tlsEc=1)
-    case "$variant" in
-      *-O2) extra+=(-O2) ;;
-      *-12) extra+=(-D tls12=1) ;;
-    esac
-    cert=$variant
-    port=$((port + 1))
-    retry=0; [ "$srvname" = tlsserver ] && [[ $variant != *-12 ]] && retry=1
-    legs=("native:$host_os")
-    [ "$docker_ok" = 1 ] && legs+=("docker:arm64" "docker:amd64")
-    command -v cxrun >/dev/null 2>&1 && legs+=("windows:windows")
-    for leg in "${legs[@]}"; do
-      mode=${leg%%:*}; arg=${leg#*:}
-      target=(); suffix=$arg; runmode=native
-      case "$mode" in
-        docker)
-          if [ "$arg" = arm64 ]; then target=(--target aarch64-unknown-linux-gnu); else target=(--target x86_64-unknown-linux-gnu); fi
-          runmode=docker:$arg ;;
-        windows) target=(--target "$win_triple"); runmode=windows; suffix=windows ;;
-      esac
-      ext=""; [ "$mode" = windows ] && ext=.exe
-      s=$work/$srvname.$cert.$suffix$ext; c=$work/$cliname.$cert.$suffix$ext
-      # (`${a[@]+"${a[@]}"}`: an empty array is not an unbound variable under `set -u` in bash 3.2)
-      if "$xlang" build "$here/$srvname.xl" ${target[@]+"${target[@]}"} -D "tlsPort=$port" ${extra[@]+"${extra[@]}"} -o "$s" 2>"$work/pair.err" &&
-         "$xlang" build "$here/$cliname.xl" ${target[@]+"${target[@]}"} -D "tlsPort=$port" ${extra[@]+"${extra[@]}"} -o "$c" 2>>"$work/pair.err"; then
-        run_pair "$suffix/$srvname+$cliname/$cert" "$s" "$c" "$text" "$runmode" "$port" "$retry"
-      else
-        failLine "$suffix/$srvname+$cliname/$cert" "build" "$(cat "$work/pair.err")"
-      fi
-    done
-  done
-done
-
-# The TLS 1.3 client against an openssl server that answers its first ClientHello with a HelloRetryRequest: for another group, for a
-# cookie, for both. Native only.
-if wantName tlsretry && command -v openssl >/dev/null 2>&1; then
-  for args in "-groups P-256" "-groups P-384" "-stateless" "-stateless -groups P-256"; do
-    port=$((port + 1))
-    label="$host_os/tlsretry ($args)"
-    if ! "$xlang" build "$here/tlsretry.xl" -D "tlsPort=$port" -o "$work/tlsretry" 2>"$work/tlsretry.err"; then
-      failLine "$label" "build" "$(cat "$work/tlsretry.err")"; break
-    fi
-    # shellcheck disable=SC2086
-    openssl s_server -accept "127.0.0.1:$port" -cert "$here/tls/ec.crt" -key "$here/tls/ec.key" -tls1_3 $args -www >"$work/srv.log" 2>&1 & spid=$!
-    for _ in $(seq 100); do grep -q ACCEPT "$work/srv.log" && break; sleep 0.1; done
-    run_one "$label" "$work/tlsretry" 0 "tlsretry ok" env
-    kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; spid=
-  done
 fi
 
 # Entry-model rules, checked at compile time: name | build flags | expected (a diagnostic code that the

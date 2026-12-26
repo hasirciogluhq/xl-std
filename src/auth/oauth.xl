@@ -2,7 +2,7 @@
 // percent-encoding of query and form values (RFC 3986 section 2.1, https://www.rfc-editor.org/rfc/rfc3986), the PKCE code
 // verifier and S256 challenge (RFC 7636, https://www.rfc-editor.org/rfc/rfc7636: challenge = BASE64URL(SHA256(verifier)), with
 // the verifier 43 to 128 characters of unreserved characters, section 4.1 and 4.2), and the authorization request URL
-// (RFC 6749 section 4.1.1). Sending the requests and receiving the responses is done by the HTTP client.
+// (RFC 6749 section 4.1.1). Sending the requests and receiving the responses is done by an HTTP client package.
 from "../encoding/base64" import base64UrlEncodeRaw
 from "../crypto/hash/digest" import digest, DIGEST_SHA256
 from "../str/string" import String

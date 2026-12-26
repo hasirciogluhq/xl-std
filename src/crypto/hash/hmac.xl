@@ -1,5 +1,5 @@
 // std/crypto/hash/hmac: HMAC-SHA256 (RFC 2104) and HKDF-SHA256 (RFC 5869) without allocation. Messages are limited
-// to 1024 bytes. The TLS key derivations (any hash) are in std/tls/keys.
+// to 1024 bytes. The TLS key derivations (any hash) are in xl-xls.
 from "sha256" import sha256
 
 define HMAC_MAX_MSG = 1024

@@ -1,6 +1,6 @@
 // std/crypto/sig/rsa: RSA signature verification with a public key (n, e): PKCS#1 v1.5 (RFC 8017 8.2) and PSS
 // (9.1.2, salt length = hash length as TLS 1.3 requires). Moduli up to 4096 bits. Verification is
-// the main job; `rsaSignPss` and `rsaSignPkcs1` sign for the TLS server, in a time that shows the size of the key and nothing of d.
+// the main job; `rsaSignPss` and `rsaSignPkcs1` sign for a TLS server, in a time that shows the size of the key and nothing of d.
 from "../../math/bignum" import Mont, montInit, montTo, montFrom, montPow, montPowPublic, bnZero, bnFromBytes, bnToBytes, bnCmp
 from "../hash/digest" import digest, digestLen
 from "rsaenc" import mgf1

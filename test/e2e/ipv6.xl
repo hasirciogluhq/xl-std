@@ -1,12 +1,9 @@
 // IPv4 and IPv6 sockets on the loopback interface: a dual-stack listener takes clients of both versions and names each peer by its
-// own address, `connectAny` moves on to the next address when one refuses, `localhost` resolves without a server, and the HTTP
-// client fetches a URL with an IPv6 literal from an Engine. A host without IPv6 (most containers) runs the IPv4 half and prints
-// `ipv6 skipped`; every CI host has it.
-from "std" import String, Vec, Option, Result, IpAddr, Engine, Context, Client, Request, Response, format, println, ipv4, ipv6Any
-from "std" import ipv6Loopback, connectAny, dnsResolve, threadStart, threadDetach
+// own address, `connectAny` moves on to the next address when one refuses, and `localhost` resolves without a server. A host
+// without IPv6 (most containers) runs the IPv4 half and prints `ipv6 skipped`; every CI host has it.
+from "std" import String, Vec, IpAddr, println, ipv4, ipv6Any
+from "std" import ipv6Loopback, connectAny, dnsResolve
 from "std/sys" import sysTcpSocket, sysListen, sysConnect, sysTcpAccept, sysLocalAddr, sysPeerAddr, sysRead, sysWrite, sysClose
-
-global httpFd: i32
 
 fn check(ok: bool, what: str) -> i32 {
     if ok { return 0 }
@@ -48,27 +45,6 @@ fn exchange(listenFd: i32, ip: *IpAddr, port: u16) -> bool {
     return sysWrite(conn, &b, 1) == 1 && sysRead(fd, &b, 1) == 1
 }
 
-fn serve(arg: *void) {
-    local e = Engine()
-    e.GET("/ip", fn(c: *Context) {
-        local ip = c.ClientIP()
-        c.String(200, ip.asStr())
-    })
-    e.RunListener(httpFd, nil)
-}
-
-fn fetch(url: *String) -> String {
-    local c = Client()
-    c.timeoutMs = 5000
-    local req = Request("GET", url)
-    local body = String()
-    local r = c.stream(&req, |head: *Response, chunk: *String| {
-        body.append(chunk)
-        return head.status == 200
-    })
-    return r.isOk() ? body.clone() : String("error")
-}
-
 @entry fn main() -> i32 {
     local bad = 0
     local v4 = ipv4(2130706433)
@@ -106,13 +82,7 @@ fn fetch(url: *String) -> String {
     }
     bad += check(exchange(fdAny, &v6, port), "exchange over ::1")
     bad += check(exchange(fdAny, &v4, port), "a listener on :: takes an IPv4 client")
-
-    httpFd = fdAny
-    threadDetach(threadStart(serve, nil))
-    local six = format("http://[::1]:{}/ip", port as u64)
-    local four = format("http://127.0.0.1:{}/ip", port as u64)
-    bad += check(fetch(&six).equals("::1"), "HTTP over ::1")
-    bad += check(fetch(&four).equals("127.0.0.1"), "HTTP over 127.0.0.1")
+    sysClose(fdAny)
     if bad == 0 { println("ipv6 ok") }
     return bad
 }
