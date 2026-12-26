@@ -163,7 +163,7 @@ which keeps the view in the same commit as the tag it came from.
 <!-- written by scripts/tags.sh sync; every line below is a tag found in the .xl
      sources, grouped by tag and then by file. Do not edit inside the markers. -->
 
-### @contract (85)
+### @contract (90)
 
 ```
 ./checksum/xxhash.xl:31:/// @contract the same bytes and seed give the same value on every platform.
@@ -244,8 +244,13 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:87:/// @contract number in the grammar the file header states, or when it rounds past DBL_MAX; a value under half the
 ./str/num.xl:88:/// @contract smallest subnormal gives a signed zero.
 ./sys/bare.xl:25:/// @contract the bytes are from a cryptographic source (RDSEED, RNDRRS, a hardware generator, a seeded DRBG), never from a timer.
-./sys/poll.xl:153:    /// @contract `unwatch` both directions of a watched descriptor before closing it.
-./sys/poll.xl:270:    /// @contract publish the work (into a locked queue, say) before calling, and look for it after every `wait`.
+./sys/poll.xl:169:    /// @contract `unwatch` both directions of a watched descriptor before closing it.
+./sys/poll.xl:238:    /// @contract call it from the thread that waits on this poller.
+./sys/poll.xl:239:    /// @contract do not register a descriptor that has a watch waiting; `unwatch` it first.
+./sys/poll.xl:240:    /// @contract `deregister` before closing `fd`. A token of a deregistered descriptor may still be in the batch the last `wait`
+./sys/poll.xl:241:    /// @contract returned, and is never in a later one: keep what it points at until that batch is done.
+./sys/poll.xl:279:    /// @contract call it from the thread that waits on this poller, before `fd` is closed.
+./sys/poll.xl:391:    /// @contract publish the work (into a locked queue, say) before calling, and look for it after every `wait`.
 ./sys/sock.xl:459:/// @contract `fd` was created for the version of `ip` (`sysTcpSocket(ip.v6)`).
 ./sys/sock.xl:479:/// @contract `fd` was created for the version of `ip`. A listener on `::` takes IPv4 connections too.
 ./sys/sock.xl:618:/// @contract `fd` was created for the version of `ip` (`sysUdpSocket(ip.v6)`), and exchanges datagrams of that version only:
@@ -364,12 +369,15 @@ which keeps the view in the same commit as the tag it came from.
 ./sys/sock.xl:343:/// @errno reported as -1), so a caller that can use IPv4 falls back on any negative result.
 ```
 
-### @platform (15)
+### @platform (18)
 
 ```
 ./net/error.xl:144:/// @platform Windows says so with WSAEWOULDBLOCK; on Linux and macOS EAGAIN is a failure of `connect` (no free port).
 ./net/tcp.xl:138:    /// @platform after a timeout on Windows the connection is in an unknown state and should be closed.
-./sys/poll.xl:154:    /// @platform Linux refuses regular files (they are always ready); Windows watches only sockets.
+./sys/poll.xl:170:    /// @platform Linux refuses regular files (they are always ready); Windows watches only sockets.
+./sys/poll.xl:242:    /// @platform macOS hands the registration to the kernel with the next `wait`, so this returns true there; what the kernel
+./sys/poll.xl:243:    /// @platform refuses is reported by that `wait` as the tokens of the refused directions, and the read or write tells why.
+./sys/poll.xl:244:    /// @platform Windows returns false: `WSAPoll` has no edge triggered mode.
 ./sys/sock.xl:480:/// @platform IPV6_V6ONLY is on by default on Windows, off on macOS, and a sysctl decides on Linux (net.ipv6.bindv6only), so it is
 ./sys/sock.xl:481:/// @platform always cleared here (https://learn.microsoft.com/en-us/windows/win32/winsock/dual-stack-sockets).
 ./sys/sock.xl:563:/// @platform a connection taken with `sysTcpAccept` inherits the mode of its listener on macOS and Windows and is blocking on
@@ -646,5 +654,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 443 tag lines.
+Total: 451 tag lines.
 <!-- END COLLECTED TAGS -->

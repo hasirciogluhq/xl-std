@@ -4,7 +4,8 @@
 // Compared with `sysPollWatch`/`sysPollWait`: reading and writing of one descriptor are two separate watches, a watch can be taken
 // back with `unwatch`, and `notify` makes the wait return from another thread.
 //
-// A watch is one-shot: it is gone once `wait` reports it. A poller belongs to one thread; only `notify` may be called from others.
+// A watch is one-shot: it is gone once `wait` reports it. A registration (`register`, Linux and macOS) is made once and reports
+// every later edge, so waiting again costs no system call. A poller belongs to one thread; only `notify` may be called from others.
 from "../collections/vec" import Vec
 from "sock" import sysSetNonBlocking
 
@@ -61,12 +62,16 @@ define EPOLLOUT = 4
 define EPOLLERR = 8
 define EPOLLHUP = 16
 define EPOLLONESHOT = 1073741824
+define EPOLLRDHUP = 8192
+define EPOLLET = 2147483648
 define ENOENT = 2
+define EEXIST = 17
 define EFD_NONBLOCK = 2048          // O_NONBLOCK, https://man7.org/linux/man-pages/man2/eventfd.2.html
 define NOTIFY = 4294967295          // the epoll data of the eventfd; no descriptor has this value
 
-/// What is watched on one descriptor. epoll holds one entry per descriptor, so both directions share it.
-struct Interest { read: bool, write: bool, readToken: usize, writeToken: usize }
+/// What is watched on one descriptor. epoll holds one entry per descriptor, so both directions share it. A registered one
+/// (`edge`) has its three tokens and no watches.
+struct Interest { read: bool, write: bool, edge: bool, readToken: usize, writeToken: usize, closedToken: usize }
 
 #elif os == "macos"
 from "macos" import sysClose
@@ -81,10 +86,16 @@ define EV_ADD = 1
 define EV_DELETE = 2
 define EV_ONESHOT = 16
 define EV_CLEAR = 32
+define EV_RECEIPT = 64             // answer each change in the event list and take no pending event
+define EV_ERROR = 0x4000           // the event answers a change; `data` is its errno, 0 for success
+define EV_EOF = 0x8000             // on the read filter: no more input will come
 define NOTE_TRIGGER = 0x01000000
 
-/// struct kevent, 32 bytes. The filter of an event tells the directions apart, so nothing is kept per descriptor.
+/// struct kevent, 32 bytes. The filter of an event tells the directions apart, so watches keep nothing per descriptor.
 @repr(c) struct KEvent { ident: usize, filter: i16, flags: u16, fflags: u32, data: i64, udata: usize }
+
+/// What a registration keeps beside the two tokens that travel with its events.
+struct Registration { on: bool, closedToken: usize }
 
 #elif os == "windows"
 from "windows" import sysClose, sysRead, sysWrite
@@ -107,6 +118,9 @@ export class Poller {
 #if os == "linux"
     wake: i32                       // the eventfd behind `notify`
     interest: Vec<Interest>         // indexed by descriptor
+#elif os == "macos"
+    changes: Vec<KEvent>            // registrations the next `wait` hands to the kernel
+    registrations: Vec<Registration>        // indexed by descriptor
 #elif os == "windows"
     polls: Vec<PollFd>              // entry 0 is the notify socket; the rest are watches, one direction each
     tokens: Vec<usize>              // parallel to `polls`
@@ -120,6 +134,8 @@ export class Poller {
         self.wake = syscall(SYS_EVENTFD2, 0, EFD_NONBLOCK) as i32
         if self.fd >= 0 && self.wake >= 0 { self.control(EPOLL_CTL_ADD, self.wake, EPOLLIN, NOTIFY) }
 #elif os == "macos"
+        self.changes = Vec<KEvent>()
+        self.registrations = Vec<Registration>()
         self.fd = syscall(SYS_KQUEUE) as i32
         if self.fd >= 0 { self.change(0, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0) }
 #else
@@ -149,16 +165,14 @@ export class Poller {
 
     /// Asks for one report of `token` once `fd` can be read, or written when `write`. End of file, a closed peer and an error count
     /// as ready, so the next read or write tells them. A second watch of the same direction replaces the first.
-    /// False when the OS cannot watch `fd`.
+    /// False when the OS cannot watch `fd`, or when `fd` is registered.
     /// @contract `unwatch` both directions of a watched descriptor before closing it.
     /// @platform Linux refuses regular files (they are always ready); Windows watches only sockets.
     fn watch(self, fd: i32, write: bool, token: usize) -> bool {
         if fd < 0 { return false }
 #if os == "linux"
-        while self.interest.length() <= fd as usize {
-            self.interest.push(Interest { read: false, write: false, readToken: 0, writeToken: 0 })
-        }
-        local it := self.interest.get(fd as usize)
+        local it := self.entry(fd)
+        if it.edge { return false }
         if write {
             it.write = true
             it.writeToken = token
@@ -170,6 +184,7 @@ export class Poller {
         if write { it.write = false } else { it.read = false }
         return false
 #elif os == "macos"
+        if self.isRegistered(fd) { return false }
         return self.change(fd as usize, write ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_ONESHOT, 0, token)
 #else
         if !isSocket(fd) { return false }
@@ -186,9 +201,11 @@ export class Poller {
 #if os == "linux"
         if fd as usize >= self.interest.length() { return }
         local it := self.interest.get(fd as usize)
+        if it.edge { return }
         if write { it.write = false } else { it.read = false }
         if it.read || it.write { self.arm(fd, it) } else { self.control(EPOLL_CTL_DEL, fd, 0, 0) }
 #elif os == "macos"
+        if self.isRegistered(fd) { return }
         self.change(fd as usize, write ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, 0, 0)
 #else
         local events := (write ? POLLOUT : POLLIN) as i16
@@ -202,8 +219,83 @@ export class Poller {
 #endif
     }
 
-    /// Blocks until a watch is ready, `notify` is called or `timeoutMs` has passed (-1: no limit) and appends the tokens of the ready
-    /// watches to `out`. Returns how many there are; 0 after a timeout, a notification or an interrupted wait.
+    /// Watches both directions of `fd` once and for all, edge triggered: every later `wait` appends `readToken` when new input,
+    /// the end of input or a new connection has arrived, and `writeToken` when room to write has appeared. An error or a reset of
+    /// the connection reports both. What is ready already is reported by the next `wait`, so a new connected socket reports
+    /// `writeToken` once.
+    ///
+    /// `closedToken` is appended besides them when the peer has shut its sending side or hung up, or the descriptor has failed,
+    /// in the same batch as the `readToken` of that event. It may come only once. Closed does not mean that writing is over: a peer
+    /// that only shut its sending side still receives.
+    ///
+    /// AN EDGE IS REPORTED ONCE: after a token, read (or write) until the call would block. Input left unread gives no second
+    /// report until more arrives. A read that returns less than it asked for ends the need to read, but the end of input that
+    /// came with those bytes gives no event of its own: `closedToken` is what tells it. A token means "try": it can come again
+    /// while nothing has changed for its direction, and twice in one batch. So `fd` should be non-blocking.
+    ///
+    /// False when `fd` is registered already (`deregister` first), or when the OS cannot watch it; use `watch` then. `watch` and
+    /// `unwatch` do nothing for a registered descriptor, and `watch` returns false.
+    /// @contract call it from the thread that waits on this poller.
+    /// @contract do not register a descriptor that has a watch waiting; `unwatch` it first.
+    /// @contract `deregister` before closing `fd`. A token of a deregistered descriptor may still be in the batch the last `wait`
+    /// @contract returned, and is never in a later one: keep what it points at until that batch is done.
+    /// @platform macOS hands the registration to the kernel with the next `wait`, so this returns true there; what the kernel
+    /// @platform refuses is reported by that `wait` as the tokens of the refused directions, and the read or write tells why.
+    /// @platform Windows returns false: `WSAPoll` has no edge triggered mode.
+    fn register(self, fd: i32, readToken: usize, writeToken: usize, closedToken: usize) -> bool {
+        if fd < 0 { return false }
+#if os == "linux"
+        local it := self.entry(fd)
+        if it.edge || it.read || it.write { return false }
+        local events: u32 = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET
+        local r = self.control(EPOLL_CTL_ADD, fd, events, fd as u64)
+        // MOD looks at the readiness again, so what is ready now is reported as after an ADD.
+        if r == -EEXIST { r = self.control(EPOLL_CTL_MOD, fd, events, fd as u64) }
+        if r < 0 { return false }
+        it.edge = true
+        it.readToken = readToken
+        it.writeToken = writeToken
+        it.closedToken = closedToken
+        return true
+#elif os == "macos"
+        if self.isRegistered(fd) { return false }
+        while self.registrations.length() <= fd as usize {
+            self.registrations.push(Registration { on: false, closedToken: 0 })
+        }
+        local entry := self.registrations.get(fd as usize)
+        entry.on = true
+        entry.closedToken = closedToken
+        self.changes.push(KEvent { ident: fd as usize, filter: EVFILT_READ as i16, flags: (EV_ADD | EV_CLEAR) as u16,
+                                   fflags: 0, data: 0, udata: readToken })
+        self.changes.push(KEvent { ident: fd as usize, filter: EVFILT_WRITE as i16, flags: (EV_ADD | EV_CLEAR) as u16,
+                                   fflags: 0, data: 0, udata: writeToken })
+        return true
+#else
+        return false
+#endif
+    }
+
+    /// Ends the registration of `fd`: no later `wait` reports its tokens. Nothing happens when there is none.
+    /// @contract call it from the thread that waits on this poller, before `fd` is closed.
+    fn deregister(self, fd: i32) {
+        if fd < 0 { return }
+#if os == "linux"
+        if fd as usize >= self.interest.length() { return }
+        local it := self.interest.get(fd as usize)
+        if !it.edge { return }
+        it.edge = false
+        self.control(EPOLL_CTL_DEL, fd, 0, 0)
+#elif os == "macos"
+        if !self.isRegistered(fd) { return }
+        self.registrations.get(fd as usize).on = false
+        self.dropChanges(fd as usize)
+        self.change(fd as usize, EVFILT_READ, EV_DELETE, 0, 0)
+        self.change(fd as usize, EVFILT_WRITE, EV_DELETE, 0, 0)
+#endif
+    }
+
+    /// Blocks until a watch or a registration is ready, `notify` is called or `timeoutMs` has passed (-1: no limit) and appends the
+    /// tokens of what is ready to `out`. Returns how many there are; 0 after a timeout, a notification or an interrupted wait.
     fn wait(self, out: *Vec<usize>, timeoutMs: i32) -> usize {
         local before := out.length()
 #if os == "linux"
@@ -223,6 +315,12 @@ export class Poller {
             }
             local it := self.interest.get(source as usize)
             local failed := (events & (EPOLLERR | EPOLLHUP)) != 0
+            if it.edge {
+                if failed || (events & (EPOLLIN | EPOLLRDHUP)) != 0 { out.push(it.readToken) }
+                if failed || (events & EPOLLOUT) != 0 { out.push(it.writeToken) }
+                if failed || (events & EPOLLRDHUP) != 0 { out.push(it.closedToken) }
+                continue
+            }
             if it.read && (failed || (events & EPOLLIN) != 0) {
                 it.read = false
                 out.push(it.readToken)
@@ -235,14 +333,37 @@ export class Poller {
         }
 #elif os == "macos"
         local events: [KEvent; BATCH] = [KEvent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; BATCH]
-        local limit: [i64; 2] = [(timeoutMs / 1000) as i64, (timeoutMs % 1000) as i64 * 1000000]        // struct timespec
-        local n := syscall(SYS_KEVENT, self.fd, 0, 0, &events[0], BATCH, timeoutMs < 0 ? 0 as usize : &limit[0] as usize)
+        // The kernel answers a refused change in the event list, and stops at one that finds no room there. So a call takes no
+        // more changes than the list holds; the ones before the last call are sent on their own.
+        local sent: usize = 0
+        while self.changes.length() - sent > BATCH {
+            for i in 0..BATCH as usize {
+                local c := self.changes.get(sent + i)
+                c.flags = c.flags | EV_RECEIPT as u16
+            }
+            local answered := syscall(SYS_KEVENT, self.fd, self.changes.get(sent), BATCH, &events[0], BATCH, 0)
+            for i in 0..answered {
+                local ev := &events[i as usize]
+                if (ev.flags & EV_ERROR as u16) != 0 && ev.data != 0 { out.push(ev.udata) }
+            }
+            sent += BATCH
+        }
+        local count := self.changes.length() - sent
+        local first := count == 0 ? 0 as usize : self.changes.get(sent) as usize
+        local ms := out.length() > before ? 0 : timeoutMs           // something to tell already
+        local limit: [i64; 2] = [(ms / 1000) as i64, (ms % 1000) as i64 * 1000000]        // struct timespec
+        local n := syscall(SYS_KEVENT, self.fd, first, count, &events[0], BATCH, ms < 0 ? 0 as usize : &limit[0] as usize)
+        self.changes.clear()                        // applied, also when the wait was interrupted
         for i in 0..n {
             local ev := &events[i as usize]
             if ev.filter == EVFILT_USER as i16 {
                 __builtin_atomicStore(&self.notified, 0, MemoryOrder.seqCst)
             } else {
-                out.push(ev.udata)
+                out.push(ev.udata)                  // ready, or a refused change: the read or write tells
+                // Only a registration has a closed token; a watch reports the end of input as readiness.
+                if ev.filter == EVFILT_READ as i16 && (ev.flags & EV_EOF as u16) != 0 && self.isRegistered(ev.ident as i32) {
+                    out.push(self.registrations.get(ev.ident).closedToken)
+                }
             }
         }
 #else
@@ -282,6 +403,13 @@ export class Poller {
     }
 
 #if os == "linux"
+    fn entry(self, fd: i32) -> *Interest {
+        while self.interest.length() <= fd as usize {
+            self.interest.push(Interest { read: false, write: false, edge: false, readToken: 0, writeToken: 0, closedToken: 0 })
+        }
+        return self.interest.get(fd as usize)
+    }
+
     fn control(self, op: i32, fd: i32, events: u32, data: u64) -> i64 {
         local ev: [u32; 4] = [events, 0, 0, 0]
         *((&ev[0] as usize + DATA_AT) as *u32) = data as u32
@@ -301,6 +429,18 @@ export class Poller {
     fn change(self, ident: usize, filter: i32, flags: i32, fflags: u32, token: usize) -> bool {
         local ev := KEvent { ident: ident, filter: filter as i16, flags: flags as u16, fflags: fflags, data: 0, udata: token }
         return syscall(SYS_KEVENT, self.fd, &ev, 1, 0, 0, 0) >= 0
+    }
+
+    fn isRegistered(self, fd: i32) -> bool {
+        return fd as usize < self.registrations.length() && self.registrations.get(fd as usize).on
+    }
+
+    /// Forgets the changes for `ident` that are not sent yet: its number may belong to another file when they are.
+    fn dropChanges(self, ident: usize) {
+        local i: usize = 0
+        while i < self.changes.length() {
+            if self.changes.get(i).ident == ident { self.changes.swapRemove(i) } else { i++ }
+        }
     }
 #else
     fn forget(self, i: usize) {

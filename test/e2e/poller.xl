@@ -1,6 +1,7 @@
 // The event loop layer of std/sys on the loopback interface: non-blocking sockets, `Poller` (both directions of one socket, taking a
 // watch back, `notify` from another thread) and datagrams; and a contended mutex, which sleeps in `sysWait`.
-from "std" import Vec, Thread, Mutex, mutexLock, mutexUnlock, threadStart, threadJoin, ipv4, println
+from "std" import Vec, Thread, Mutex, mutexLock, mutexUnlock, threadStart, threadJoin, ipv4, println, sleepMs
+from "std/sys" import sysSend
 from "std/sys" import sysTcpSocket, sysUdpSocket, sysListen, sysConnect, sysTcpAccept, sysLocalAddr, sysRead, sysWrite, sysClose
 from "std/sys" import sysSetNonBlocking, sysWouldBlock, sysSocketError, sysShutdownWrite, sysBind, sysSendTo, sysRecvFrom
 from "std/sys" import Poller, sysClockNanos
@@ -94,6 +95,198 @@ fn tcp() {
     }
     check(r < 0, "connect is refused")
     sysClose(refused)
+}
+
+/// The tokens (distinct bits) reported until all of `want` have come, or for ten seconds; more than once is allowed.
+fn collect(p: *Poller, want: usize) -> usize {
+    local seen: usize = 0
+    local limit = sysClockNanos() + 10000000000
+    while (seen & want) != want && sysClockNanos() < limit {
+        local got = Vec<usize>()
+        p.wait(&got, 100)
+        for t in got { seen |= *t }
+    }
+    return seen
+}
+
+/// Two connected non-blocking sockets over the loopback interface: the accepted end and the connecting end.
+fn connected() -> (i32, i32) {
+    local ip = ipv4(0x7F000001)
+    local listener = sysTcpSocket()
+    check(sysListen(listener, &ip, 0) == 0, "listen")
+    local bound = ipv4(0)
+    local client = sysTcpSocket()
+    check(sysConnect(client, &ip, sysLocalAddr(listener, &bound) as u16) == 0, "connect")
+    local server = sysTcpAccept(listener)
+    sysClose(listener)
+    check(server >= 0 && sysSetNonBlocking(server, true) && sysSetNonBlocking(client, true), "a connection")
+    return (server, client)
+}
+
+#if os != "windows"
+/// True when the read token (1) does not come; the write token may come again at any time.
+fn noInput(p: *Poller) -> bool {
+    local got = Vec<usize>()
+    p.wait(&got, 20)
+    for t in got { if *t == 1 { return false } }
+    return true
+}
+
+/// The batch of the first wait that reports the read token (1), as a sum; 0 after ten seconds without it.
+fn readBatch(p: *Poller) -> usize {
+    local limit = sysClockNanos() + 10000000000
+    while sysClockNanos() < limit {
+        local got = Vec<usize>()
+        p.wait(&got, 100)
+        local batch: usize = 0
+        for t in got { batch |= *t }
+        if (batch & 1) != 0 { return batch }
+    }
+    return 0
+}
+
+/// The closed token (4): with the last data, alone, before the registration, and after a reset.
+fn closing() {
+    local b: u8 = 7
+    {
+        // Data and the end of input in one edge: a short read says nothing about the end, the closed token does.
+        local p = Poller()
+        local (server, client) = connected()
+        p.register(server, 1, 2, 4)
+        check(collect(&p, 2) == 2, "writable, not closed")
+        sysWrite(client, &b, 1)
+        check(sysShutdownWrite(client) == 0, "shutdown")
+        sleepMs(50)                                     // both have arrived before the wait
+        check((readBatch(&p) & 5) == 5, "data and end of input: closed comes with read")
+        local two: [u8; 2] = [0; 2]
+        check(sysRead(server, &two[0], 2) == 1, "a short read")
+        // The peer only shut its sending side: it still receives.
+        check(sysSend(server, &b, 1) == 1 && sysSetNonBlocking(client, false) && sysRead(client, &b, 1) == 1, "half closed")
+        p.deregister(server)
+        sysClose(server)
+        sysClose(client)
+    }
+    {
+        // The end of input alone.
+        local p = Poller()
+        local (server, client) = connected()
+        p.register(server, 1, 2, 4)
+        check(collect(&p, 2) == 2 && noInput(&p), "writable, then nothing to read")
+        check(sysShutdownWrite(client) == 0, "shutdown")
+        check((readBatch(&p) & 5) == 5 && sysRead(server, &b, 1) == 0, "the end of input alone")
+        p.deregister(server)
+        sysClose(server)
+        sysClose(client)
+    }
+    {
+        // Shut before the registration.
+        local p = Poller()
+        local (server, client) = connected()
+        sysWrite(client, &b, 1)
+        check(sysShutdownWrite(client) == 0, "shutdown")
+        sleepMs(50)
+        p.register(server, 1, 2, 4)
+        check((readBatch(&p) & 5) == 5, "an end of input before the registration")
+        p.deregister(server)
+        sysClose(server)
+        sysClose(client)
+    }
+    {
+        // Reset: the peer closes with data it has not read, and a later send meets a socket that is gone.
+        local p = Poller()
+        local (server, client) = connected()
+        p.register(server, 1, 2, 4)
+        check(sysSend(server, &b, 1) == 1, "send")
+        sleepMs(50)
+        sysClose(client)
+        sleepMs(50)
+        sysSend(server, &b, 1)
+        check(collect(&p, 7) == 7, "a reset is reported to all three")
+        check(sysRead(server, &b, 1) <= 0, "nothing to read after a reset")
+        p.deregister(server)
+        sysClose(server)
+    }
+}
+#endif
+
+/// Registrations: one call, every later edge reported.
+fn edges() {
+    local p = Poller()
+    local (server, client) = connected()
+    local b: u8 = 7
+#if os == "windows"
+    check(!p.register(server, 1, 2, 1024), "no registrations on Windows")
+#else
+    // One write: a second small one would wait for the acknowledgement of the first (Nagle) and arrive as an edge of its own.
+    local pair: [u8; 2] = [7; 2]
+    check(sysWrite(client, &pair[0], 2) == 2, "write")
+    sleepMs(50)
+    check(p.register(server, 1, 2, 1024), "register")
+    check(!p.register(server, 4, 8, 1024), "a registered descriptor is not registered again")
+    check(collect(&p, 3) == 3, "what is ready at registration is reported, and no end of input")
+    check(!p.watch(server, false, 64), "no watch on a registered descriptor")
+    p.unwatch(server, false)                            // nothing to take back: the registration stays
+    check(sysRead(server, &b, 1) == 1, "read one of two bytes")
+    check(noInput(&p), "an unread rest gives no second report")
+    sysWrite(client, &b, 1)
+    check((collect(&p, 1) & 1) == 1, "new input is reported")
+    while sysRead(server, &b, 1) == 1 { }
+    check(sysShutdownWrite(client) == 0, "shutdown")
+    check((collect(&p, 1) & 1) == 1 && sysRead(server, &b, 1) == 0, "the end of input is reported")
+
+    // Deregister, close, and the number is used again before the next wait: nothing of the old registration comes.
+    p.deregister(server)
+    p.register(server, 4, 8, 2048)                      // a change that is still to be sent on macOS
+    p.deregister(server)
+    sysClose(server)
+    sysClose(client)
+    local (next, other) = connected()
+    check(next == server || other == server, "the number is used again")
+    local reused = next == server ? next : other
+    local peer = next == server ? other : next
+    check(p.register(reused, 16, 32, 4096), "register the reused number")
+    sysWrite(peer, &b, 1)
+    local seen = collect(&p, 48)
+    check(seen == 48, "only the tokens of the new registration")
+    p.deregister(reused)
+    sysWrite(peer, &b, 1)
+    check(quiet(&p), "nothing after deregister")
+
+    // Registered and taken back before any wait.
+    check(p.register(reused, 64, 128, 4096), "register")
+    p.deregister(reused)
+    check(quiet(&p), "a registration taken back before a wait")
+    sysClose(next)
+    sysClose(other)
+
+    // A descriptor that is not open: refused at once, or reported by the next wait.
+    if p.register(reused, 256, 512, 4096) { check(collect(&p, 768) == 768, "a refused registration wakes both tokens") }
+    p.deregister(reused)
+
+    // More registrations than the kernel takes in one call.
+    local many = Vec<i32>()
+    for i in 0..200 {
+        local s = sysUdpSocket()
+        many.push(s)
+        check(p.register(s, 1, 2, 4), "register many")
+    }
+    local reports: usize = 0
+    local limit = sysClockNanos() + 10000000000
+    while reports < 200 && sysClockNanos() < limit {
+        local got = Vec<usize>()
+        p.wait(&got, 100)
+        reports += got.length()
+    }
+    check(reports == 200, "each of 200 writable sockets is reported once")
+    for s in many {
+        p.deregister(*s)
+        sysClose(*s)
+    }
+#endif
+#if os == "windows"
+    sysClose(server)
+    sysClose(client)
+#endif
 }
 
 fn udp() {
@@ -198,6 +391,10 @@ fn contention() {
 
 @entry fn main() -> i32 {
     tcp()
+    edges()
+#if os != "windows"
+    closing()
+#endif
     udp()
     notification()
     storm()
