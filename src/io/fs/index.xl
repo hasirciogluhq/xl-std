@@ -1,8 +1,8 @@
 // std/io/fs: whole-file and streaming file access on top of the raw `std/sys` file calls.
 // Paths are NUL-terminated `*u8`; written data is a `str`, so embedded NUL bytes are kept.
 // Nothing allocates: the caller supplies the buffers.
-from "../sys" import sysOpenRead, sysOpenWrite, sysClose, sysUnlink, sysFileSize, sysRead, sysWrite
-from "../str/string" import String
+from "../../sys" import sysOpenRead, sysOpenWrite, sysClose, sysUnlink, sysFileSize, sysRead, sysWrite
+from "../../str/string" import String
 
 // A signal that arrives during a long `write` makes it fail with EINTR before any byte is written, or return a short
 // count after some were (https://man7.org/linux/man-pages/man2/write.2.html, write(2) on macOS). EINTR is 4 on Linux and

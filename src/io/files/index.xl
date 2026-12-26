@@ -2,14 +2,14 @@
 // Paths are Strings (UTF-8; `/` works on every OS, Windows also takes `\`). The raw calls are in std/sys: Linux syscalls (xlang-docs
 // std/syscalls), libSystem on macOS, kernel32 on Windows; a function returns false (or an empty String) on any failure.
 // Imported as the namespace `files`: `files.makeDirAll(&path)`.
-from "../sys" import sysMkdir, sysRmdir, sysRename, sysGetcwd, sysIsTerminal, sysUnlink, sysChmod, sysSetTimes, sysSymlink, sysReadlink
+from "../../sys" import sysMkdir, sysRmdir, sysRename, sysGetcwd, sysIsTerminal, sysUnlink, sysChmod, sysSetTimes, sysSymlink, sysReadlink
 #if os == "windows"
-from "../sys" import sysEnableEscapes
+from "../../sys" import sysEnableEscapes
 #endif
-from "../str/string" import String, split, replaceAll
-from "../collections/vec" import Vec
-from "stat" import fsStat, FILE_MODE_TYPE, FILE_MODE_DIR
-from "dir" import fsListDir, DirEntry
+from "../../str/string" import String, split, replaceAll
+from "../../collections/vec" import Vec
+from "../stat" import fsStat, FILE_MODE_TYPE, FILE_MODE_DIR
+from "../dir" import fsListDir, DirEntry
 
 #if os == "windows"
 define SEPARATORS = "/\\"
