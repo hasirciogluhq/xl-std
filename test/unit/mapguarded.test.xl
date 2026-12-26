@@ -1,0 +1,21 @@
+// sysMapGuarded: the whole usable region can be written and read, whatever the page size of the system is.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue
+from "std/sys" import sysMapGuarded, sysUnmapGuarded
+
+define SIZE = 65536
+
+fn wholeRegionIsUsable(t: *T) {
+    local base: *u8 = sysMapGuarded(SIZE) as *u8
+    expectTrue(t, base != nil)
+    if base == nil { return }
+    for i in 0..SIZE { base[i] = (i % 251) as u8 }
+    expectTrue(t, base[0] == 0 && base[4095] == (4095 % 251) as u8 && base[SIZE - 1] == ((SIZE - 1) % 251) as u8)
+    sysUnmapGuarded(base as *void, SIZE)
+}
+
+@entry fn main() -> i32 {
+    local s = Suite { }
+    suiteInit(&s)
+    test(&s, "the whole region is usable", wholeRegionIsUsable)
+    return suiteRun(&s)
+}

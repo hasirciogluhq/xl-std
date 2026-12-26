@@ -388,16 +388,23 @@ export fn sysSysctl(name: *u8, oldp: *void, oldlen: *usize) -> bool {
 }
 
 /// Maps `size` bytes with a PROT_NONE guard page below them; see the Linux variant. macOS mprotect is BSD number 74.
+// The guard is one page: 16 KiB on Apple silicon.
+#if arch == "aarch64"
+define GUARD_SIZE = 16384
+#else
+define GUARD_SIZE = 4096
+#endif
+
 export fn sysMapGuarded(size: usize) -> *void {
-    local base: *void = sysMap(size + 4096)
+    local base: *void = sysMap(size + GUARD_SIZE)
     if base == nil { return nil }
-    if syscall(74, base, 4096, 0) < 0 {
-        sysUnmap(base, size + 4096)
+    if syscall(74, base, GUARD_SIZE, 0) < 0 {
+        sysUnmap(base, size + GUARD_SIZE)
         return nil
     }
-    return ((base as usize) + 4096) as *void
+    return ((base as usize) + GUARD_SIZE) as *void
 }
 
 export fn sysUnmapGuarded(p: *void, size: usize) {
-    sysUnmap(((p as usize) - 4096) as *void, size + 4096)
+    sysUnmap(((p as usize) - GUARD_SIZE) as *void, size + GUARD_SIZE)
 }
