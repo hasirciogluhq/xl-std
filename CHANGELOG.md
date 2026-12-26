@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.0.0](https://github.com/hasirciogluhq/xl-std/compare/v1.14.0...v2.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* std/tls, std/http, std/cloud, std/compress, std/archive and std/auth/sigv4 are removed, together with their names in the std index. Use the packages instead: xl-xls for std/tls; xl-http, xl-web or xl-fetch for std/http; xl-s3 for std/cloud and std/auth/sigv4; xl-compress for std/compress; xl-archive for std/archive.
+* **env:** std/os/env `list`, `lookup` and `set(env, name, value)` are replaced by `snapshot`, `Environment` and `set(name, value)`. std/sys `envGet`, `envEntries`, `envBlock` and `envBlockFree` are replaced by the `sysEnv*` calls.
+
+### Features
+
+* **env:** full environment variable support in std/os/env ([3be25c7](https://github.com/hasirciogluhq/xl-std/commit/3be25c751fb5ac6eeab9c9c1d5a3d9da2ce11238))
+* move TLS, HTTP, S3, compression and archives out of std ([78960c0](https://github.com/hasirciogluhq/xl-std/commit/78960c06f139cc0b21ff5a7c3eb59f4d3197ed40))
+* **sys:** register a descriptor once in Poller, edge triggered ([5bf3340](https://github.com/hasirciogluhq/xl-std/commit/5bf334072ddc672d4339d1ce26fcf2ee83e50a6d))
+
+
+### Bug Fixes
+
+* **io:** removeAll walks open directory handles and never follows a link or a junction ([b4b9d8d](https://github.com/hasirciogluhq/xl-std/commit/b4b9d8d8aa3f803c80e63746059b5de614347fbe))
+* **sys:** guard a whole page in sysMapGuarded ([3ff7ebf](https://github.com/hasirciogluhq/xl-std/commit/3ff7ebfbcbe444949016989e50f61842573904ef))
+
 ## [1.14.0](https://github.com/hasirciogluhq/xl-std/compare/v1.13.0...v1.14.0) (2026-12-26)
 
 
