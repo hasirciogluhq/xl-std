@@ -1,0 +1,167 @@
+// The vDSO of Linux: a small shared object the kernel maps into every process, with functions that answer without entering the
+// kernel. This file finds one of them by name and version, and gives 0 for anything it does not find exactly so.
+// https://man7.org/linux/man-pages/man7/vdso.7.html, and include/uapi/linux/elf.h of https://github.com/torvalds/linux
+from "../str/str" import fromC
+from "linux" import sysOpenRead, sysRead, sysClose
+
+define AT_SYSINFO_EHDR = 33          // include/uapi/linux/auxvec.h: where the vDSO is mapped
+define PT_LOAD = 1
+define PT_DYNAMIC = 2
+define DT_NULL = 0
+define DT_HASH = 4
+define DT_STRTAB = 5
+define DT_SYMTAB = 6
+define DT_GNU_HASH = 0x6ffffef5
+define DT_VERSYM = 0x6ffffff0
+define DT_VERDEF = 0x6ffffffc
+define STT_FUNC = 2
+define STB_GLOBAL = 1
+define STB_WEAK = 2
+define VER_FLG_BASE = 1
+define MOST_SYMBOLS = 4096           // a vDSO has a few dozen: more means the table was misread
+define AUX_WORDS = 128               // the auxiliary vector has some two dozen pairs
+
+#if pointerWidth == 64
+define WORD = 8
+define E_PHOFF = 32
+define E_PHENTSIZE = 54
+define E_PHNUM = 56
+define P_OFFSET = 8
+define P_VADDR = 16
+define SYM_SIZE = 24
+define ST_VALUE = 8
+define ST_INFO = 4
+define ST_SHNDX = 6
+#else
+define WORD = 4
+define E_PHOFF = 28
+define E_PHENTSIZE = 42
+define E_PHNUM = 44
+define P_OFFSET = 4
+define P_VADDR = 8
+define SYM_SIZE = 16
+define ST_VALUE = 4
+define ST_INFO = 12
+define ST_SHNDX = 14
+#endif
+
+/// The tables of the vDSO's dynamic section; an address is 0 when the table is not there.
+struct Tables { symbols: usize, strings: usize, hash: usize, gnuHash: usize, versions: usize, definitions: usize }
+
+fn word(at: usize) -> usize { return *(at as *usize) }
+
+fn quad(at: usize) -> u32 { return *(at as *u32) }
+
+fn half(at: usize) -> u16 { return *(at as *u16) }
+
+fn byte(at: usize) -> u8 { return *(at as *u8) }
+
+/// The value of entry `kind` of the auxiliary vector, or 0. Read from /proc, which needs no help from the startup code and so
+/// works with and without a C library.
+fn auxValue(kind: usize) -> usize {
+    local words: [usize; AUX_WORDS] = [0; AUX_WORDS]
+    local fd := sysOpenRead("/proc/self/auxv")
+    if fd < 0 { return 0 }
+    defer sysClose(fd)
+    local bytes := (&words[0]) as usize
+    local got: usize = 0
+    while got < AUX_WORDS * WORD {
+        local n := sysRead(fd, (bytes + got) as *u8, AUX_WORDS * WORD - got)
+        if n <= 0 { break }
+        got += n as usize
+    }
+    local i: usize = 0
+    while (i + 2) * WORD <= got {
+        if words[i] == kind { return words[i + 1] }
+        i += 2
+    }
+    return 0
+}
+
+/// How many entries the symbol table has, which only the hash tables tell.
+fn symbolCount(tables: *Tables) -> usize {
+    if tables.hash != 0 { return quad(tables.hash + 4) as usize }             // nchain
+    if tables.gnuHash == 0 { return 0 }
+    local buckets := quad(tables.gnuHash) as usize
+    local first := quad(tables.gnuHash + 4) as usize                         // the first symbol the table holds
+    local filter := quad(tables.gnuHash + 8) as usize                        // words of the bloom filter
+    if buckets > MOST_SYMBOLS || filter > MOST_SYMBOLS { return 0 }
+    local bucketAt := tables.gnuHash + 16 + filter * WORD
+    local last: usize = 0
+    for i in 0..buckets {
+        local start := quad(bucketAt + i * 4) as usize
+        if start > last { last = start }
+    }
+    if last < first { return first }
+    local chainAt := bucketAt + buckets * 4
+    while last < MOST_SYMBOLS && (quad(chainAt + (last - first) * 4) & 1) == 0 { last++ }         // bit 0 ends a chain
+    return last + 1
+}
+
+/// True when the version of symbol `index` is `version`.
+fn hasVersion(tables: *Tables, index: usize, version: str) -> bool {
+    local wanted := half(tables.versions + index * 2) & 0x7FFF
+    local at := tables.definitions
+    while true {
+        if (half(at + 2) & VER_FLG_BASE) == 0 && (half(at + 4) & 0x7FFF) == wanted {
+            local aux := at + quad(at + 12) as usize
+            return fromC((tables.strings + quad(aux) as usize) as *u8) == version
+        }
+        local next := quad(at + 16) as usize
+        if next == 0 { break }
+        at += next
+    }
+    return false
+}
+
+/// The address of the function `name` of version `version` in the vDSO of this process; 0 when there is no vDSO, or it has no
+/// such function.
+export fn vdsoSymbol(name: str, version: str) -> usize {
+    local base := auxValue(AT_SYSINFO_EHDR)
+    if base == 0 || quad(base) != 0x464C457F { return 0 }                     // "\x7fELF"
+    local headers := base + word(base + E_PHOFF)
+    local size := half(base + E_PHENTSIZE) as usize
+    local bias: usize = 0
+    local loaded := false
+    local dynamic: usize = 0
+    for i in 0..half(base + E_PHNUM) as usize {
+        local at := headers + i * size
+        if quad(at) == PT_LOAD && !loaded {
+            local here := base + word(at + P_OFFSET)
+            if word(at + P_VADDR) > here { return 0 }
+            bias = here - word(at + P_VADDR)
+            loaded = true
+        } else if quad(at) == PT_DYNAMIC {
+            dynamic = base + word(at + P_OFFSET)
+        }
+    }
+    if !loaded || dynamic == 0 { return 0 }
+
+    local tables := Tables { symbols: 0, strings: 0, hash: 0, gnuHash: 0, versions: 0, definitions: 0 }
+    local at := dynamic
+    while word(at) != DT_NULL {
+        local tag := word(at)
+        local address := bias + word(at + WORD)
+        if tag == DT_SYMTAB { tables.symbols = address }
+        if tag == DT_STRTAB { tables.strings = address }
+        if tag == DT_HASH { tables.hash = address }
+        if tag == DT_GNU_HASH { tables.gnuHash = address }
+        if tag == DT_VERSYM { tables.versions = address }
+        if tag == DT_VERDEF { tables.definitions = address }
+        at += 2 * WORD
+    }
+    if tables.symbols == 0 || tables.strings == 0 || tables.versions == 0 || tables.definitions == 0 { return 0 }
+
+    local count := symbolCount(&tables)
+    if count > MOST_SYMBOLS { return 0 }
+    for i in 1..count {
+        local symbol := tables.symbols + i * SYM_SIZE
+        local info := byte(symbol + ST_INFO)
+        if (info & 15) != STT_FUNC || ((info >> 4) != STB_GLOBAL && (info >> 4) != STB_WEAK) { continue }
+        if half(symbol + ST_SHNDX) == 0 { continue }                          // not defined here
+        if fromC((tables.strings + quad(symbol) as usize) as *u8) != name { continue }
+        if !hasVersion(&tables, i, version) { continue }
+        return bias + word(symbol + ST_VALUE)
+    }
+    return 0
+}

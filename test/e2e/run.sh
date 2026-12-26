@@ -53,6 +53,7 @@ tests=(
   "threadlocal|0|threadlocal ok|1|1"
   "ipv6|0|ipv6 |1|1"
   "poller|0|poller ok|1|1"
+  "clock|0|clock ok|1|1"
   "netsockets|0|netsockets ok|1|1"
   "try|0|try ok|0|1"
   "random|0|random ok|0|0"

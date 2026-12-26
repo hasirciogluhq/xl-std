@@ -1,7 +1,7 @@
 // std/net/tcp: `TcpStream`, one connection, and `TcpListener`, which accepts them (RFC 9293, https://www.rfc-editor.org/rfc/rfc9293).
 // A socket closes when its owner is dropped. Calls block unless the socket is switched to non-blocking; a call that a signal ended is
 // made again.
-from "../sys" import sysConnect, sysRead, sysWrite, sysShutdown, sysSocketError, sysClockNanos, sysAccept, sysBindAddr
+from "../sys" import sysConnect, sysRead, sysWrite, sysShutdown, sysSocketError, sysMonotonicNanos, sysAccept, sysBindAddr
 from "../sys" import sysListenBacklog, sysClaimAddress, sysSetNonBlocking, SocketOption, Poller
 from "../collections/result" import Result
 from "../collections/vec" import Vec
@@ -36,13 +36,13 @@ fn waitConnected(fd: i32, ms: u32) -> Result<(), NetError> {
     if !poller.isOpen() || !poller.watch(fd, true, 0) { return Result.Err(NetError.Other(0)) }
     defer poller.unwatch(fd, true)
     local ready = Vec<usize>()
-    local start = sysClockNanos()
+    local start = sysMonotonicNanos()
     local left: i64 = ms == 0 ? -1 : ms as i64
     if left > 2147483647 { left = 2147483647 }
     // `wait` also returns 0 when a signal interrupts it, so the clock decides whether the time is up.
     while poller.wait(&ready, left as i32) == 0 {
         if ms == 0 { continue }
-        left = ms as i64 - (sysClockNanos() - start) / 1000000
+        left = ms as i64 - (sysMonotonicNanos() - start) / 1000000
         if left <= 0 { return Result.Err(NetError.TimedOut) }
         if left > 2147483647 { left = 2147483647 }
     }

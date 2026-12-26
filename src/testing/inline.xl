@@ -27,7 +27,7 @@
 // ordinary build must not carry the runner. `defined(test)` keeps a compiler without the `test`
 // definition (and without the two roles) working.
 #if defined(test) && test
-from "../sys" import sysClockNanos
+from "../sys" import sysMonotonicNanos
 from "../mem/memory" import mapGrow
 from "../str/str" import fromC, contains, startsWith
 from "../str/string" import String
@@ -135,18 +135,18 @@ register(testMain) fn runInlineTests(argc: i32, argv: **u8) -> i32 {
     if json { print(format("{{\"event\":\"start\",\"count\":{}}}\n", run.length()).asStr()) }
     local passed: usize = 0
     local failed: usize = 0
-    local started = sysClockNanos()
+    local started = sysMonotonicNanos()
     for at in run {
         local i = *at
         if json { print(format("{{\"event\":\"run\",{}}}\n", jsonTest(i).asStr()).asStr()) }
         local message: *u8 = nil
-        local t0 = sysClockNanos()
+        local t0 = sysMonotonicNanos()
         try {
             tests[i].body()
         } catch e {
             message = e
         }
-        local ns = sysClockNanos() - t0
+        local ns = sysMonotonicNanos() - t0
         if message == nil { passed++ } else { failed++ }
         if json {
             local line = format("{{\"event\":\"{}\",{},\"ns\":{}", message == nil ? "pass" : "fail",
@@ -163,7 +163,7 @@ register(testMain) fn runInlineTests(argc: i32, argv: **u8) -> i32 {
                 fromC(message), style("\x1b[0m")).asStr())
         }
     }
-    local total = sysClockNanos() - started
+    local total = sysMonotonicNanos() - started
     if json {
         print(format("{{\"event\":\"done\",\"passed\":{},\"failed\":{},\"ns\":{}}}\n", passed, failed, total).asStr())
     } else {

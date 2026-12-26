@@ -727,6 +727,20 @@ export fn sysClockNanos() -> i64 {
     return -1
 }
 
+// https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter
+@library("kernel32") declare fn QueryPerformanceCounter(count: *i64) -> i32
+@library("kernel32") declare fn QueryPerformanceFrequency(perSecond: *i64) -> i32
+
+/// Nanoseconds from a fixed point in the past that a change of the system time does not move (QueryPerformanceCounter); negative
+/// on failure. For time limits and durations.
+export fn sysMonotonicNanos() -> i64 {
+    local count: i64 = 0
+    local perSecond: i64 = 0
+    if QueryPerformanceCounter(&count) == 0 || QueryPerformanceFrequency(&perSecond) == 0 || perSecond <= 0 { return -1 }
+    // In two steps: the count times a billion would not fit after a few minutes.
+    return count / perSecond * 1000000000 + count % perSecond * 1000000000 / perSecond
+}
+
 // ---- memory and environment (kernel32; Microsoft Learn: GlobalMemoryStatusEx, GetEnvironmentVariableW) ---------------------
 
 /// MEMORYSTATUSEX (memoryapi.h): dwLength u32 at 0 (set to 64), dwMemoryLoad u32 at 4, ullTotalPhys u64 at 8.

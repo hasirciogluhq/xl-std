@@ -55,6 +55,11 @@ export fn sysClockNanos() -> i64 {
     return now < 0 ? -1 : now
 }
 
+/// The program's clock: it is monotonic only when that clock is.
+export fn sysMonotonicNanos() -> i64 {
+    return sysClockNanos()
+}
+
 export fn sysClockSeconds() -> i64 {
     local now = sysClockNanos()
     return now < 0 ? -1 : now / 1000000000

@@ -151,9 +151,9 @@ jobs:
         run: |
           xl build --std=src test/e2e/process.xl -o process.exe
           ./process.exe
-      - name: Environment, thread, thread-local, IPv6 and poller tests
+      - name: Environment, thread, thread-local, IPv6, poller and clock tests
         run: |
-          for t in env threads threadlocal ipv6 poller; do
+          for t in env threads threadlocal ipv6 poller clock; do
             xl build --std=src test/e2e/$t.xl -o $t.exe
             ./$t.exe
           done

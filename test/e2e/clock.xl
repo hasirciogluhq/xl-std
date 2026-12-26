@@ -1,0 +1,127 @@
+// The clocks of std: the monotonic one never goes back and moves with sleeps, the wall clock agrees with the kernel, and on Linux
+// both are read through the vDSO where the kernel maps one.
+from "std" import println, sleepMs, sysClockNanos, sysClockSeconds, sysMonotonicNanos
+#if os == "linux"
+from "std/sys" import sysClockViaVdso, sysOpenRead, sysRead, sysClose
+#endif
+
+#if os == "linux"
+#if arch == "x86_64"
+define SYS_CLOCK_GETTIME = 228
+#elif arch == "aarch64"
+define SYS_CLOCK_GETTIME = 113
+#else
+define SYS_CLOCK_GETTIME = 403          // clock_gettime64
+#endif
+#endif
+
+global failures: i32 = 0
+
+fn check(ok: bool, what: str) {
+    if ok { return }
+    failures++
+    println("FAIL: {}", what)
+}
+
+#if os == "linux"
+/// The kernel's own reading of `clock`, without the vDSO.
+fn kernelNanos(clock: i32) -> i64 {
+    local ts: [i64; 2] = [0; 2]
+    if syscall(SYS_CLOCK_GETTIME, clock, &ts[0]) < 0 { return -1 }
+    return ts[0] * 1000000000 + ts[1]
+}
+
+/// Where the mapping the kernel names `[vdso]` starts, or 0.
+fn vdsoStart() -> usize {
+    local fd := sysOpenRead("/proc/self/maps")
+    if fd < 0 { return 0 }
+    defer sysClose(fd)
+    local name: str = "[vdso]"
+    local matched: usize = 0
+    local start: usize = 0                  // the first number of the line, in hex
+    local inStart := true
+    local buf: [u8; 512] = [0; 512]
+    while true {
+        local n := sysRead(fd, &buf[0], 512)
+        if n <= 0 { return 0 }
+        for i in 0..n as usize {
+            local c: u8 = buf[i]
+            if c == 10 {                                            // the end of the line
+                start = 0
+                inStart = true
+            } else if inStart {
+                if c >= 48 && c <= 57 {                             // 0-9
+                    start = start * 16 + (c - 48) as usize
+                } else if c >= 97 && c <= 102 {                     // a-f
+                    start = start * 16 + (c - 87) as usize
+                } else {
+                    inStart = false
+                }
+            }
+            if c == name[matched] { matched++ } else { matched = c == name[0] ? 1 : 0 }
+            if matched == name.len { return start }
+        }
+    }
+    return 0
+}
+
+/// True when the kernel maps a vDSO for this CPU. Under an emulator such as Rosetta the mapped one is the host's, whose code this
+/// process cannot call.
+fn hasVdso() -> bool {
+    local start := vdsoStart()
+    if start == 0 { return false }
+    local machine: u16 = *((start + 18) as *u16)          // e_machine of the ELF header
+    println("vdso machine: {}", machine)
+#if arch == "x86_64"
+    return machine == 62
+#elif arch == "aarch64"
+    return machine == 183
+#elif arch == "arm"
+    return machine == 40
+#else
+    return machine == 3
+#endif
+}
+
+/// The vDSO readings stand between two readings of the kernel.
+fn agrees(clock: i32, got: i64, before: i64) -> bool {
+    local after := kernelNanos(clock)
+    return got >= before - 10000000 && got <= after + 10000000
+}
+#endif
+
+@entry fn main() -> i32 {
+    local last := sysMonotonicNanos()
+    check(last >= 0, "a monotonic reading")
+    local backwards := false
+    for i in 0..200000 {
+        local now := sysMonotonicNanos()
+        if now < last { backwards = true }
+        last = now
+    }
+    check(!backwards, "the monotonic clock never goes back")
+
+    local start := sysMonotonicNanos()
+    sleepMs(50)
+    local slept := sysMonotonicNanos() - start
+    check(slept >= 30000000 && slept < 5000000000, "it moves with a sleep")
+
+    local wall := sysClockNanos()
+    check(wall > 1700000000000000000, "the wall clock is after 2023")
+    check(sysMonotonicNanos() < wall, "the monotonic clock does not count from 1970")
+    local seconds := sysClockSeconds()
+    check(seconds >= wall / 1000000000 - 1 && seconds <= wall / 1000000000 + 1, "seconds and nanoseconds agree")
+
+#if os == "linux"
+    local viaVdso := sysClockViaVdso()
+    println("vdso: {}", viaVdso)
+    if hasVdso() { check(viaVdso, "a mapped vDSO is used") }
+    local before := kernelNanos(0)
+    check(agrees(0, sysClockNanos(), before), "the wall clock agrees with the kernel")
+    before = kernelNanos(1)
+    check(agrees(1, sysMonotonicNanos(), before), "the monotonic clock agrees with the kernel")
+#endif
+
+    if failures == 0 { println("clock ok") }
+    return failures
+}

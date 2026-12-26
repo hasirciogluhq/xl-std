@@ -6,6 +6,8 @@
 // value or a time, the 64-bit form is used: `mmap2` (the offset in pages), `_llseek` (the offset as
 // two words, the result through a pointer), and the `*_time64` calls, whose `struct timespec` is two
 // `i64` as on the 64-bit CPUs (Linux 5.1 and later).
+from "vdso" import vdsoSymbol
+
 #if arch == "x86_64"
 define SYS_READ = 0
 define SYS_IOCTL = 16
@@ -588,17 +590,87 @@ export fn sysRandom(buf: *u8, n: usize) -> bool {
     return true
 }
 
+// A clock is read through the vDSO, which answers without entering the kernel, and with the system call where that is not to be
+// had. The vDSO function runs on the caller's stack.
+#if arch == "x86_64"
+define VDSO_CLOCK = "__vdso_clock_gettime"
+define VDSO_VERSION = "LINUX_2.6"
+#elif arch == "aarch64"
+define VDSO_CLOCK = "__kernel_clock_gettime"
+define VDSO_VERSION = "LINUX_2.6.39"
+#else
+define VDSO_CLOCK = "__vdso_clock_gettime64"     // the 64-bit seconds of the system call used on 32-bit
+define VDSO_VERSION = "LINUX_2.6"
+#endif
+define CLOCK_REALTIME = 0
+define CLOCK_MONOTONIC = 1
+define NO_VDSO = 1
+define AGREEMENT = 100000000            // ns the first vDSO reading may differ from the kernel's around it
+
+global vdsoClock: usize = 0             // 0: not looked for yet, NO_VDSO, or the address of the function
+
+fn kernelClock(clock: i32, ts: *i64) -> i64 {
+    return syscall(SYS_CLOCK_GETTIME, clock, ts)
+}
+
+fn nanos(ts: *i64) -> i64 {
+    return ts[0] * 1000000000 + ts[1]
+}
+
+/// Looks the vDSO function up and takes it only when it agrees with the system call: a wrong clock is worse than a slow one.
+/// Two threads that come here at once find the same.
+fn findClock() -> usize {
+    local found: usize = vdsoSymbol(VDSO_CLOCK, VDSO_VERSION)
+    local use: usize = NO_VDSO
+    if found != 0 {
+        local before: [i64; 2] = [0; 2]
+        local got: [i64; 2] = [0; 2]
+        local after: [i64; 2] = [0; 2]
+        local read := found as fn(c)(i32, *i64) -> i32
+        if kernelClock(CLOCK_REALTIME, &before[0]) == 0 && read(CLOCK_REALTIME, &got[0]) == 0
+           && kernelClock(CLOCK_REALTIME, &after[0]) == 0 && nanos(&got[0]) >= nanos(&before[0]) - AGREEMENT
+           && nanos(&got[0]) <= nanos(&after[0]) + AGREEMENT {
+            use = found
+        }
+    }
+    __builtin_atomicStore(&vdsoClock, use, MemoryOrder.release)
+    return use
+}
+
+/// `clock_gettime(clock, ts)`: 0, or a negative error.
+fn readClock(clock: i32, ts: *i64) -> i64 {
+    local at: usize = __builtin_atomicLoad(&vdsoClock, MemoryOrder.acquire)
+    if at == 0 { at = findClock() }
+    if at == NO_VDSO { return kernelClock(clock, ts) }
+    return (at as fn(c)(i32, *i64) -> i32)(clock, ts) as i64
+}
+
+/// True when the clocks are read through the vDSO, without entering the kernel.
+export fn sysClockViaVdso() -> bool {
+    local ts: [i64; 2] = [0; 2]
+    readClock(CLOCK_MONOTONIC, &ts[0])
+    return __builtin_atomicLoad(&vdsoClock, MemoryOrder.acquire) != NO_VDSO
+}
+
 /// Seconds since 1970-01-01 UTC (CLOCK_REALTIME); negative on failure.
 export fn sysClockSeconds() -> i64 {
     local ts: [i64; 2] = [0; 2]
-    if syscall(SYS_CLOCK_GETTIME, 0, &ts[0]) < 0 { return -1 }
+    if readClock(CLOCK_REALTIME, &ts[0]) < 0 { return -1 }
     return ts[0]
 }
 
-/// Nanoseconds since 1970-01-01 UTC (CLOCK_REALTIME, `struct timespec` = tv_sec i64, tv_nsec i64); negative on failure.
+/// Nanoseconds since 1970-01-01 UTC (CLOCK_REALTIME, `struct timespec` = tv_sec i64, tv_nsec i64); negative on failure. It jumps
+/// when the system time is set: measure time with `sysMonotonicNanos`.
 export fn sysClockNanos() -> i64 {
     local ts: [i64; 2] = [0; 2]
-    return syscall(SYS_CLOCK_GETTIME, 0, &ts[0]) < 0 ? -1 : ts[0] * 1000000000 + ts[1]
+    return readClock(CLOCK_REALTIME, &ts[0]) < 0 ? -1 : nanos(&ts[0])
+}
+
+/// Nanoseconds from a fixed point in the past that a change of the system time does not move (CLOCK_MONOTONIC, which does not
+/// count the time the machine is suspended); negative on failure. For time limits and durations.
+export fn sysMonotonicNanos() -> i64 {
+    local ts: [i64; 2] = [0; 2]
+    return readClock(CLOCK_MONOTONIC, &ts[0]) < 0 ? -1 : nanos(&ts[0])
 }
 
 /// getdents64 (`linux_dirent64` records into `buf`): the number of bytes read, 0 at the end of the directory, or -errno.

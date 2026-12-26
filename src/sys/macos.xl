@@ -380,6 +380,17 @@ export fn sysClockNanos() -> i64 {
     return syscall(SYS_GETTIMEOFDAY, &tv[0], 0, 0) < 0 ? -1 : tv[0] * 1000000000 + (tv[1] & 0xffffffff) * 1000
 }
 
+/// clock_gettime_nsec_np(3) from libSystem, which reads the commpage without entering the kernel; 0 on failure.
+@library("System") declare fn clock_gettime_nsec_np(clock: i32) -> u64
+define CLOCK_MONOTONIC_RAW = 4          // <time.h>: monotonic, counts the time asleep, not slewed
+
+/// Nanoseconds from a fixed point in the past that a change of the system time does not move (CLOCK_MONOTONIC_RAW); negative on
+/// failure. For time limits and durations.
+export fn sysMonotonicNanos() -> i64 {
+    local now: u64 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+    return now == 0 ? -1 : now as i64
+}
+
 /// sysctlbyname(3) from libSystem: reads or writes the Apple sysctl `name`. 0 on success, -1 on failure (errno is not kept).
 @library("System") declare fn sysctlbyname(name: *u8, oldp: *void, oldlenp: *usize, newp: *void, newlen: usize) -> i32
 
