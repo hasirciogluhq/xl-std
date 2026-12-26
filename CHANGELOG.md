@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/hasirciogluhq/xl-std/compare/v1.12.0...v1.13.0) (2026-12-26)
+
+
+### Features
+
+* **http:** configurable request body limit ([#33](https://github.com/hasirciogluhq/xl-std/issues/33)) ([8bc8f68](https://github.com/hasirciogluhq/xl-std/commit/8bc8f680da8ee3c62a5d9d173caf4b54cc0590d5))
+
 ## [1.12.0](https://github.com/hasirciogluhq/xl-std/compare/v1.11.0...v1.12.0) (2026-12-25)
 
 
