@@ -124,12 +124,18 @@ from "../../testing/assert" import assert
 fn makeFifo(path: *u8) -> bool { return mkfifo(path, 384) == 0 }
 #else
 fn makeFifo(path: *u8) -> bool {
-#if arch == "x86_64"
-    return syscall(259, -100, path, 4480, 0) == 0       // mknodat, S_IFIFO | 0600
-#else
-    return syscall(33, -100, path, 4480, 0) == 0
-#endif
+    return syscall(SYS_MKNODAT, -100, path, 4480, 0) == 0       // AT_FDCWD, S_IFIFO | 0600
 }
+// The syscall tables of each CPU, as for std/sys/entry.
+#if arch == "x86_64"
+define SYS_MKNODAT = 259
+#elif arch == "x86"
+define SYS_MKNODAT = 297
+#elif arch == "aarch64"
+define SYS_MKNODAT = 33
+#elif arch == "arm"
+define SYS_MKNODAT = 324
+#endif
 #endif
 #endif
 
