@@ -462,7 +462,9 @@ define S_IFREG = 0x8000
 /// shorter: a file of /proc states 0, and another process may write while this one reads.
 export fn sysRegularSize(fd: i32) -> i64 {
     local b: [u64; 32] = [0; 32]
-    if syscall(SYS_STATX, fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS, &b[0]) < 0 { return -1 }
+    // As a `*u8`: a literal written inside `syscall` does not arrive as a pointer on x86-64 (xlc 1.0.0-rc.22).
+    local empty: *u8 = ""
+    if syscall(SYS_STATX, fd, empty, AT_EMPTY_PATH, STATX_BASIC_STATS, &b[0]) < 0 { return -1 }
     local mode: u64 = (b[3] >> 32) & 0xffff             // stx_mode u16 at byte 28
     if (mode & S_IFMT) != S_IFREG { return -1 }
     return b[5] as i64                                  // stx_size u64 at byte 40
