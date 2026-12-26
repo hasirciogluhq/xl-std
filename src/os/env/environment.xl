@@ -1,0 +1,199 @@
+// std/os/env: `Environment`, an environment as a value: what a child process gets, a snapshot of this process, or one built
+// by hand. Names are unique and keep their order. On Windows names compare without case, and the `=C:` entries in which
+// Windows keeps the directory of each drive are kept as they are.
+from "../../str/string" import String
+from "../../str/str" import view
+from "../../collections/vec" import Vec
+from "../../collections/option" import Option
+from "../../collections/result" import Result
+from "error" import EnvError, checkName, checkVariable
+from "value" import Variable
+from "expand" import expand, ExpandError
+from "paths" import searchExecutable
+from "dirs" import homeFrom, tempFrom, configFrom, cacheFrom, dataFrom
+from "names" import sameName
+
+/// One variable of an `Environment`.
+export struct EnvVar {
+    name: String
+    value: String
+}
+
+/// Where the name of `entry` ends: the first `=` after its first byte (a name may start with `=`), or its length.
+fn nameEnd(entry: *String) -> usize {
+    for i in 1..entry.length() {
+        if entry.at(i) == b'=' { return i }
+    }
+    return entry.length()
+}
+
+export class Environment {
+    list: Vec<String>    // `NAME=value`, each name once
+
+    /// An empty environment.
+    fn init(self) {
+        self.list = Vec<String>()
+    }
+
+    /// The environment of `NAME=value` entries. An entry without `=` is left out, and of two with one name the first counts.
+    static fn fromEntries(entries: *Vec<String>) -> Environment {
+        local out: Environment = Environment()
+        for i in 0..entries.length() {
+            local entry: *String = entries.get(i)
+            local end: usize = nameEnd(entry)
+            if end >= entry.length() { continue }
+            if out.find(view(entry.asStr(), 0, end)) >= 0 { continue }
+            out.list.push(entry.clone())
+        }
+        return out
+    }
+
+    /// The position of the variable `name`, or -1.
+    fn find(self, name: str) -> i64 {
+        for i in 0..self.list.length() {
+            local entry: *String = self.list.get(i)
+            if sameName(view(entry.asStr(), 0, nameEnd(entry)), name) { return i as i64 }
+        }
+        return -1
+    }
+
+    fn valueAt(self, i: usize) -> String {
+        local entry: *String = self.list.get(i)
+        local start: usize = nameEnd(entry) + 1
+        return String(view(entry.asStr(), start, entry.length() - start))
+    }
+
+    /// The value of `name`: None when it is not set, which an empty value is not.
+    fn get(self, name: *String) -> Option<String> {
+        local at: i64 = self.find(name.asStr())
+        if at < 0 { return Option.None }
+        return Option.Some(self.valueAt(at as usize))
+    }
+
+    fn has(self, name: *String) -> bool {
+        return self.find(name.asStr()) >= 0
+    }
+
+    /// Sets `name` to `value`; true when it was set before.
+    fn set(self, name: *String, value: *String) -> Result<bool, EnvError> {
+        local bad: Option<EnvError> = checkVariable(name, value)
+        if bad.isSome() { return Result.Err(bad.unwrap()) }
+        local entry: String = name.clone()
+        entry.push(b'=')
+        entry.append(value)
+        local at: i64 = self.find(name.asStr())
+        if at < 0 {
+            self.list.push(entry)
+            return Result.Ok(false)
+        }
+        self.list.set(at as usize, entry)
+        return Result.Ok(true)
+    }
+
+    /// Removes `name`; true when it was set.
+    fn remove(self, name: *String) -> Result<bool, EnvError> {
+        local bad: Option<EnvError> = checkName(name)
+        if bad.isSome() { return Result.Err(bad.unwrap()) }
+        local at: i64 = self.find(name.asStr())
+        if at < 0 { return Result.Ok(false) }
+        self.list.remove(at as usize)
+        return Result.Ok(true)
+    }
+
+    /// Removes every variable; the `=C:` entries of Windows stay.
+    fn clear(self) {
+        local kept: Vec<String> = Vec<String>()
+        for i in 0..self.list.length() {
+            if self.list.get(i).startsWith("=") { kept.push(self.list.get(i).clone()) }
+        }
+        self.list = kept
+    }
+
+    fn length(self) -> usize {
+        return self.list.length()
+    }
+
+    fn isEmpty(self) -> bool {
+        return self.list.isEmpty()
+    }
+
+    /// The variables in their order: `for v in environment.iter()`.
+    fn iter(self) -> EnvIter {
+        return EnvIter { source: self, at: 0 }
+    }
+
+    /// A copy of the `NAME=value` entries, in the form a new process takes them.
+    fn entries(self) -> Vec<String> {
+        local out: Vec<String> = Vec<String>()
+        out.reserve(self.list.length())
+        for i in 0..self.list.length() { out.push(self.list.get(i).clone()) }
+        return out
+    }
+
+    fn clone(self) -> Environment {
+        local out: Environment = Environment()
+        out.list = self.entries()
+        return out
+    }
+
+    /// The variable `name` for a typed read: `environment.read(&name).toBool()`.
+    fn read(self, name: *String) -> Variable {
+        local at: i64 = self.find(name.asStr())
+        if at < 0 { return Variable { name: name.clone(), value: String(), set: false } }
+        return Variable { name: name.clone(), value: self.valueAt(at as usize), set: true }
+    }
+
+    /// `text` with `$NAME`, `${NAME}` and `${NAME:-default}` taken from this environment (see `expand`).
+    fn expand(self, text: *String) -> Result<String, ExpandError> {
+        return expand(text, |name: *String| self.get(name))
+    }
+
+    /// The home directory these variables name (HOME, or USERPROFILE on Windows).
+    fn homeDir(self) -> Option<String> {
+        return homeFrom(|name: str| self.lookup(name))
+    }
+
+    fn tempDir(self) -> String {
+        return tempFrom(|name: str| self.lookup(name))
+    }
+
+    fn configDir(self) -> Option<String> {
+        return configFrom(|name: str| self.lookup(name))
+    }
+
+    fn cacheDir(self) -> Option<String> {
+        return cacheFrom(|name: str| self.lookup(name))
+    }
+
+    fn dataDir(self) -> Option<String> {
+        return dataFrom(|name: str| self.lookup(name))
+    }
+
+    /// The executable `name` in the PATH of this environment (see `searchExecutable`).
+    fn findExecutable(self, name: *String) -> Option<String> {
+        local path: String = self.lookup("PATH").unwrapOr(String())
+        local extensions: String = self.lookup("PATHEXT").unwrapOr(String(".COM;.EXE;.BAT;.CMD"))
+        return searchExecutable(name, &path, &extensions)
+    }
+
+    fn lookup(self, name: str) -> Option<String> {
+        local at: i64 = self.find(name)
+        if at < 0 { return Option.None }
+        return Option.Some(self.valueAt(at as usize))
+    }
+}
+
+export struct EnvIter {
+    source: *Environment    // must outlive the iterator and not change under it
+    at: usize
+}
+
+impl EnvIter {
+    fn next(self: *EnvIter) -> Option<EnvVar> {
+        if self.at >= self.source.list.length() { return Option.None }
+        local entry: *String = self.source.list.get(self.at)
+        local value: String = self.source.valueAt(self.at)
+        self.at += 1
+        return Option.Some(EnvVar { name: String(view(entry.asStr(), 0, nameEnd(entry))), value: value })
+    }
+}

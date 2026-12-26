@@ -1,0 +1,101 @@
+// std/os/env errors, and the rules for names and values. A message names the variable and never holds its value, since a value
+// may be a secret.
+from "../../str/string" import String
+from "../../str/fmt" import Display
+from "../../str/str" import view
+from "../../collections/option" import Option
+
+export enum EnvError {
+    EmptyName
+    NameHasEquals(String)      // the part of the name before the `=`: what follows may be a value
+    NameHasNul(String)         // the part of the name before the NUL
+    ValueHasNul(String)        // the name
+    NotSet(String)             // the name
+    NotUtf8(String)            // the name
+    Invalid(String, String)    // the name, and what was expected
+    OutOfRange(String)         // the name
+    BadPathEntry(usize)        // the position of the entry that cannot stand in a path list
+    System(String, i32)        // the name, and the OS error (errno, or GetLastError on Windows)
+}
+
+impl Display for EnvError {
+    fn display(self, out: *String) {
+        out.append(self.message())
+    }
+}
+
+impl EnvError {
+    /// The error as text, for example `PORT is not set`.
+    fn message(self: *EnvError) -> String {
+        switch *self {
+            case EnvError.EmptyName { return String("a variable name is empty") }
+            case EnvError.NameHasEquals(name) { return about("a variable name has `=` after ", &name, "") }
+            case EnvError.NameHasNul(name) { return about("a variable name has a NUL after ", &name, "") }
+            case EnvError.ValueHasNul(name) { return about("the value of ", &name, " has a NUL") }
+            case EnvError.NotSet(name) { return about("", &name, " is not set") }
+            case EnvError.NotUtf8(name) { return about("", &name, " is not UTF-8") }
+            case EnvError.Invalid(name, expected) { return notWhatWasExpected(&name, &expected) }
+            case EnvError.OutOfRange(name) { return about("", &name, " is out of range") }
+            case EnvError.BadPathEntry(at) {
+                local text: String = String("path entry ")
+                appendNumber(&text, at)
+                text.append(" holds the list separator or a quote")
+                return text
+            }
+            case EnvError.System(name, code) {
+                local text: String = about("the system refused to change ", &name, " (error ")
+                if code < 0 { text.push(b'-') }
+                appendNumber(&text, (code < 0 ? 0 - code : code) as usize)
+                text.push(b')')
+                return text
+            }
+        }
+    }
+}
+
+fn about(before: str, name: *String, after: str) -> String {
+    local text: String = String(before)
+    text.append(name)
+    text.append(after)
+    return text
+}
+
+fn notWhatWasExpected(name: *String, expected: *String) -> String {
+    local text: String = name.clone()
+    text.append(" is not ")
+    text.append(expected)
+    return text
+}
+
+fn appendNumber(out: *String, n: usize) {
+    if n >= 10 { appendNumber(out, n / 10) }
+    out.push(b'0' + (n % 10) as u8)
+}
+
+/// The position of the first byte `b` in `text`, or its length.
+fn positionOf(text: *String, b: u8) -> usize {
+    for i in 0..text.length() {
+        if text.at(i) == b { return i }
+    }
+    return text.length()
+}
+
+/// None when `name` can name a variable: not empty, without `=` and NUL.
+export fn checkName(name: *String) -> Option<EnvError> {
+    if name.length() == 0 { return Option.Some(EnvError.EmptyName) }
+    local nul: usize = positionOf(name, 0)
+    local equals: usize = positionOf(name, b'=')
+    if equals < name.length() && equals < nul {
+        return Option.Some(EnvError.NameHasEquals(String(view(name.asStr(), 0, equals))))
+    }
+    if nul < name.length() { return Option.Some(EnvError.NameHasNul(String(view(name.asStr(), 0, nul)))) }
+    return Option.None
+}
+
+/// None when `name` and `value` can be a variable: the name passes `checkName` and the value has no NUL.
+export fn checkVariable(name: *String, value: *String) -> Option<EnvError> {
+    local bad: Option<EnvError> = checkName(name)
+    if bad.isSome() { return bad }
+    if positionOf(value, 0) < value.length() { return Option.Some(EnvError.ValueHasNul(name.clone())) }
+    return Option.None
+}

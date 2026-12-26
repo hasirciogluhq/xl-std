@@ -1,0 +1,153 @@
+// std/os/env: path lists such as PATH (`:` on Linux and macOS, `;` on Windows) and the search for an executable in one.
+from "../../str/string" import String, split
+from "../../collections/vec" import Vec
+from "../../collections/option" import Option
+from "../../collections/result" import Result
+from "../../io/stat" import fsStat, FILE_MODE_TYPE, FILE_MODE_DIR
+from "error" import EnvError
+
+#if os == "windows"
+
+/// The separator of a path list.
+export define PATH_LIST_SEPARATOR = ";"
+
+/// The paths of the list, empty entries included; an empty text gives none. Quotes are removed, and a `;` inside them does
+/// not split.
+export fn splitPaths(list: *String) -> Vec<String> {
+    local out: Vec<String> = Vec<String>()
+    if list.length() == 0 { return out }
+    local entry: String = String()
+    local quoted: bool = false
+    for c in list.asStr() {
+        if c == b'"' {
+            quoted = !quoted
+        } else if c == b';' && !quoted {
+            out.push(entry.clone())
+            entry.clear()
+        } else {
+            entry.push(c)
+        }
+    }
+    out.push(entry)
+    return out
+}
+
+/// One list of the paths; an entry that holds `;` is quoted, and one that holds a quote is refused.
+export fn joinPaths(paths: *Vec<String>) -> Result<String, EnvError> {
+    local out: String = String()
+    for i in 0..paths.length() {
+        local entry: *String = paths.get(i)
+        if entry.contains("\"") { return Result.Err(EnvError.BadPathEntry(i)) }
+        if i > 0 { out.push(b';') }
+        local quote: bool = entry.contains(";")
+        if quote { out.push(b'"') }
+        out.append(entry)
+        if quote { out.push(b'"') }
+    }
+    return Result.Ok(out)
+}
+
+fn isSeparator(c: u8) -> bool {
+    return c == b'\\' || c == b'/'
+}
+
+/// `C:\x`, `\\server\x`; not `C:x` and not `\x`.
+fn isAbsolute(path: *String) -> bool {
+    if path.length() >= 2 && isSeparator(path.at(0)) && isSeparator(path.at(1)) { return true }
+    return path.length() >= 3 && path.at(1) == b':' && isSeparator(path.at(2))
+}
+
+fn namesAPath(name: *String) -> bool {
+    return name.contains("\\") || name.contains("/") || name.contains(":")
+}
+
+fn isExecutableFile(path: *String) -> bool {
+    local st = fsStat(path.cstr())
+    return st.ok && (st.mode & FILE_MODE_TYPE) != FILE_MODE_DIR
+}
+
+/// `base` as it is when it has an extension and is a file, else the first `base` + extension of `extensions` that is one.
+fn executableAt(base: *String, extensions: *String) -> Option<String> {
+    local nameStart: usize = 0
+    for c, i in base.asStr() {
+        if isSeparator(c) || c == b':' { nameStart = i + 1 }
+    }
+    local hasExtension: bool = false
+    for i in nameStart..base.length() {
+        if base.at(i) == b'.' { hasExtension = true }
+    }
+    if hasExtension && isExecutableFile(base) { return Option.Some(base.clone()) }
+    local all: Vec<String> = split(extensions.asStr(), ";")
+    for i in 0..all.length() {
+        if all.get(i).length() == 0 { continue }
+        local candidate: String = base.clone()
+        candidate.append(all.get(i))
+        if isExecutableFile(&candidate) { return Option.Some(candidate) }
+    }
+    return Option.None
+}
+
+#else
+
+/// The separator of a path list.
+export define PATH_LIST_SEPARATOR = ":"
+
+/// The paths of the list, empty entries included; an empty text gives none.
+export fn splitPaths(list: *String) -> Vec<String> {
+    if list.length() == 0 { return Vec<String>() }
+    return split(list.asStr(), ":")
+}
+
+/// One list of the paths; an entry that holds `:` is refused, since the list cannot express it.
+export fn joinPaths(paths: *Vec<String>) -> Result<String, EnvError> {
+    local out: String = String()
+    for i in 0..paths.length() {
+        local entry: *String = paths.get(i)
+        if entry.contains(":") { return Result.Err(EnvError.BadPathEntry(i)) }
+        if i > 0 { out.push(b':') }
+        out.append(entry)
+    }
+    return Result.Ok(out)
+}
+
+fn isSeparator(c: u8) -> bool {
+    return c == b'/'
+}
+
+fn isAbsolute(path: *String) -> bool {
+    return path.startsWith("/")
+}
+
+fn namesAPath(name: *String) -> bool {
+    return name.contains("/")
+}
+
+/// A regular file with an execute bit (S_IFREG, 0100000, and 0111).
+fn isExecutableFile(path: *String) -> bool {
+    local st = fsStat(path.cstr())
+    return st.ok && (st.mode & FILE_MODE_TYPE) == 32768 && (st.mode & 73) != 0
+}
+
+fn executableAt(base: *String, extensions: *String) -> Option<String> {
+    return isExecutableFile(base) ? Option.Some(base.clone()) : Option.None
+}
+
+#endif
+
+/// The executable `name` stands for: `name` itself when it holds a directory separator, else the first match in the
+/// directories of `path`. Relative and empty entries of the list are not searched, so a program in the current directory is
+/// not found by its bare name. `extensions` is PATHEXT on Windows and unused elsewhere.
+export fn searchExecutable(name: *String, path: *String, extensions: *String) -> Option<String> {
+    if name.length() == 0 { return Option.None }
+    if namesAPath(name) { return executableAt(name, extensions) }
+    local directories: Vec<String> = splitPaths(path)
+    for i in 0..directories.length() {
+        if !isAbsolute(directories.get(i)) { continue }
+        local full: String = directories.get(i).clone()
+        if !isSeparator(full.at(full.length() - 1)) { full.push(b'/') }
+        full.append(name)
+        local found: Option<String> = executableAt(&full, extensions)
+        if found.isSome() { return found }
+    }
+    return Option.None
+}

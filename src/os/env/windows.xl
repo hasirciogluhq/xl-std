@@ -1,0 +1,50 @@
+// std/os/env on Windows: the environment block of the process (Get/SetEnvironmentVariableW), so that libraries that ask
+// Windows see every change. A C runtime's `getenv` keeps a copy of its own, taken when it started, and does not.
+from "../../sys" import sysEnvGetW, sysEnvSetW, sysEnvBlock, sysEnvBlockFree
+from "../../str/string" import String
+from "../../collections/vec" import Vec
+from "../../collections/option" import Option
+from "wide" import fromUnits, toUnits
+
+export fn osGet(name: *String) -> Option<String> {
+    local wide: Vec<u16> = toUnits(name)
+    local room: usize = 256
+    local buffer: Vec<u16> = Vec<u16>()
+    while true {
+        buffer.reserve(room)
+        while buffer.length() < room { buffer.push(0) }
+        local found: bool = false
+        local n: u32 = sysEnvGetW(wide.data, buffer.data, room as u32, &found)
+        if !found { return Option.None }
+        if n as usize < room { return Option.Some(fromUnits(buffer.data, n as usize)) }
+        room = n as usize          // the size it needs; another thread of a C library may grow it again
+    }
+    return Option.None
+}
+
+/// 0, or GetLastError.
+export fn osSet(name: *String, value: *String) -> i32 {
+    local wideName: Vec<u16> = toUnits(name)
+    local wideValue: Vec<u16> = toUnits(value)
+    return sysEnvSetW(wideName.data, wideValue.data)
+}
+
+export fn osRemove(name: *String) -> i32 {
+    local wide: Vec<u16> = toUnits(name)
+    return sysEnvSetW(wide.data, nil)
+}
+
+export fn osEntries() -> Vec<String> {
+    local all: Vec<String> = Vec<String>()
+    local block: *u16 = sysEnvBlock()
+    if block == nil { return all }
+    defer sysEnvBlockFree(block)
+    local at: usize = 0
+    while block[at] != 0 {
+        local n: usize = 0
+        while block[at + n] != 0 { n++ }
+        all.push(fromUnits(&block[at], n))
+        at += n + 1
+    }
+    return all
+}

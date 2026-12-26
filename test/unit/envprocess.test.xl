@@ -1,0 +1,144 @@
+// Unit: os/env — the environment of this process. Every variable used here starts with XL_ENV_TEST and is removed again; the
+// test of `clear` puts the whole environment back.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue, expectEqUInt, expectEqStr
+from "std/os/env" import get, getOr, has, read, set, remove, clear, snapshot, expand, homeDir, tempDir, findExecutable
+from "std/os/env" import Environment, EnvError
+from "std/str/string" import String
+from "std/collections/option" import Option
+
+fn s(text: str) -> String {
+    return String(text)
+}
+
+fn value(name: str) -> String {
+    local key: String = s(name)
+    return get(&key).unwrapOr(s("<unset>"))
+}
+
+fn setGetRemove(t: *T) {
+    local name = s("XL_ENV_TEST_A")
+    local one = s("one")
+    local two = s("two words = ç")
+    expectEqStr(t, value("XL_ENV_TEST_A").asStr(), "<unset>")
+    expectTrue(t, !set(&name, &one).unwrap())
+    expectEqStr(t, value("XL_ENV_TEST_A").asStr(), "one")
+    expectTrue(t, set(&name, &two).unwrap())
+    expectEqStr(t, value("XL_ENV_TEST_A").asStr(), "two words = ç")
+    expectTrue(t, has(&name))
+    expectTrue(t, remove(&name).unwrap())
+    expectTrue(t, !remove(&name).unwrap())
+    expectTrue(t, !has(&name))
+    expectEqStr(t, getOr(&name, s("fallback")).asStr(), "fallback")
+}
+
+fn emptyIsNotUnset(t: *T) {
+    local name = s("XL_ENV_TEST_EMPTY")
+    local empty = String()
+    set(&name, &empty)
+    defer remove(&name)
+    expectTrue(t, has(&name))
+    expectEqStr(t, value("XL_ENV_TEST_EMPTY").asStr(), "")
+    expectTrue(t, read(&name).isSet())
+    expectEqStr(t, getOr(&name, s("fallback")).asStr(), "")
+}
+
+fn longValues(t: *T) {
+    local name = s("XL_ENV_TEST_LONG")
+    local long = String(20000, b'x')
+    set(&name, &long)
+    defer remove(&name)
+    expectTrue(t, value("XL_ENV_TEST_LONG").equals(&long))
+}
+
+fn invalid(t: *T) {
+    local bad = s("XL=Y")
+    local empty = String()
+    local ok = s("v")
+    expectTrue(t, set(&bad, &ok).isErr())
+    expectTrue(t, set(&empty, &ok).isErr())
+    expectTrue(t, remove(&bad).isErr())
+    expectTrue(t, get(&bad).isNone() && get(&empty).isNone())
+    local name = s("XL_ENV_TEST_NUL")
+    local nul = s("a")
+    nul.push(0)
+    expectTrue(t, set(&name, &nul).isErr())
+    expectTrue(t, !has(&name))
+}
+
+fn snapshotsAreCopies(t: *T) {
+    local name = s("XL_ENV_TEST_SNAP")
+    local before = s("before")
+    local after = s("after")
+    set(&name, &before)
+    defer remove(&name)
+    local copy = snapshot()
+    set(&name, &after)
+    expectEqStr(t, copy.get(&name).unwrap().asStr(), "before")
+    copy.remove(&name)
+    expectEqStr(t, value("XL_ENV_TEST_SNAP").asStr(), "after")
+    local found: usize = 0
+    local all = snapshot()
+    for v in all.iter() {
+        if v.name.equals("XL_ENV_TEST_SNAP") { found++ }
+    }
+    expectEqUInt(t, found, 1)
+}
+
+fn expansionReadsTheProcess(t: *T) {
+    local name = s("XL_ENV_TEST_X")
+    local x = s("42")
+    set(&name, &x)
+    defer remove(&name)
+    local text = s("<${XL_ENV_TEST_X}${XL_ENV_TEST_NONE:-?}>")
+    expectEqStr(t, expand(&text).unwrap().asStr(), "<42?>")
+}
+
+fn userPaths(t: *T) {
+    expectTrue(t, tempDir().length() > 0)
+    expectTrue(t, homeDir().isSome())
+#if os == "windows"
+    local shell = s("cmd")
+#else
+    local shell = s("sh")
+#endif
+    expectTrue(t, findExecutable(&shell).isSome())
+    local missing = s("xl-env-test-no-such-program")
+    expectTrue(t, findExecutable(&missing).isNone())
+    local empty = String()
+    expectTrue(t, findExecutable(&empty).isNone())
+}
+
+/// Puts `saved` back after `clear`.
+fn restore(saved: *Environment) {
+    for v in saved.iter() {
+        if !v.name.startsWith("=") { set(&v.name, &v.value) }
+    }
+}
+
+fn clearRemovesAll(t: *T) {
+    local saved = snapshot()
+    local removed = clear()
+    local left: usize = 0
+    local now = snapshot()
+    for v in now.iter() {
+        if !v.name.startsWith("=") { left++ }
+    }
+    restore(&saved)
+    expectTrue(t, removed > 0)
+    expectEqUInt(t, left, 0)
+    expectEqUInt(t, snapshot().length(), saved.length())
+}
+
+@entry fn main() -> i32 {
+    local suite: Suite = Suite { }
+    suiteInit(&suite)
+    test(&suite, "set, get and remove", setGetRemove)
+    test(&suite, "empty is not unset", emptyIsNotUnset)
+    test(&suite, "long values", longValues)
+    test(&suite, "invalid input", invalid)
+    test(&suite, "snapshots are copies", snapshotsAreCopies)
+    test(&suite, "expansion reads the process", expansionReadsTheProcess)
+    test(&suite, "user paths", userPaths)
+    test(&suite, "clear removes all", clearRemovesAll)
+    return suiteRun(&suite)
+}

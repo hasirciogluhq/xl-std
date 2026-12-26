@@ -1,0 +1,50 @@
+// std/os/env: UTF-16 text of the Windows environment to bytes and back. Pure, so that it is tested on every host.
+//
+// Windows allows unpaired surrogates, which UTF-8 cannot hold. Each is written in the three-byte form a surrogate would have
+// (WTF-8): such bytes are not valid UTF-8, so `Variable.text` and the typed reads report them as `NotUtf8`.
+from "../../str/string" import String
+from "../../encoding/utf16" import toUtf8, fromUtf8
+from "../../collections/vec" import Vec
+
+export fn fromUnits(units: *u16, n: usize) -> String {
+    local out: String = String()
+    out.reserve(n * 3)
+    local start: usize = 0
+    local i: usize = 0
+    while i < n {
+        local u: u16 = units[i]
+        if u < 0xd800 || u > 0xdfff {
+            i++
+        } else if u < 0xdc00 && i + 1 < n && units[i + 1] >= 0xdc00 && units[i + 1] <= 0xdfff {
+            i += 2
+        } else {
+            appendUnits(&out, &units[start], i - start)
+            out.push((0xe0 | (u >> 12)) as u8)
+            out.push((0x80 | ((u >> 6) & 0x3f)) as u8)
+            out.push((0x80 | (u & 0x3f)) as u8)
+            i++
+            start = i
+        }
+    }
+    appendUnits(&out, &units[start], n - start)
+    return out
+}
+
+/// Appends well-formed UTF-16 to `out`, which has room.
+fn appendUnits(out: *String, units: *u16, n: usize) {
+    if n == 0 { return }
+    local room: usize = n * 3
+    out.reserve(out.length() + room)
+    out.len += toUtf8(units, n, &out.ptr[out.len], room, true)
+}
+
+/// `text` in UTF-16 with a closing 0; an invalid byte becomes U+FFFD.
+export fn toUnits(text: *String) -> Vec<u16> {
+    local room: usize = text.length() + 1
+    local out: Vec<u16> = Vec<u16>()
+    out.reserve(room)
+    for i in 0..room { out.push(0) }
+    local n: usize = fromUtf8(text.cstr(), text.length(), out.data, room, true)
+    out.truncate(n + 1)
+    return out
+}

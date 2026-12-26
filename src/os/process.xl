@@ -28,7 +28,7 @@ from "../str/str" import fromParts
 from "../str/string" import String, split
 from "../collections/vec" import Vec
 from "../collections/option" import Option
-from "env" import list as environment, set as setVariable, lookup
+from "env" import snapshot, Environment, checkVariable
 
 /// What a standard stream of the child is connected to.
 export enum Stdio: i32 {
@@ -50,6 +50,7 @@ export enum ProcessErrorKind: i32 {
     NotFound            // no such program, or no such working directory
     PermissionDenied    // the file is not executable by this user
     AlreadyStarted      // `start` on a command that has been started
+    BadVariable         // a name or value given to `env` cannot be a variable (std/os/env `checkVariable`)
     Other
 }
 
@@ -142,6 +143,8 @@ export class Command {
     varNames: Vec<String>      // variables set with `env`, applied over the inherited ones
     varValues: Vec<String>
     cleanEnv: bool
+    base: Environment          // replaces the inherited environment when `cleanEnv`
+    hasBase: bool
     dir: String
     hasDir: bool
     inMode: Stdio
@@ -165,6 +168,7 @@ export class Command {
     fn init(self, program: String) {
         self.program = program
         self.cleanEnv = false
+        self.hasBase = false
         self.hasDir = false
         self.inMode = Stdio.Inherit
         self.outMode = Stdio.Inherit
@@ -200,6 +204,13 @@ export class Command {
         self.cleanEnv = true
     }
 
+    /// The child starts with `vars`, not with the environment of this process; `env` still adds to it.
+    fn withEnvironment(self, vars: Environment) {
+        self.base = vars
+        self.hasBase = true
+        self.cleanEnv = true
+    }
+
     fn cwd(self, path: String) {
         self.dir = path
         self.hasDir = true
@@ -225,18 +236,29 @@ export class Command {
 
     // ---- starting ----
 
-    /// The environment the child gets: this process's (unless cleared) with the `env` variables applied.
-    fn environment(self) -> Vec<String> {
-        local all: Vec<String> = Vec<String>()
-        if !self.cleanEnv { all = environment() }
-        for i in 0..self.varNames.length() { setVariable(&all, self.varNames.get(i), self.varValues.get(i)) }
+    /// The environment the child gets: the base one with the `env` variables applied.
+    fn environment(self) -> Environment {
+        local all: Environment = Environment()
+        if self.hasBase {
+            all = self.base.clone()
+        } else if !self.cleanEnv {
+            all = snapshot()
+        }
+        for i in 0..self.varNames.length() { all.set(self.varNames.get(i), self.varValues.get(i)) }
         return all
+    }
+
+    fn variablesAreValid(self) -> bool {
+        for i in 0..self.varNames.length() {
+            if checkVariable(self.varNames.get(i), self.varValues.get(i)).isSome() { return false }
+        }
+        return true
     }
 
     /// The executables to try for the program: itself when it names a path, else `<dir>/<program>` for each directory of PATH
     /// (an empty entry is the current directory), the way execvp searches. The PATH of the child's environment is used, with
     /// the default `/usr/bin:/bin` when it has none.
-    fn candidates(self, env: *Vec<String>) -> Vec<String> {
+    fn candidates(self, env: *Environment) -> Vec<String> {
         local found: Vec<String> = Vec<String>()
         if self.program.contains("/") {
             found.push(self.program.clone())
@@ -244,7 +266,7 @@ export class Command {
         }
         local key: String = String("PATH")
         local path: String = String("/usr/bin:/bin")
-        local fromEnv: Option<String> = lookup(env, &key)
+        local fromEnv: Option<String> = env.get(&key)
         switch fromEnv {
             case Option.Some(p) { path = p.clone() }     // a payload bound by `switch` is a copy: clone to keep it
             case Option.None {}
@@ -263,14 +285,16 @@ export class Command {
     fn start(self) -> Option<ProcessError> {
         if self.pid >= 0 { return Option.Some(ProcessError { kind: ProcessErrorKind.AlreadyStarted, code: 0 }) }
         // The OS gets C strings: these vectors hold pointers into the Strings above, which outlive the call.
-        local env: Vec<String> = self.environment()
+        if !self.variablesAreValid() { return Option.Some(ProcessError { kind: ProcessErrorKind.BadVariable, code: 0 }) }
+        local vars: Environment = self.environment()
+        local env: Vec<String> = vars.entries()
         local argv: Vec<*u8> = Vec<*u8>()
         argv.push(self.program.cstr())
         for i in 0..self.args.length() { argv.push(self.args.get(i).cstr()) }
         argv.push(nil)
         local choices: Vec<String> = Vec<String>()
 #if os != "windows"
-        choices = self.candidates(&env)
+        choices = self.candidates(&vars)
 #endif
         local programs: Vec<*u8> = Vec<*u8>()
         for i in 0..choices.length() { programs.push(choices.get(i).cstr()) }

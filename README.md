@@ -75,7 +75,38 @@ from "std/os/process" import Command, Stdio
 }
 ```
 
-A `Command` holds the child: `start`, `wait`, `tryWait`, `isRunning`, `terminate`, `kill`, the pipes `inPipe` / `outPipe` / `errPipe` (`std/io/stream`, with `readLine` and `readAll`), the environment (`env`, `clearEnv`), the working directory, and redirection to a file or the null device. `id()`, `exists(pid)`, `terminate(pid)`, `kill(pid)`, `isElevated()` and `executable()` work without a child. `std/os/env` reads the environment. `std/io/stream` also gives `stdin()`.
+A `Command` holds the child: `start`, `wait`, `tryWait`, `isRunning`, `terminate`, `kill`, the pipes `inPipe` / `outPipe` / `errPipe` (`std/io/stream`, with `readLine` and `readAll`), the environment (`env`, `clearEnv`, `withEnvironment`), the working directory, and redirection to a file or the null device. `id()`, `exists(pid)`, `terminate(pid)`, `kill(pid)`, `isElevated()` and `executable()` work without a child. `std/io/stream` also gives `stdin()`.
+
+## Environment
+
+`std/os/env` reads and changes the environment of the process. Later reads and child processes see the changes. An unset variable and an empty one are different, and errors name the variable but never hold its value.
+
+```
+from "std" import String
+from "std/os/env" import read, set, snapshot, expand
+
+@entry fn main() -> i32 {
+    local key: String = String("PORT")
+    local port = read(&key).withDefault(String("8080")).toIntIn(1, 65535)    // Result<i64, EnvError>
+    local value: String = String("9000")
+    set(&key, &value)                                                        // Result<bool, EnvError>
+    local template: String = String("${HOST:-localhost}:$PORT")
+    local address = expand(&template)                                        // never runs a command
+    local forChild = snapshot()                                              // an Environment: change it, give it to a Command
+    return 0
+}
+```
+
+| Part | Names |
+|---|---|
+| the process | `get`, `getOr`, `has`, `read`, `set`, `remove`, `clear`, `snapshot` |
+| as a value | `Environment` (`fromEntries`, `get`, `set`, `remove`, `iter`, `entries`, ...) |
+| typed reads | `toBool`, `toInt`, `toIntIn`, `toUint`, `toFloat`, `toList`, `toPaths`, `text` |
+| expansion | `expand`: `$NAME`, `${NAME}`, `${NAME:-default}`, `$$` |
+| directories | `homeDir`, `tempDir`, `configDir`, `cacheDir`, `dataDir` |
+| path lists | `splitPaths`, `joinPaths`, `findExecutable` |
+
+On macOS and Windows the changes go to the system, so C libraries see them (a C runtime's `getenv` on Windows keeps its own copy). On Linux the process keeps its own table: a linked libc sees the environment the process started with. The module locks its own calls, but a C library that uses the environment on another thread does not take that lock.
 
 ## Tests
 

@@ -44,6 +44,7 @@ echo "e2e: $XLANG_E2E_JOBS concurrent legs${XLANG_E2E_FILTER:+, filter '$XLANG_E
 tests=(
   "proc_list|0|pid|0|1"
   "process|0|process ok|0|1"
+  "env|0|env ok|1|1"
   "pipe|0|pipe ok|0|1"
   "stdlib|0|499500|0|1"
   "fsjson|0||0|1"
@@ -221,7 +222,7 @@ fi
 
 # Threads in a process with a C library: `pthread_create` starts them (src/sys/linux.xl).
 if [ "$host_os" = Linux ]; then
-  for name in threads threadlocal; do
+  for name in threads threadlocal env; do
     wantName "$name" || continue
     if "$xlang" build "$here/$name.xl" --crt=dynamic -o "$work/$name.crt" 2>"$work/$name.crt.err"; then
       run_one "$host_os/$name (C library)" "$work/$name.crt" 0 "" env

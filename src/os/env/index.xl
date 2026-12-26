@@ -1,0 +1,165 @@
+// std/os/env: the environment of this process, environments as values (`Environment`), typed reads, `$NAME` expansion, the
+// usual user directories, path lists and the executable search.
+//
+//     local key: String = String("PORT")
+//     local port = env.read(&key).withDefault(String("8080")).toIntIn(1, 65535)?
+//     env.set(&key, &String("9000"))
+//
+// Changes are seen by later reads and by child processes started afterwards (std/os/process). Every function here is safe to
+// call from several threads at once, and every returned value is a copy the caller owns. The lock is this module's own: a C
+// library that reads or changes the environment on another thread does not take it, so change the environment before such
+// threads start. macOS and Windows: the changes go to the system, where C libraries see them. Linux: the process keeps its
+// own table (see linux.xl); a linked libc does not see the changes.
+//
+// Text: names and values are bytes. Linux and macOS give them as they are; Windows converts from UTF-16. `get` returns them
+// unchanged, and `Variable.text` and the typed reads report `NotUtf8`.
+from "../../str/string" import String
+from "../../str/str" import view
+from "../../collections/vec" import Vec
+from "../../collections/option" import Option
+from "../../collections/result" import Result
+from "../../thread/sync" import Mutex, mutexLock, mutexUnlock
+from "../../encoding/utf8" import utf8Valid
+from "error" import EnvError, checkName, checkVariable
+from "value" import Variable
+from "environment" import Environment
+from "expand" import expand as expandWith, ExpandError
+from "paths" import searchExecutable
+from "dirs" import homeFrom, tempFrom, configFrom, cacheFrom, dataFrom
+
+#if os == "linux"
+import * as backend from "linux"
+#elif os == "macos"
+import * as backend from "macos"
+#elif os == "windows"
+import * as backend from "windows"
+#else
+#error "std/os/env: no environment on this system"
+#endif
+
+export * from "error"
+export * from "value"
+export * from "environment"
+export { ExpandError, EXPAND_LIMIT } from "expand"
+export { splitPaths, joinPaths, searchExecutable, PATH_LIST_SEPARATOR } from "paths"
+
+global lock: Mutex
+
+/// The value of `name`, or None when it is not set; a set, empty variable gives an empty String.
+export fn get(name: *String) -> Option<String> {
+    if checkName(name).isSome() { return Option.None }
+    mutexLock(&lock)
+    defer mutexUnlock(&lock)
+    return backend.osGet(name)
+}
+
+/// The value of `name`, or `fallback` when it is not set.
+export fn getOr(name: *String, fallback: String) -> String {
+    return get(name).unwrapOr(fallback)
+}
+
+export fn has(name: *String) -> bool {
+    return get(name).isSome()
+}
+
+/// The variable `name` for a typed read: `read(&name).toBool()`.
+export fn read(name: *String) -> Variable {
+    local found: Option<String> = get(name)
+    local set: bool = found.isSome()
+    return Variable { name: name.clone(), value: found.unwrapOr(String()), set: set }
+}
+
+/// Sets `name` to `value`; true when it was set before. On Windows both must be UTF-8.
+export fn set(name: *String, value: *String) -> Result<bool, EnvError> {
+    local bad: Option<EnvError> = checkVariable(name, value)
+    if bad.isSome() { return Result.Err(bad.unwrap()) }
+#if os == "windows"
+    if !utf8Valid(name) || !utf8Valid(value) { return Result.Err(EnvError.NotUtf8(name.clone())) }
+#endif
+    mutexLock(&lock)
+    defer mutexUnlock(&lock)
+    local had: bool = backend.osGet(name).isSome()
+    local code: i32 = backend.osSet(name, value)
+    if code != 0 { return Result.Err(EnvError.System(name.clone(), code)) }
+    return Result.Ok(had)
+}
+
+/// Removes `name`; true when it was set.
+export fn remove(name: *String) -> Result<bool, EnvError> {
+    local bad: Option<EnvError> = checkName(name)
+    if bad.isSome() { return Result.Err(bad.unwrap()) }
+    mutexLock(&lock)
+    defer mutexUnlock(&lock)
+    local had: bool = backend.osGet(name).isSome()
+    local code: i32 = backend.osRemove(name)
+    if code != 0 { return Result.Err(EnvError.System(name.clone(), code)) }
+    return Result.Ok(had)
+}
+
+/// Removes every variable and returns how many; the `=C:` entries of Windows stay.
+export fn clear() -> usize {
+    mutexLock(&lock)
+    defer mutexUnlock(&lock)
+    local all: Vec<String> = backend.osEntries()
+    local removed: usize = 0
+    for i in 0..all.length() {
+        local entry: *String = all.get(i)
+        for k in 1..entry.length() {
+            if entry.at(k) != b'=' { continue }
+            local name: String = String(view(entry.asStr(), 0, k))
+            if !name.startsWith("=") && backend.osRemove(&name) == 0 { removed++ }
+            break
+        }
+    }
+    return removed
+}
+
+/// The environment of this process now, as a value: iterate it, change it, give it to a child.
+export fn snapshot() -> Environment {
+    mutexLock(&lock)
+    defer mutexUnlock(&lock)
+    local all: Vec<String> = backend.osEntries()
+    return Environment.fromEntries(&all)
+}
+
+/// `text` with `$NAME`, `${NAME}` and `${NAME:-default}` taken from the environment of this process. No command is ever run.
+export fn expand(text: *String) -> Result<String, ExpandError> {
+    return expandWith(text, |name: *String| get(name))
+}
+
+fn lookup(name: str) -> Option<String> {
+    local key: String = String(name)
+    return get(&key)
+}
+
+/// HOME, or USERPROFILE on Windows.
+export fn homeDir() -> Option<String> {
+    return homeFrom(|name: str| lookup(name))
+}
+
+/// TMPDIR or /tmp; on Windows TMP, TEMP, USERPROFILE or the Windows directory.
+export fn tempDir() -> String {
+    return tempFrom(|name: str| lookup(name))
+}
+
+/// Where a user's settings go: XDG_CONFIG_HOME, ~/Library/Application Support or APPDATA.
+export fn configDir() -> Option<String> {
+    return configFrom(|name: str| lookup(name))
+}
+
+/// Where a user's caches go: XDG_CACHE_HOME, ~/Library/Caches or LOCALAPPDATA.
+export fn cacheDir() -> Option<String> {
+    return cacheFrom(|name: str| lookup(name))
+}
+
+/// Where a user's data goes: XDG_DATA_HOME, ~/Library/Application Support or APPDATA.
+export fn dataDir() -> Option<String> {
+    return dataFrom(|name: str| lookup(name))
+}
+
+/// The executable `name` in PATH (see `searchExecutable`).
+export fn findExecutable(name: *String) -> Option<String> {
+    local path: String = lookup("PATH").unwrapOr(String())
+    local extensions: String = lookup("PATHEXT").unwrapOr(String(".COM;.EXE;.BAT;.CMD"))
+    return searchExecutable(name, &path, &extensions)
+}

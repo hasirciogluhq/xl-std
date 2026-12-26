@@ -1,0 +1,93 @@
+// std/os/env: one variable as it was read, and the typed reads of it. Pure: it holds a copy, so later changes of the
+// environment do not show. An error names the variable and never holds the value.
+from "../../str/string" import String, split
+from "../../str/num" import toI64, toU64, toF64
+from "../../encoding/utf8" import utf8Valid
+from "../../collections/vec" import Vec
+from "../../collections/result" import Result
+from "error" import EnvError
+from "paths" import splitPaths
+
+export struct Variable {
+    name: String
+    value: String    // empty when not set
+    set: bool        // tells an unset variable from an empty one
+}
+
+impl Variable {
+    fn isSet(self: *Variable) -> bool {
+        return self.set
+    }
+
+    /// The same variable, with `fallback` as its value when it is not set. An empty value stays empty.
+    fn withDefault(self: Variable, fallback: String) -> Variable {
+        if self.set { return self }
+        return Variable { name: self.name.clone(), value: fallback, set: true }
+    }
+
+    /// The value, which must be set and be UTF-8 (`std/os/env` `get` gives the bytes as they are).
+    fn text(self: *Variable) -> Result<String, EnvError> {
+        if !self.set { return Result.Err(EnvError.NotSet(self.name.clone())) }
+        if !utf8Valid(&self.value) { return Result.Err(EnvError.NotUtf8(self.name.clone())) }
+        return Result.Ok(self.value.clone())
+    }
+
+    /// `true`, `1`, `yes`, `on` and `false`, `0`, `no`, `off`, in any ASCII case.
+    fn toBool(self: *Variable) -> Result<bool, EnvError> {
+        local text: String = self.text()?
+        if isAnyOf(&text, "true", "1", "yes", "on") { return Result.Ok(true) }
+        if isAnyOf(&text, "false", "0", "no", "off") { return Result.Ok(false) }
+        return Result.Err(self.invalid("a boolean"))
+    }
+
+    /// A decimal integer with an optional leading `-`; no spaces.
+    fn toInt(self: *Variable) -> Result<i64, EnvError> {
+        local text: String = self.text()?
+        local n: i64 = 0
+        if !toI64(&text, &n) { return Result.Err(self.invalid("an integer")) }
+        return Result.Ok(n)
+    }
+
+    /// `toInt`, limited to `least..=most`.
+    fn toIntIn(self: *Variable, least: i64, most: i64) -> Result<i64, EnvError> {
+        local n: i64 = self.toInt()?
+        if n < least || n > most { return Result.Err(EnvError.OutOfRange(self.name.clone())) }
+        return Result.Ok(n)
+    }
+
+    fn toUint(self: *Variable) -> Result<u64, EnvError> {
+        local text: String = self.text()?
+        local n: u64 = 0
+        if !toU64(&text, &n) { return Result.Err(self.invalid("an unsigned integer")) }
+        return Result.Ok(n)
+    }
+
+    /// A decimal number, as `std/str` `toF64` reads it.
+    fn toFloat(self: *Variable) -> Result<f64, EnvError> {
+        local text: String = self.text()?
+        local x: f64 = 0.0
+        if !toF64(&text, &x) { return Result.Err(self.invalid("a number")) }
+        return Result.Ok(x)
+    }
+
+    /// The pieces between occurrences of `separator`, as they are; an empty value gives none. Panics when `separator` is empty.
+    fn toList(self: *Variable, separator: str) -> Result<Vec<String>, EnvError> {
+        local text: String = self.text()?
+        if text.length() == 0 { return Result.Ok(Vec<String>()) }
+        return Result.Ok(split(text.asStr(), separator))
+    }
+
+    /// The paths of a list like `PATH`, split the way this system writes it (`splitPaths`).
+    fn toPaths(self: *Variable) -> Result<Vec<String>, EnvError> {
+        local text: String = self.text()?
+        return Result.Ok(splitPaths(&text))
+    }
+
+    fn invalid(self: *Variable, expected: str) -> EnvError {
+        return EnvError.Invalid(self.name.clone(), String(expected))
+    }
+}
+
+fn isAnyOf(text: *String, a: str, b: str, c: str, d: str) -> bool {
+    return text.equalsIgnoreCase(a) || text.equalsIgnoreCase(b) || text.equalsIgnoreCase(c) || text.equalsIgnoreCase(d)
+}

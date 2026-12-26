@@ -1,0 +1,48 @@
+// std/os/env on Linux. Without libc there is no environment call, so the process keeps its own table, filled on first use from
+// /proc/self/environ (the environment the process started with, proc(5)). The caller holds the lock of std/os/env.
+//
+// A libc linked into the same program (`--crt=dynamic`) keeps its own `environ`: it sees the environment the process started
+// with and its own `setenv`, not the changes made here, and its changes do not show here. Child processes started by
+// std/os/process get this table.
+from "../../sys" import sysOpenRead
+from "../../io/stream" import Stream
+from "../../str/string" import String, split
+from "../../collections/vec" import Vec
+from "../../collections/option" import Option
+from "environment" import Environment
+
+global table: *Environment = nil
+
+fn vars() -> *Environment {
+    if table != nil { return table }
+    local raw: String = String()
+    local fd: i32 = sysOpenRead("/proc/self/environ")
+    if fd >= 0 {                                 // without /proc the environment starts empty
+        local file: Stream = Stream(fd, true)
+        raw = file.readAll()
+    }
+    local entries: Vec<String> = split(raw.asStr(), "\0")
+    local fresh: *Environment = new Environment()
+    *fresh = Environment.fromEntries(&entries)
+    table = fresh
+    return table
+}
+
+export fn osGet(name: *String) -> Option<String> {
+    return vars().get(name)
+}
+
+/// 0: std/os/env has checked the name and the value, and the table cannot fail.
+export fn osSet(name: *String, value: *String) -> i32 {
+    vars().set(name, value)
+    return 0
+}
+
+export fn osRemove(name: *String) -> i32 {
+    vars().remove(name)
+    return 0
+}
+
+export fn osEntries() -> Vec<String> {
+    return vars().entries()
+}

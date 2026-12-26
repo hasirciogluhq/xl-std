@@ -1,0 +1,31 @@
+// std/os/env on macOS: the environment libSystem keeps, so that C libraries in the process see every change. The caller holds
+// the lock of std/os/env; a C library that changes or reads the environment on another thread does not take it.
+from "../../sys" import sysEnvGet, sysEnvSet, sysEnvUnset, sysEnvEntries
+from "../../str/str" import fromC
+from "../../str/string" import String
+from "../../collections/vec" import Vec
+from "../../collections/option" import Option
+
+export fn osGet(name: *String) -> Option<String> {
+    local value: *u8 = sysEnvGet(name.cstr())
+    if value == nil { return Option.None }
+    return Option.Some(String(fromC(value)))
+}
+
+/// 0, or errno.
+export fn osSet(name: *String, value: *String) -> i32 {
+    return sysEnvSet(name.cstr(), value.cstr())
+}
+
+export fn osRemove(name: *String) -> i32 {
+    return sysEnvUnset(name.cstr())
+}
+
+export fn osEntries() -> Vec<String> {
+    local all: Vec<String> = Vec<String>()
+    local entries: **u8 = sysEnvEntries()
+    for local i := 0; entries[i] != nil; i++ {
+        all.push(String(fromC(entries[i])))
+    }
+    return all
+}

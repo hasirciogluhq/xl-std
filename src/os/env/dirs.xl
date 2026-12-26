@@ -1,0 +1,132 @@
+// std/os/env: the usual directories of a user, from the variables that name them (the rules of Go's os.UserHomeDir,
+// UserConfigDir and UserCacheDir, and the XDG Base Directory Specification). Pure over a lookup; nothing is created.
+from "../../str/string" import String
+from "../../collections/option" import Option
+
+/// The value of `name` when it is set and not empty.
+fn filled<F: fn(str) -> Option<String>>(look: F, name: str) -> Option<String> {
+    local found: Option<String> = look(name)
+    switch found {
+        case Option.Some(value) { return value.length() == 0 ? Option.None : Option.Some(value.clone()) }
+        case Option.None { return Option.None }
+    }
+}
+
+fn under(base: Option<String>, rest: str) -> Option<String> {
+    switch base {
+        case Option.Some(directory) {
+            local full: String = directory.clone()
+            full.append(rest)
+            return Option.Some(full)
+        }
+        case Option.None { return Option.None }
+    }
+}
+
+#if os == "windows"
+
+/// USERPROFILE, else HOMEDRIVE followed by HOMEPATH.
+export fn homeFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    local profile: Option<String> = filled(look, "USERPROFILE")
+    if profile.isSome() { return profile }
+    local drive: Option<String> = filled(look, "HOMEDRIVE")
+    local path: Option<String> = filled(look, "HOMEPATH")
+    switch drive {
+        case Option.Some(d) {
+            switch path {
+                case Option.Some(p) {
+                    local full: String = d.clone()
+                    full.append(&p)
+                    return Option.Some(full)
+                }
+                case Option.None { return Option.None }
+            }
+        }
+        case Option.None { return Option.None }
+    }
+}
+
+/// TMP, TEMP, USERPROFILE, else the Windows directory, as GetTempPathW looks.
+export fn tempFrom<F: fn(str) -> Option<String>>(look: F) -> String {
+    local tmp: Option<String> = filled(look, "TMP")
+    if tmp.isNone() { tmp = filled(look, "TEMP") }
+    if tmp.isNone() { tmp = filled(look, "USERPROFILE") }
+    if tmp.isNone() { tmp = filled(look, "SystemRoot") }
+    return tmp.unwrapOr(String("C:\\Windows"))
+}
+
+/// APPDATA.
+export fn configFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return filled(look, "APPDATA")
+}
+
+/// LOCALAPPDATA.
+export fn cacheFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return filled(look, "LOCALAPPDATA")
+}
+
+/// APPDATA.
+export fn dataFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return filled(look, "APPDATA")
+}
+
+#else
+
+/// HOME. The user database is not read.
+export fn homeFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return filled(look, "HOME")
+}
+
+/// TMPDIR, else /tmp.
+export fn tempFrom<F: fn(str) -> Option<String>>(look: F) -> String {
+    return filled(look, "TMPDIR").unwrapOr(String("/tmp"))
+}
+
+#if os == "macos"
+
+/// $HOME/Library/Application Support.
+export fn configFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return under(homeFrom(look), "/Library/Application Support")
+}
+
+/// $HOME/Library/Caches.
+export fn cacheFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return under(homeFrom(look), "/Library/Caches")
+}
+
+/// $HOME/Library/Application Support.
+export fn dataFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return under(homeFrom(look), "/Library/Application Support")
+}
+
+#else
+
+/// The XDG variable `name` when it holds an absolute path (the specification says to ignore any other), else $HOME + `rest`.
+fn xdg<F: fn(str) -> Option<String>>(look: F, name: str, rest: str) -> Option<String> {
+    local set: Option<String> = filled(look, name)
+    switch set {
+        case Option.Some(value) {
+            if value.startsWith("/") { return Option.Some(value.clone()) }
+        }
+        case Option.None {}
+    }
+    return under(homeFrom(look), rest)
+}
+
+/// XDG_CONFIG_HOME, else $HOME/.config.
+export fn configFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return xdg(look, "XDG_CONFIG_HOME", "/.config")
+}
+
+/// XDG_CACHE_HOME, else $HOME/.cache.
+export fn cacheFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return xdg(look, "XDG_CACHE_HOME", "/.cache")
+}
+
+/// XDG_DATA_HOME, else $HOME/.local/share.
+export fn dataFrom<F: fn(str) -> Option<String>>(look: F) -> Option<String> {
+    return xdg(look, "XDG_DATA_HOME", "/.local/share")
+}
+
+#endif
+#endif

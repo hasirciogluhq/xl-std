@@ -1,0 +1,40 @@
+// std/os/env: when two variable names are the same: exactly on Linux and macOS, without regard to case on Windows.
+from "../../str/str" import eq
+
+#if os == "windows"
+
+from "../../str/compare" import equalIgnoreCase
+from "../../encoding/utf16" import fromUtf8
+from "../../collections/vec" import Vec
+from "../../sys" import sysEnvSameNameW
+
+export fn sameName(a: str, b: str) -> bool {
+    if isAscii(a) && isAscii(b) { return equalIgnoreCase(a, b) }
+    local wa: Vec<u16> = wide(a)
+    local wb: Vec<u16> = wide(b)
+    return sysEnvSameNameW(wa.data, wa.length() - 1, wb.data, wb.length() - 1)
+}
+
+fn isAscii(s: str) -> bool {
+    for c in s {
+        if c >= 128 { return false }
+    }
+    return true
+}
+
+/// `s` in UTF-16 with a closing 0.
+fn wide(s: str) -> Vec<u16> {
+    local out: Vec<u16> = Vec<u16>()
+    for i in 0..s.len + 1 { out.push(0) }
+    local n: usize = fromUtf8(s.ptr, s.len, out.data, s.len + 1, true)
+    out.truncate(n + 1)
+    return out
+}
+
+#else
+
+export fn sameName(a: str, b: str) -> bool {
+    return eq(a, b)
+}
+
+#endif
