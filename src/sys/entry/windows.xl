@@ -1,0 +1,193 @@
+// The Windows backend of std/sys/entry, on the Nt functions: a name is opened relative to the handle of its directory
+// (OBJECT_ATTRIBUTES.RootDirectory) and with FILE_OPEN_REPARSE_POINT, so that a junction or a link is opened itself.
+//   https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile
+//   https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntquerydirectoryfile
+//   https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_names_information
+//   https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-_file_disposition_information_ex
+//   https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_file_basic_information
+// Rust's remove_dir_all takes the same steps (library/std/src/sys/fs/windows/remove_dir_all.rs).
+from "../../str/string" import String
+from "../../collections/vec" import Vec
+from "../../encoding/utf16" import fromUtf8
+
+@repr(c) struct UnicodeString {
+    length: u16                 // bytes
+    capacity: u16
+    units: *u8
+}
+
+@repr(c) struct ObjectAttributes {
+    length: u32
+    root: i64
+    name: *UnicodeString
+    attributes: u32
+    security: *void
+    quality: *void
+}
+
+@library("ntdll") declare fn NtCreateFile(h: *i64, access: u32, object: *ObjectAttributes, iosb: *i64, alloc: *i64, fileAttributes: u32, share: u32, disposition: u32, options: u32, ea: *void, eaLen: u32) -> i32
+@library("ntdll") declare fn NtClose(h: i64) -> i32
+@library("ntdll") declare fn NtQueryInformationFile(h: i64, iosb: *i64, info: *void, length: u32, infoClass: u32) -> i32
+@library("ntdll") declare fn NtSetInformationFile(h: i64, iosb: *i64, info: *void, length: u32, infoClass: u32) -> i32
+@library("ntdll") declare fn NtQueryDirectoryFile(h: i64, event: i64, apc: *void, apcContext: *void, iosb: *i64, info: *u8, length: u32, infoClass: u32, single: u8, pattern: *UnicodeString, restart: u8) -> i32
+@library("ntdll") declare fn RtlDosPathNameToNtPathName_U(dos: *u16, nt: *UnicodeString, part: *void, relative: *void) -> u8
+@library("ntdll") declare fn RtlFreeUnicodeString(s: *UnicodeString)
+
+// Access rights and options (winnt.h, winternl.h).
+define DELETE = 0x10000
+define SYNCHRONIZE = 0x100000
+define FILE_LIST_DIRECTORY = 0x1
+define FILE_TRAVERSE = 0x20
+define FILE_READ_ATTRIBUTES = 0x80
+define FILE_WRITE_ATTRIBUTES = 0x100
+define SHARE_ALL = 7                        // read, write, delete
+define FILE_OPEN = 1                        // the disposition: only what exists
+define FILE_DIRECTORY_FILE = 0x1
+define FILE_SYNCHRONOUS_IO_NONALERT = 0x20
+define FILE_OPEN_FOR_BACKUP_INTENT = 0x4000
+define FILE_OPEN_REPARSE_POINT = 0x200000
+define OBJ_CASE_INSENSITIVE = 0x40
+
+define FILE_ATTRIBUTE_NORMAL = 0x80
+define FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+// FILE_INFORMATION_CLASS values (wdm.h).
+define FILE_BASIC_INFORMATION = 4
+define FILE_NAMES_INFORMATION = 12
+define FILE_DISPOSITION_INFORMATION = 13
+define FILE_ATTRIBUTE_TAG_INFORMATION = 35
+define FILE_DISPOSITION_INFORMATION_EX = 64
+define DISPOSITION_DELETE_POSIX_IGNORE_READONLY = 0x13
+
+// NTSTATUS values (ntstatus.h).
+define STATUS_NO_MORE_FILES = 0x80000006
+define STATUS_NOT_IMPLEMENTED = 0xC0000002
+define STATUS_INVALID_INFO_CLASS = 0xC0000003
+define STATUS_INVALID_PARAMETER = 0xC000000D
+define STATUS_NOT_SUPPORTED = 0xC00000BB
+define STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
+define STATUS_OBJECT_PATH_NOT_FOUND = 0xC000003A
+define STATUS_DELETE_PENDING = 0xC0000056
+define STATUS_NOT_A_DIRECTORY = 0xC0000103
+define STATUS_CANNOT_DELETE = 0xC0000121
+
+export define ENTRY_ROOT = -100
+export define ENTRY_FAILED = -1
+export define ENTRY_OTHER = -2
+export define ENTRY_GONE = -3
+
+fn openUnits(out: *i64, root: i64, name: *UnicodeString, caseless: u32, access: u32, options: u32) -> i32 {
+    local object = ObjectAttributes { length: sizeOf(ObjectAttributes) as u32, root: root, name: name, attributes: caseless }
+    local io: [i64; 2] = [0; 2]
+    return NtCreateFile(out, access | SYNCHRONIZE, &object, &io[0], nil, 0, SHARE_ALL, FILE_OPEN, options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT, nil, 0)
+}
+
+/// NtCreateFile of `name` below `parent`; `name` is a UTF-8 path for ENTRY_ROOT, UTF-16LE units otherwise.
+fn openEntry(out: *i64, parent: i64, name: *String, access: u32, options: u32) -> i32 {
+    if parent != ENTRY_ROOT {
+        if name.length() > 0xfffe { return STATUS_INVALID_PARAMETER as i32 }
+        local units = UnicodeString { length: name.length() as u16, capacity: name.length() as u16, units: name.ptr }
+        // Case matters: the name is as the listing gave it, and a directory may be case-sensitive.
+        return openUnits(out, parent, &units, 0, access, options)
+    }
+    local wide: [u16; 520] = [0; 520]
+    if name.length() >= 520 { return STATUS_INVALID_PARAMETER as i32 }
+    fromUtf8(name.ptr, name.length(), &wide[0], 520, true)
+    for i in 0..520 {
+        if wide[i] == 47 { wide[i] = 92 }           // RtlDosPathNameToNtPathName_U keeps `/` after some prefixes
+    }
+    local full = UnicodeString { }
+    if RtlDosPathNameToNtPathName_U(&wide[0], &full, nil, nil) == 0 { return STATUS_OBJECT_PATH_NOT_FOUND as i32 }
+    local status: i32 = openUnits(out, 0, &full, OBJ_CASE_INSENSITIVE, access, options)
+    RtlFreeUnicodeString(&full)
+    return status
+}
+
+fn isGone(status: i32) -> bool {
+    return status == (STATUS_OBJECT_NAME_NOT_FOUND as i32) || status == (STATUS_OBJECT_PATH_NOT_FOUND as i32) || status == (STATUS_DELETE_PENDING as i32)
+}
+
+export fn sysEntryOpen(parent: i64, name: *String) -> i64 {
+    local handle: i64 = 0
+    local status: i32 = openEntry(&handle, parent, name, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES, FILE_DIRECTORY_FILE)
+    if status == (STATUS_NOT_A_DIRECTORY as i32) { return ENTRY_OTHER }
+    if isGone(status) { return ENTRY_GONE }
+    if status < 0 { return ENTRY_FAILED }
+    // A junction and a directory link are directories with a reparse point: asked of the handle that was opened.
+    local tag: [u32; 2] = [0; 2]                  // FILE_ATTRIBUTE_TAG_INFORMATION: attributes, reparse tag
+    local io: [i64; 2] = [0; 2]
+    if NtQueryInformationFile(handle, &io[0], &tag[0] as *void, 8, FILE_ATTRIBUTE_TAG_INFORMATION) < 0 {
+        NtClose(handle)
+        return ENTRY_FAILED
+    }
+    if (tag[0] & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        NtClose(handle)
+        return ENTRY_OTHER
+    }
+    return handle
+}
+
+export fn sysEntryList(handle: i64, names: *Vec<String>) -> bool {
+    local buf: [u64; 512] = [0; 512]
+    local bytes: *u8 = &buf[0] as *u8
+    local restart: u8 = 1
+    while true {
+        local io: [i64; 2] = [0; 2]
+        local status: i32 = NtQueryDirectoryFile(handle, 0, nil, nil, &io[0], bytes, 4096, FILE_NAMES_INFORMATION, 0, nil, restart)
+        if status == (STATUS_NO_MORE_FILES as i32) { break }
+        if status < 0 { return false }
+        restart = 0
+        // FILE_NAMES_INFORMATION: NextEntryOffset u32, FileIndex u32, FileNameLength u32 (bytes), then the units.
+        local at: usize = 0
+        while true {
+            local record: *u32 = (bytes as usize + at) as *u32
+            local length: usize = record[2] as usize
+            local units: *u16 = (bytes as usize + at + 12) as *u16
+            local dot: bool = (length == 2 && units[0] == 46) || (length == 4 && units[0] == 46 && units[1] == 46)
+            if !dot {
+                local name = String()
+                for i in 0..length { name.push(bytes[at + 12 + i]) }
+                names.push(name)
+            }
+            if record[0] == 0 { break }
+            at += record[0] as usize
+        }
+    }
+    return true
+}
+
+/// Marks what `handle` holds for deletion. The POSIX form takes the name away at once and ignores the read-only attribute;
+/// a file system without it gets the plain form (ntfs before Windows 10 1709, FAT, some network shares).
+fn markDeleted(handle: i64) -> i32 {
+    local io: [i64; 2] = [0; 2]
+    local flags: u32 = DISPOSITION_DELETE_POSIX_IGNORE_READONLY
+    local status: i32 = NtSetInformationFile(handle, &io[0], &flags as *void, 4, FILE_DISPOSITION_INFORMATION_EX)
+    if status != (STATUS_NOT_IMPLEMENTED as i32) && status != (STATUS_INVALID_INFO_CLASS as i32) && status != (STATUS_INVALID_PARAMETER as i32) && status != (STATUS_NOT_SUPPORTED as i32) {
+        return status
+    }
+    local marked: u8 = 1                        // FILE_DISPOSITION_INFORMATION.DeleteFile
+    status = NtSetInformationFile(handle, &io[0], &marked as *void, 1, FILE_DISPOSITION_INFORMATION)
+    if status != (STATUS_CANNOT_DELETE as i32) { return status }
+    // The read-only attribute holds the plain form back. A time of 0 is left as it is.
+    local basic: [u64; 5] = [0, 0, 0, 0, FILE_ATTRIBUTE_NORMAL]
+    NtSetInformationFile(handle, &io[0], &basic[0] as *void, 40, FILE_BASIC_INFORMATION)
+    return NtSetInformationFile(handle, &io[0], &marked as *void, 1, FILE_DISPOSITION_INFORMATION)
+}
+
+/// Deletes the entry itself, whatever it is by now: a file, a link, a junction or an empty directory. `directory` is what
+/// the Unix backends need.
+export fn sysEntryRemove(parent: i64, name: *String, directory: bool) -> bool {
+    local handle: i64 = 0
+    local status: i32 = openEntry(&handle, parent, name, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, 0)
+    if isGone(status) { return true }
+    // Without the right to write attributes the delete may still be allowed.
+    if status < 0 { status = openEntry(&handle, parent, name, DELETE, 0) }
+    if status < 0 { return false }
+    status = markDeleted(handle)
+    NtClose(handle)
+    return status >= 0
+}
+
+export fn sysEntryClose(handle: i64) {
+    NtClose(handle)
+}

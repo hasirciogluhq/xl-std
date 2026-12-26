@@ -1,0 +1,13 @@
+// std/sys/entry: a directory tree taken one name at a time below open directory handles, so that no step follows a symbolic link,
+// a junction or another reparse point, whatever another process renames in the meantime (CWE-59, CWE-367; CVE-2022-21658).
+//
+// A backend gives four operations. `parent` is an open directory handle, or `ENTRY_ROOT`, and then `name` is a path. Below a
+// handle a name is one component as `sysEntryList` gave it: bytes on Linux and macOS, UTF-16LE units on Windows, not text.
+//   sysEntryOpen(parent, name) -> i64     the handle of the directory `name`; ENTRY_OTHER when it is a link or not a directory,
+//                                         ENTRY_GONE when nothing has that name, ENTRY_FAILED otherwise
+//   sysEntryList(handle, names) -> bool   appends the names in the directory, without `.` and `..`
+//   sysEntryRemove(parent, name, directory) -> bool   removes that one entry, a link itself; true also when it is gone already
+//   sysEntryClose(handle)
+#if os == "linux" export * from "linux"
+#if os == "macos" export * from "macos"
+#if os == "windows" export * from "windows"

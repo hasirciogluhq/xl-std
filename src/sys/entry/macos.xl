@@ -1,0 +1,72 @@
+// The macOS backend of std/sys/entry: openat and unlinkat as raw system calls (bsd/kern/syscalls.master), the flags of
+// bsd/sys/fcntl.h (https://github.com/apple-oss-distributions/xnu), and fdopendir/readdir of libSystem to list.
+from "../macos" import sysClose
+from "../../str/string" import String
+from "../../str/str" import fromC
+from "../../collections/vec" import Vec
+
+define SYS_OPENAT = 463
+define SYS_UNLINKAT = 472
+define O_NOFOLLOW = 0x100
+define O_DIRECTORY = 0x100000
+define O_CLOEXEC = 0x1000000
+define AT_REMOVEDIR = 0x80
+define ENOENT = 2
+define ENOTDIR = 20
+define ELOOP = 62
+
+// <dirent.h> selects the 64-bit-inode symbols on x86-64 (`__DARWIN_ALIAS_I`); arm64 has only those, under the plain names.
+#if arch == "x86_64"
+@mangle("fdopendir$INODE64") @library("System") declare fn fdopendir(fd: i32) -> *void
+@mangle("readdir$INODE64") @library("System") declare fn readdir(dir: *void) -> *void
+#else
+@library("System") declare fn fdopendir(fd: i32) -> *void
+@library("System") declare fn readdir(dir: *void) -> *void
+#endif
+@library("System") declare fn closedir(dir: *void) -> i32
+
+export define ENTRY_ROOT = -2           // AT_FDCWD
+export define ENTRY_FAILED = -1
+export define ENTRY_OTHER = -2
+export define ENTRY_GONE = -3
+
+export fn sysEntryOpen(parent: i64, name: *String) -> i64 {
+    local fd: i64 = syscall(SYS_OPENAT, parent, name.cstr(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0)
+    if fd >= 0 { return fd }
+    if fd == -ENOENT { return ENTRY_GONE }
+    if fd == -ENOTDIR || fd == -ELOOP { return ENTRY_OTHER }
+    return ENTRY_FAILED
+}
+
+export fn sysEntryList(handle: i64, names: *Vec<String>) -> bool {
+    // A descriptor of its own, so that every listing starts at the first entry; closedir closes it.
+    // `here` is a `*u8` variable: a literal written inside `syscall` does not arrive as a pointer on every CPU (xlc 1.0.0-rc.22).
+    local here: *u8 = "."
+    local fd: i64 = syscall(SYS_OPENAT, handle, here, O_DIRECTORY | O_CLOEXEC, 0)
+    if fd < 0 { return false }
+    local dir: *void = fdopendir(fd as i32)
+    if dir == nil {
+        sysClose(fd as i32)
+        return false
+    }
+    defer closedir(dir)
+    while true {
+        local entry: *u8 = readdir(dir) as *u8
+        if entry == nil { break }
+        local name: str = fromC(&entry[21])          // struct dirent: the name from 21 (bsd/sys/dirent.h)
+        if name != "." && name != ".." { names.push(String(name)) }
+    }
+    return true
+}
+
+export fn sysEntryRemove(parent: i64, name: *String, directory: bool) -> bool {
+    local flags: i32 = 0
+    if directory { flags = AT_REMOVEDIR }
+    local r: i64 = syscall(SYS_UNLINKAT, parent, name.cstr(), flags)
+    // Without AT_REMOVEDIR, ENOTDIR means that a part of a path is a file, so nothing has that name.
+    return r == 0 || r == -ENOENT || (!directory && r == -ENOTDIR)
+}
+
+export fn sysEntryClose(handle: i64) {
+    sysClose(handle as i32)
+}

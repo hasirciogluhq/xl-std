@@ -1,0 +1,86 @@
+// The Linux backend of std/sys/entry: openat(2), getdents64(2) and unlinkat(2) on directory descriptors.
+// https://man7.org/linux/man-pages/man2/open.2.html and https://man7.org/linux/man-pages/man2/unlink.2.html
+// Numbers per CPU: arch/x86/entry/syscalls/syscall_64.tbl and syscall_32.tbl, arch/arm/tools/syscall.tbl,
+// include/uapi/asm-generic/unistd.h. Flags: include/uapi/asm-generic/fcntl.h, and arch/{arm,arm64}/include/uapi/asm/fcntl.h,
+// which give O_DIRECTORY and O_NOFOLLOW other values (https://github.com/torvalds/linux).
+from "../linux" import sysClose, sysGetdents
+from "../../str/string" import String
+from "../../str/str" import fromC
+from "../../collections/vec" import Vec
+
+#if arch == "x86_64"
+define SYS_OPENAT = 257
+define SYS_UNLINKAT = 263
+define O_DIRECTORY = 0x10000
+define O_NOFOLLOW = 0x20000
+#elif arch == "x86"
+define SYS_OPENAT = 295
+define SYS_UNLINKAT = 301
+define O_DIRECTORY = 0x10000
+define O_NOFOLLOW = 0x20000
+#elif arch == "aarch64"
+define SYS_OPENAT = 56
+define SYS_UNLINKAT = 35
+define O_DIRECTORY = 0x4000
+define O_NOFOLLOW = 0x8000
+#elif arch == "arm"
+define SYS_OPENAT = 322
+define SYS_UNLINKAT = 328
+define O_DIRECTORY = 0x4000
+define O_NOFOLLOW = 0x8000
+#endif
+define O_CLOEXEC = 0x80000
+define AT_REMOVEDIR = 0x200
+define ENOENT = 2
+define ENOTDIR = 20
+define ELOOP = 40
+
+export define ENTRY_ROOT = -100          // AT_FDCWD
+export define ENTRY_FAILED = -1
+export define ENTRY_OTHER = -2
+export define ENTRY_GONE = -3
+
+export fn sysEntryOpen(parent: i64, name: *String) -> i64 {
+    local fd: i64 = syscall(SYS_OPENAT, parent, name.cstr(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0)
+    if fd >= 0 { return fd }
+    if fd == -ENOENT { return ENTRY_GONE }
+    // A link gives ELOOP, or ENOTDIR with O_DIRECTORY, as a file does (open(2)).
+    if fd == -ENOTDIR || fd == -ELOOP { return ENTRY_OTHER }
+    return ENTRY_FAILED
+}
+
+export fn sysEntryList(handle: i64, names: *Vec<String>) -> bool {
+    // A descriptor of its own, so that every listing starts at the first entry.
+    // `here` is a `*u8` variable: a literal written inside `syscall` does not arrive as a pointer on every CPU (xlc 1.0.0-rc.22).
+    local here: *u8 = "."
+    local fd: i64 = syscall(SYS_OPENAT, handle, here, O_DIRECTORY | O_CLOEXEC, 0)
+    if fd < 0 { return false }
+    defer sysClose(fd as i32)
+    local buf: [u8; 4096] = [0; 4096]
+    while true {
+        local got: isize = sysGetdents(fd as i32, &buf[0], 4096)
+        if got <= 0 { return got == 0 }
+        // struct linux_dirent64: the record length u16 at 16, the name from 19 (include/linux/dirent.h).
+        local at: usize = 0
+        while at < got as usize {
+            local length: usize = (buf[at + 16] as usize) | ((buf[at + 17] as usize) << 8)
+            if length == 0 { return false }
+            local name: str = fromC(&buf[at + 19])
+            if name != "." && name != ".." { names.push(String(name)) }
+            at += length
+        }
+    }
+    return true
+}
+
+export fn sysEntryRemove(parent: i64, name: *String, directory: bool) -> bool {
+    local flags: i32 = 0
+    if directory { flags = AT_REMOVEDIR }
+    local r: i64 = syscall(SYS_UNLINKAT, parent, name.cstr(), flags)
+    // Without AT_REMOVEDIR, ENOTDIR means that a part of a path is a file, so nothing has that name.
+    return r == 0 || r == -ENOENT || (!directory && r == -ENOTDIR)
+}
+
+export fn sysEntryClose(handle: i64) {
+    sysClose(handle as i32)
+}

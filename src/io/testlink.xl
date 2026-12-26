@@ -1,0 +1,60 @@
+// std/io/testlink: a link to a directory for the tests of the io units: a symbolic link on Unix, on Windows a junction, which any
+// user may create. Built under `--test` only, and not exported by std/io.
+#if test
+#if os == "windows"
+from "../str/string" import String
+from "../sys" import sysMkdir
+from "../encoding/utf16" import fromUtf8, fromWideC
+
+// https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/ca069dad-ed16-42aa-b057-b6b207f447cc (the mount point
+// reparse data buffer); FSCTL_SET_REPARSE_POINT is CTL_CODE(9, 41, METHOD_BUFFERED, 0), winioctl.h.
+define FSCTL_SET_REPARSE_POINT = 0x900a4
+define IO_REPARSE_TAG_MOUNT_POINT = 0xa0000003
+define GENERIC_WRITE = 0x40000000
+define SHARE_ALL = 7
+define OPEN_EXISTING = 3
+define BACKUP_AND_REPARSE_POINT = 0x02200000     // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+
+@library("kernel32") declare fn CreateFileW(path: *u16, access: u32, share: u32, security: *void, disposition: u32, flags: u32, template: i64) -> i64
+@library("kernel32") declare fn DeviceIoControl(h: i64, code: u32, input: *void, inputSize: u32, output: *void, outputSize: u32, returned: *u32, overlapped: *void) -> i32
+@library("kernel32") declare fn CloseHandle(h: i64) -> i32
+
+/// Makes `link`, a directory that does not exist yet, a junction to the directory `target`, an absolute path with a drive.
+export fn linkDirectory(target: *String, link: *String) -> bool {
+    if sysMkdir(link.cstr()) != 0 { return false }
+    local data: [u16; 600] = [0; 600]               // the header of 8 units, then `\??\target`, a NUL and an empty print name
+    local at: usize = 8
+    for c in "\\??\\" {
+        data[at] = c as u16
+        at++
+    }
+    local wide: [u16; 520] = [0; 520]
+    fromUtf8(target.ptr, target.length(), &wide[0], 520, true)
+    for i in 0..fromWideC(&wide[0]) {
+        data[at] = wide[i]
+        if data[at] == 47 { data[at] = 92 }
+        at++
+    }
+    local bytes: usize = (at - 8) * 2
+    data[0] = (IO_REPARSE_TAG_MOUNT_POINT & 0xffff) as u16
+    data[1] = (IO_REPARSE_TAG_MOUNT_POINT >> 16) as u16
+    data[2] = (8 + bytes + 4) as u16                // ReparseDataLength
+    data[5] = bytes as u16                          // SubstituteNameLength, at offset 0
+    data[6] = (bytes + 2) as u16                    // PrintNameOffset; its length stays 0
+    local wideLink: [u16; 520] = [0; 520]
+    fromUtf8(link.ptr, link.length(), &wideLink[0], 520, true)
+    local handle: i64 = CreateFileW(&wideLink[0], GENERIC_WRITE, SHARE_ALL, nil, OPEN_EXISTING, BACKUP_AND_REPARSE_POINT, 0)
+    if handle == -1 { return false }
+    defer CloseHandle(handle)
+    local returned: u32 = 0
+    return DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, &data[0] as *void, (16 + bytes + 4) as u32, nil, 0, &returned, nil) != 0
+}
+#else
+from "../str/string" import String
+from "../sys" import sysSymlink
+
+export fn linkDirectory(target: *String, link: *String) -> bool {
+    return sysSymlink(target.cstr(), link.cstr()) == 0
+}
+#endif
+#endif

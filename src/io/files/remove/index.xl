@@ -1,0 +1,213 @@
+// std/io/files/remove: `removeAll`. It walks with open directory handles (std/sys/entry) and never looks a path up twice, so
+// a directory that another process swaps for a link during the walk is not followed (CWE-59, CWE-367; CVE-2022-21658).
+from "../../../sys" import sysEntryOpen, sysEntryList, sysEntryRemove, sysEntryClose, ENTRY_ROOT, ENTRY_OTHER, ENTRY_GONE, ENTRY_FAILED
+from "../../../str/string" import String
+from "../../../collections/vec" import Vec
+
+// A directory that is being emptied. It is listed again until it is empty or a round removed nothing, so that entries which
+// appear meanwhile, or which a listing left out while its directory changed, go too.
+struct Level {
+    handle: i64
+    name: String                // in the directory above
+    pending: Vec<String>        // listed and not yet tried
+    removed: bool               // whether this round removed anything
+    rounds: u32                 // listings made so far
+}
+
+// An entry whose removal succeeds may still be listed: Windows keeps a name whose delete is pending while another process
+// holds the file open. The number of listings of one directory is bounded, so that such an entry ends in `false` and not
+// in a loop.
+define ROUNDS = 64
+
+/// Removes `path` and everything under it (`rm -rf`); true when it is gone afterwards, also when it never existed. A symbolic
+/// link, a junction and any other reparse point is removed itself and never followed, whether it is `path` or lies below it,
+/// also when another process puts it in place during the call. With a separator at its end `path` names a directory: false,
+/// and nothing is removed, when it is a link or a file. One handle stays open for each level of the tree, so a tree deeper
+/// than the descriptor limit of the process is left in part.
+export fn removeAll(path: *String) -> bool {
+    local length: usize = path.length()
+    while length > 1 && endsInSeparator(path.asStr(), length) { length-- }
+    local name: String = path.slice(0, length)
+    return removeBelow(ENTRY_ROOT, &name, length == path.length())
+}
+
+/// Whether the first `length` bytes of `name`, two or more, end in a separator that can be taken away.
+fn endsInSeparator(name: str, length: usize) -> bool {
+    local last: u8 = name[length - 1]
+#if os == "windows"
+    // `C:\` is the root of the drive and `C:` its current directory.
+    if name[length - 2] == b':' { return false }
+    return last == b'/' || last == b'\\'
+#else
+    return last == b'/'
+#endif
+}
+
+#if test
+from "../../testdir" import TestDir
+from "../../testlink" import linkDirectory
+from "../../fs" import fsWrite, fsExists
+from "../../../sys" import sysMkdir, sysRename
+from "../../../testing/assert" import assert
+
+fn makes(dir: String) -> String {
+    assert!(sysMkdir(dir.cstr()) == 0)
+    return dir
+}
+
+fn writes(file: String) -> String {
+    assert!(fsWrite(file.cstr(), "x"))
+    return file
+}
+
+/// Whether anything has the name `path`, a link counted as itself.
+fn present(path: *String) -> bool {
+    local handle: i64 = sysEntryOpen(ENTRY_ROOT, path)
+    if handle >= 0 { sysEntryClose(handle) }
+    return handle != ENTRY_GONE
+}
+
+@test fn aTreeIsRemovedAndAMissingPathCounts() {
+    local dir = TestDir()
+    local tree = makes(dir.file("tree"))
+    makes(dir.file("tree/a"))
+    makes(dir.file("tree/a/b"))
+    writes(dir.file("tree/a/b/file"))
+    writes(dir.file("tree/file"))
+    local empty = makes(dir.file("tree/empty"))
+    assert!(removeAll(&empty) && !present(&empty))
+    local slashed = dir.file("tree/")
+    assert!(removeAll(&slashed) && !present(&tree))
+    assert!(removeAll(&tree))
+    local single = writes(dir.file("single"))
+    local underAFile = dir.file("single/none")
+    assert!(removeAll(&underAFile) && present(&single))
+    assert!(removeAll(&single) && !present(&single))
+}
+
+// CWE-59.
+@test fn aLinkIsRemovedAndNeverFollowed() {
+    local dir = TestDir()
+    local outside = makes(dir.file("outside"))
+    local kept = writes(dir.file("outside/kept"))
+    local tree = makes(dir.file("tree"))
+    local inner = dir.file("tree/link")
+    assert!(linkDirectory(&outside, &inner))
+    assert!(removeAll(&tree) && !present(&tree) && fsExists(kept.cstr()))
+    local direct = dir.file("direct")
+    assert!(linkDirectory(&outside, &direct))
+    assert!(removeAll(&direct) && !present(&direct) && fsExists(kept.cstr()))
+}
+
+// CWE-59: `link/` names the directory behind the link.
+@test fn aSeparatorAtTheEndOfALinkOrAFileRemovesNothing() {
+    local dir = TestDir()
+    local outside = makes(dir.file("outside"))
+    local kept = writes(dir.file("outside/kept"))
+    local link = dir.file("link")
+    assert!(linkDirectory(&outside, &link))
+    local slashed = dir.file("link/")
+    assert!(!removeAll(&slashed) && present(&link) && fsExists(kept.cstr()))
+    local file = dir.file("outside/kept/")
+    assert!(!removeAll(&file) && fsExists(kept.cstr()))
+}
+
+// CWE-367, CVE-2022-21658: the walk has listed `child`, a directory, and another process puts a link there before it is opened.
+@test fn aDirectorySwappedForALinkAfterTheListingIsNotFollowed() {
+    local dir = TestDir()
+    local outside = makes(dir.file("outside"))
+    local kept = writes(dir.file("outside/kept"))
+    local tree = makes(dir.file("tree"))
+    local child = makes(dir.file("tree/child"))
+    local parent: i64 = sysEntryOpen(ENTRY_ROOT, &tree)
+    assert!(parent >= 0)
+    defer sysEntryClose(parent)
+    local names = Vec<String>()
+    assert!(sysEntryList(parent, &names) && names.length() == 1)
+
+    local moved = dir.file("moved")
+    assert!(sysRename(child.cstr(), moved.cstr()) == 0)
+    assert!(linkDirectory(&outside, &child))
+
+    assert!(removeBelow(parent, names.get(0), true))
+    assert!(!present(&child) && fsExists(kept.cstr()))
+}
+
+// CWE-367: the directory that holds the entries is itself moved away and replaced by a link while it is being emptied.
+// Not built for Windows: there a delete acts on the object that was opened, but Wine, which runs these tests, deletes by
+// the path it opened (`unlink(fd->unix_name)`, https://github.com/wine-mirror/wine/blob/master/server/fd.c).
+#if os != "windows"
+@test fn aSwappedParentDoesNotRedirectTheRemoval() {
+    local dir = TestDir()
+    local outside = makes(dir.file("outside"))
+    makes(dir.file("outside/child"))
+    local kept = writes(dir.file("outside/child/kept"))
+    local tree = makes(dir.file("tree"))
+    makes(dir.file("tree/child"))
+    writes(dir.file("tree/child/kept"))
+    local parent: i64 = sysEntryOpen(ENTRY_ROOT, &tree)
+    assert!(parent >= 0)
+    local names = Vec<String>()
+    assert!(sysEntryList(parent, &names) && names.length() == 1)
+
+    local moved = dir.file("moved")
+    assert!(sysRename(tree.cstr(), moved.cstr()) == 0)
+    assert!(linkDirectory(&outside, &tree))
+
+    assert!(removeBelow(parent, names.get(0), true))
+    sysEntryClose(parent)
+    local own = dir.file("moved/child/kept")
+    assert!(fsExists(kept.cstr()) && !present(&own))
+}
+#endif
+
+@test fn aDeepTreeIsRemovedWithoutRecursion() {
+    local dir = TestDir()
+    local path = makes(dir.file("tree"))
+    for i in 0..100 {
+        path.append("/d")
+        assert!(sysMkdir(path.cstr()) == 0)
+    }
+    local tree = dir.file("tree")
+    assert!(removeAll(&tree) && !present(&tree))
+}
+#endif
+
+/// Removes `name`, an entry of the directory `parent`, with everything under it. `other` says whether a link or a file may go.
+fn removeBelow(parent: i64, name: *String, other: bool) -> bool {
+    local handle: i64 = sysEntryOpen(parent, name)
+    if handle == ENTRY_GONE { return true }
+    if handle == ENTRY_OTHER { return other && sysEntryRemove(parent, name, false) }
+    // A directory that cannot be read can still be removed when it is empty.
+    if handle == ENTRY_FAILED { return sysEntryRemove(parent, name, true) }
+
+    local stack: Vec<Level> = Vec<Level>()
+    stack.push(Level { handle: handle, name: name.clone(), pending: Vec<String>(), removed: true, rounds: 0 })
+    local result: bool = false
+    while !stack.isEmpty() {
+        local top: *Level = stack.last()
+        if !top.pending.isEmpty() {
+            local child: String = top.pending.pop()
+            local below: i64 = sysEntryOpen(top.handle, &child)
+            if below >= 0 {
+                stack.push(Level { handle: below, name: child, pending: Vec<String>(), removed: true, rounds: 0 })
+            } else if below == ENTRY_GONE || sysEntryRemove(top.handle, &child, below == ENTRY_FAILED) {
+                top.removed = true
+            }
+            continue
+        }
+        if top.removed && top.rounds < ROUNDS && sysEntryList(top.handle, &top.pending) && !top.pending.isEmpty() {
+            top.removed = false
+            top.rounds++
+            continue
+        }
+        local done: Level = stack.pop()
+        sysEntryClose(done.handle)
+        if stack.isEmpty() {
+            result = sysEntryRemove(parent, &done.name, true)
+        } else if sysEntryRemove(stack.last().handle, &done.name, true) {
+            stack.last().removed = true
+        }
+    }
+    return result
+}

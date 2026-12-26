@@ -10,6 +10,7 @@ from "../../str/string" import String, split, replaceAll
 from "../../collections/vec" import Vec
 from "../stat" import fsStat, FILE_MODE_TYPE, FILE_MODE_DIR
 from "../dir" import fsListDir, DirEntry
+export * from "remove"
 
 #if os == "windows"
 define SEPARATORS = "/\\"
@@ -91,29 +92,6 @@ export fn readLink(path: *String) -> String {
 /// True when `path` itself is a symbolic link, whether or not its target exists.
 export fn isSymlink(path: *String) -> bool {
     return readLink(path).length() > 0
-}
-
-/// Removes `path` and everything under it (`rm -rf`); true when it is gone afterwards, also when it never existed. Symbolic links are
-/// not followed into: a link is removed itself (a Windows directory link with `RemoveDirectoryW`).
-export fn removeAll(path: *String) -> bool {
-    if isSymlink(path) { return removeFile(path) || removeDir(path) }
-    if !exists(path) { return true }
-    if !isDir(path) { return removeFile(path) }
-    // Entries are removed as they are listed, so each round lists the directory again until it is empty or nothing was removed.
-    local removeChild = |name: *String| {
-        local child: String = String(path.asStr())
-        child.push(47)
-        child.append(name)
-        return removeAll(&child)
-    }
-    while true {
-        local names: Vec<String> = listDir(path)
-        if names.isEmpty() { break }
-        local removed: usize = 0
-        for name in names { if removeChild(name) { removed++ } }
-        if removed == 0 { return false }
-    }
-    return removeDir(path)
 }
 
 /// The names of all entries of the directory `path` (without `.` and `..`), in the order the OS gives them; empty when it is empty or
