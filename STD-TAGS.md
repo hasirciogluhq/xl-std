@@ -216,9 +216,9 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/vec.xl:246:    /// @contract `cmp` must be a consistent total order; an order that is not transitive leaves the
 ./collections/vec.xl:247:    /// @contract result unspecified, because the merge assumes a consistent answer.
 ./collections/vec.xl:257:    /// @contract `cmp` must be a consistent total order, as for `sortBy`.
-./collections/vec.xl:281:    /// @contract the vector must be sorted by the element's `fn <`; otherwise the result is meaningless.
-./collections/vec.xl:321:    /// @contract only *adjacent* equal elements collapse, so a full dedup needs a `sort`/`sortBy` first; without it
-./collections/vec.xl:322:    /// @contract the result keeps every element that differs from its predecessor.
+./collections/vec.xl:285:    /// @contract the vector must be sorted by the element's `fn <`; otherwise the result is meaningless.
+./collections/vec.xl:325:    /// @contract only *adjacent* equal elements collapse, so a full dedup needs a `sort`/`sortBy` first; without it
+./collections/vec.xl:326:    /// @contract the result keeps every element that differs from its predecessor.
 ./net/addr.xl:16:/// @contract an IPv4 address is held in its IPv4-mapped form `::ffff:a.b.c.d` (RFC 4291 section 2.5.5.2) with `v6` false, so
 ./net/addr.xl:17:/// @contract `bytes` alone orders and compares both versions; `zone` is 0 unless the address is a scoped IPv6 one.
 ./net/addr.xl:34:/// @contract `raw` holds at least `at + 16` bytes.
@@ -329,8 +329,8 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/vec.xl:249:    /// @ownership or free it.
 ./collections/vec.xl:258:    /// @ownership elements are moved, never cloned; `cmp` only borrows them.
 ./collections/vec.xl:265:    /// @ownership the slice borrows the vector and is invalidated by anything that grows, shrinks or drops it.
-./collections/vec.xl:273:    /// @ownership the slice borrows the vector and is invalidated by anything that grows, shrinks or drops it.
-./collections/vec.xl:323:    /// @ownership each removed element is dropped in place, so every element is dropped once.
+./collections/vec.xl:277:    /// @ownership the slice borrows the vector and is invalidated by anything that grows, shrinks or drops it.
+./collections/vec.xl:327:    /// @ownership each removed element is dropped in place, so every element is dropped once.
 ./encoding/utf8.xl:113:/// @ownership `s` is borrowed; nothing is copied.
 ./encoding/utf8.xl:150:/// @ownership `s` is borrowed and grows by at most four bytes.
 ./meta/source.xl:68:    /// @ownership the bytes are copied into a `String` that is never freed, so the result stays valid after the
@@ -350,9 +350,9 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:51:/// @ownership `text` is borrowed; the result is written through `out`.
 ./str/num.xl:70:/// @ownership `text` is borrowed; a negative value's digits are copied into one short `String`.
 ./str/num.xl:89:/// @ownership `text` is borrowed; the result is written through `out`.
-./str/string.xl:361:/// @ownership `parts` is borrowed; the result is a fresh String that the caller frees.
-./str/string.xl:394:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
-./str/string.xl:406:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:379:/// @ownership `parts` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:412:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:424:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
 ./str/unicode.xl:83:/// @ownership the iterator borrows the bytes of `s`; `s` must outlive the loop and must not change while it runs.
 ./str/unicode.xl:101:/// @ownership `s` is borrowed for the loop; the iterator never outlives it.
 ./str/unicode.xl:110:/// @ownership `s` is borrowed and grows by at most four bytes.
@@ -554,10 +554,10 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/vec.xl:250:    /// @cost `n log n` calls to `cmp` and one buffer of `n` elements; nothing is allocated for a
 ./collections/vec.xl:251:    /// @cost vector of 8 or fewer elements.
 ./collections/vec.xl:259:    /// @cost `n log n` calls to `cmp` in the worst case.
-./collections/vec.xl:282:    /// @cost `log n` comparisons.
-./collections/vec.xl:302:    /// @cost up to `n` comparisons, stopping at the first match.
-./collections/vec.xl:311:    /// @cost up to `n` comparisons, stopping at the first match.
-./collections/vec.xl:324:    /// @cost one pass and one comparison per element after the first.
+./collections/vec.xl:286:    /// @cost `log n` comparisons.
+./collections/vec.xl:306:    /// @cost up to `n` comparisons, stopping at the first match.
+./collections/vec.xl:315:    /// @cost up to `n` comparisons, stopping at the first match.
+./collections/vec.xl:328:    /// @cost one pass and one comparison per element after the first.
 ./encoding/utf8.xl:114:/// @cost one sequence decode.
 ./encoding/utf8.xl:128:/// @cost one pass, no allocation.
 ./encoding/utf8.xl:134:/// @cost one pass, no allocation.
@@ -594,15 +594,15 @@ which keeps the view in the same commit as the tag it came from.
 ./str/search.xl:14:/// @cost `O(s.len + needle.len)` on any input, no allocation.
 ./str/search.xl:40:/// @cost linear in `s.len`, no allocation.
 ./str/str.xl:48:/// @cost `O(s.len + needle.len)` on any input (see `search`).
-./str/string.xl:108:    /// @cost `O(1)`; `reserve` is called only when the buffer is full.
-./str/string.xl:250:    /// @cost one pass over the bytes, one allocation.
-./str/string.xl:256:    /// @cost one pass over the bytes, one allocation.
-./str/string.xl:362:/// @cost `O(total bytes)` copies and one grow of the output, which is reserved once when
-./str/string.xl:363:/// @cost `parts.length() * 8` is already a lower bound on the text.
-./str/string.xl:395:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
-./str/string.xl:407:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
-./str/string.xl:513:/// @cost `O(min(len))` byte comparisons.
-./str/string.xl:519:/// @cost `O(min(len))` byte comparisons.
+./str/string.xl:111:    /// @cost `O(1)`; `reserve` is called only when the buffer is full.
+./str/string.xl:253:    /// @cost one pass over the bytes, one allocation.
+./str/string.xl:259:    /// @cost one pass over the bytes, one allocation.
+./str/string.xl:380:/// @cost `O(total bytes)` copies and one grow of the output, which is reserved once when
+./str/string.xl:381:/// @cost `parts.length() * 8` is already a lower bound on the text.
+./str/string.xl:413:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
+./str/string.xl:425:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
+./str/string.xl:531:/// @cost `O(min(len))` byte comparisons.
+./str/string.xl:537:/// @cost `O(min(len))` byte comparisons.
 ./str/unicode.xl:63:/// @cost one pass, no allocation.
 ./str/unicode.xl:102:/// @cost one pass over the bytes, no allocation.
 ```

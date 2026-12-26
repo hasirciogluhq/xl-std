@@ -268,6 +268,10 @@ impl<T> Vec<T> {
         return *(&parts as *[]T)
     }
 
+    /// `&v` where a `[]T` is expected: the slice `asSlice` gives. Only the read-only slice is lent; writing goes through
+    /// `asMutSlice`, so that a `&v` never changes an element.
+    fn &(self: *Vec<T>) -> []T { return self.asSlice() }
+
     /// The elements as a writable slice. The caller may reorder the elements, but every slot must still hold one
     /// element of its own when the slice is done with.
     /// @ownership the slice borrows the vector and is invalidated by anything that grows, shrinks or drops it.
@@ -338,6 +342,27 @@ impl<T> Vec<T> {
         self.len = kept
     }
 }
+
+// Built with `-D lentViews` only: see the same test of `String`.
+#if test && defined(lentViews)
+from "../testing/assert" import assert
+fn sliceSum(xs: []i32) -> i32 {
+    local total: i32 = 0
+    for x in xs { total += *x }
+    return total
+}
+
+@test fn aVecLendsItsElementsAsASlice() {
+    local numbers = Vec<i32>()
+    assert!(sliceSum(&numbers) == 0)
+    numbers.push(2)
+    numbers.push(3)
+    local lent: []i32 = &numbers
+    assert!(lent.len == 2 && sliceSum(&numbers) == 5)
+    local address: *Vec<i32> = &numbers
+    assert!(address.length() == 2)
+}
+#endif
 
 /// The two words of a slice: the language slices an array, a `str` and a slice, but not a raw pointer, so a view of
 /// the vector's storage is built from its parts, as `str/str.fromParts` does for a `str`.

@@ -61,6 +61,9 @@ export class String {
         return fromParts(self.ptr, self.len)
     }
 
+    /// `&s` where a `str` is expected: the view `asStr` gives.
+    fn &(self) -> str { return self.asStr() }
+
     /// NUL-terminated bytes (an empty String gives a pointer to a static NUL).
     fn cstr(self) -> *u8 {
         if self.cap == 0 {
@@ -278,6 +281,21 @@ export class String {
         return globMatch(self.asStr(), text)
     }
 }
+
+// The released compiler 1.0.0-rc.22 accepts the operator and never calls it, so its test is built only with `-D lentViews`,
+// for a compiler that lends.
+#if test && defined(lentViews)
+from "../testing/assert" import assert
+fn viewLength(s: str) -> usize { return s.len }
+
+@test fn aStringLendsItsTextAsAView() {
+    local text = String("ab")
+    local lent: str = &text
+    assert!(lent == "ab" && lent.ptr == text.ptr)
+    assert!(viewLength(&text) == 2)
+    assert!(viewLength(&String()) == 0)
+}
+#endif
 
 /// A new String with `n` bytes of `s` starting at `first`. Panics when the range is outside `s`.
 export fn slice(s: str, first: usize, n: usize) -> String {
