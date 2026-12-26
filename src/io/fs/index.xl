@@ -1,7 +1,7 @@
 // std/io/fs: whole-file and streaming file access on top of the raw `std/sys` file calls.
 // Paths are NUL-terminated `*u8`; written data is a `str`, so embedded NUL bytes are kept.
 // Nothing allocates: the caller supplies the buffers.
-from "../../sys" import sysOpenRead, sysOpenWrite, sysClose, sysUnlink, sysFileSize, sysRead, sysWrite
+from "../../sys" import sysOpenRead, sysOpenWrite, sysClose, sysUnlink, sysFileSize, sysRead, sysWrite, sysOpenFileRead, sysRegularSize
 from "../../str/string" import String
 
 // A signal that arrives during a long `write` makes it fail with EINTR before any byte is written, or return a short
@@ -101,18 +101,119 @@ export fn fsClose(fd: i32) {
     sysClose(fd)
 }
 
-/// Reads the whole file into a new String (empty when the file cannot be read).
+/// Reads the whole file into a new String. Only a regular file is read, to its end, whatever size the file system states. Empty
+/// when it cannot be read: it is missing, it is a directory, a FIFO or a device, a read fails, or there is no memory for it.
 export fn fsReadAllString(path: *u8) -> String {
+    local fd: i32 = sysOpenFileRead(path)
+    if fd < 0 { return String() }
+    defer sysClose(fd)
     local text: String = String()
-    local size: i64 = fsSize(path)
-    if size <= 0 {
-        return text
-    }
-    // fsReadAll needs one byte of room beyond the file and its NUL: reserve size + 1 content bytes.
-    text.reserve(size as usize + 1)
-    local n: isize = fsReadAll(path, text.ptr, text.cap + 1)
-    if n > 0 {
-        text.len = n as usize
-    }
+    local size: i64 = sysRegularSize(fd)
+    if size < 0 || !readToEnd(fd, size as u64, &text) { return String() }
     return text
 }
+
+#if test
+from "../testdir" import TestDir
+from "../../testing/assert" import assert
+
+#if os != "windows"
+// mkfifo(3), https://man7.org/linux/man-pages/man3/mkfifo.3.html; Linux has no libc to take it from, so there it is mknodat(2).
+#if os == "macos"
+@library("System") declare fn mkfifo(path: *u8, mode: i32) -> i32
+fn makeFifo(path: *u8) -> bool { return mkfifo(path, 384) == 0 }
+#else
+fn makeFifo(path: *u8) -> bool {
+#if arch == "x86_64"
+    return syscall(259, -100, path, 4480, 0) == 0       // mknodat, S_IFIFO | 0600
+#else
+    return syscall(33, -100, path, 4480, 0) == 0
+#endif
+}
+#endif
+#endif
+
+// CWE-400 and CWE-789 (a size from outside decides an allocation).
+@test fn aDirectoryOrAMissingPathReadsAsEmpty() {
+    local dir = TestDir()
+    assert!(fsReadAllString(dir.path.cstr()).length() == 0)
+    local buf: [u8; 16] = [0; 16]
+    assert!(fsReadAll(dir.path.cstr(), &buf[0], 16) < 0)
+    local missing = dir.file("none")
+    assert!(fsReadAllString(missing.cstr()).length() == 0)
+}
+
+#if os != "windows"
+@test fn aFifoOrADeviceReadsAsEmptyWithoutWaiting() {
+    local dir = TestDir()
+    local pipe = dir.file("pipe")
+    assert!(makeFifo(pipe.cstr()))
+    assert!(fsReadAllString(pipe.cstr()).length() == 0)
+    assert!(fsReadAllString("/dev/zero").length() == 0)
+    assert!(fsReadAllString("/dev/null").length() == 0)
+}
+#endif
+
+#if os == "linux"
+@test fn aFileThatStatesNoSizeIsReadToItsEnd() {
+    assert!(fsReadAllString("/proc/self/cmdline").length() > 0)
+}
+#endif
+#endif
+
+/// Reads from `fd` until end-of-file into `text`, which is empty. `stated` is only the room made at first. False when a read
+/// fails or there is no memory for the content.
+fn readToEnd(fd: i32, stated: u64, text: *String) -> bool {
+    // One byte more than stated, so that the read that finds the end needs no second allocation.
+    if stated >= READ_LIMIT || !text.tryReserve(stated as usize + 1) { return false }
+    while true {
+        if text.len == text.cap && !text.tryReserve(text.len + 4096) { return false }
+        local n: isize = sysRead(fd, &text.ptr[text.len], text.cap - text.len)
+        if n == -EINTR { continue }
+        if n < 0 { return false }
+        if n == 0 { break }
+        text.len += n as usize
+    }
+    text.ptr[text.len] = 0
+    return true
+}
+
+// The stated size is compared before it becomes a `usize`: on a 32-bit CPU a larger one would be cut to its low bits.
+#if pointerWidth == 64
+define READ_LIMIT = 0x7ffffffffffffff0
+#else
+define READ_LIMIT = 0x7ffffff0
+#endif
+
+#if test
+/// A file in `dir` holding `data`, opened for reading.
+fn openedWith(dir: *TestDir, data: str) -> i32 {
+    local path = dir.file("content")
+    assert!(fsWrite(path.cstr(), data))
+    return sysOpenRead(path.cstr())
+}
+
+@test fn aFileLongerOrShorterThanStatedIsReadWhole() {
+    local dir = TestDir()
+    local long = String(10000, b'x')
+    local stated: [u64; 4] = [0, 3, 10000, 20000]      // grew since, grew, as stated, shrank since
+    for size in stated {
+        local fd = openedWith(&dir, long.asStr())
+        defer sysClose(fd)
+        local text = String()
+        assert!(readToEnd(fd, *size, &text))
+        assert!(text.equals(&long) && text.ptr[text.len] == 0)
+    }
+}
+
+@test fn aSizeThatCannotBeHeldFailsWithoutAPanic() {
+    local dir = TestDir()
+    local fd = openedWith(&dir, "a")
+    defer sysClose(fd)
+    local text = String()
+    // What ext4 states for a directory, and a size above every user address space, which no allocator serves.
+    assert!(!readToEnd(fd, 0x7fffffffffffffff, &text))
+    assert!(!readToEnd(fd, 0x4000000000000000, &text))
+    assert!(text.length() == 0)
+}
+#endif

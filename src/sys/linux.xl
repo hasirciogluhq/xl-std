@@ -438,6 +438,36 @@ export fn sysOpenRead(path: *u8) -> i32 {
     return openPath(path, O_RDONLY)
 }
 
+/// Opens `path` to read a whole file of an unknown kind: with O_NONBLOCK, so a FIFO without a writer does not block the call
+/// (https://man7.org/linux/man-pages/man7/fifo.7.html); ask `sysRegularSize` what was opened. Negative errno on failure.
+export fn sysOpenFileRead(path: *u8) -> i32 {
+    return openPath(path, O_RDONLY | O_NONBLOCK)
+}
+
+#if arch == "x86_64"
+define SYS_STATX = 332          // include/uapi/linux/stat.h layout, the same on every CPU; the numbers as in std/io/stat
+#elif arch == "aarch64"
+define SYS_STATX = 291
+#elif arch == "arm"
+define SYS_STATX = 397
+#elif arch == "x86"
+define SYS_STATX = 383
+#endif
+define AT_EMPTY_PATH = 0x1000       // statx of the descriptor itself (include/uapi/linux/fcntl.h)
+define STATX_BASIC_STATS = 0x7ff
+define S_IFMT = 0xf000
+define S_IFREG = 0x8000
+
+/// The size that the file system states for the open file `fd`, or -1 when it is not a regular file. The content may be longer or
+/// shorter: a file of /proc states 0, and another process may write while this one reads.
+export fn sysRegularSize(fd: i32) -> i64 {
+    local b: [u64; 32] = [0; 32]
+    if syscall(SYS_STATX, fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS, &b[0]) < 0 { return -1 }
+    local mode: u64 = (b[3] >> 32) & 0xffff             // stx_mode u16 at byte 28
+    if (mode & S_IFMT) != S_IFREG { return -1 }
+    return b[5] as i64                                  // stx_size u64 at byte 40
+}
+
 /// Opens for writing, creating the file; truncates unless `append`.
 export fn sysOpenWrite(path: *u8, append: bool) -> i32 {
     if append { return openPath(path, O_WRONLY_CREAT_APPEND) }

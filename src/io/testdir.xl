@@ -1,0 +1,46 @@
+// std/io/testdir: a private directory for one test of the io units, below the temp directory and removed with its value. Built
+// under `--test` only, and not exported by std/io.
+#if test
+from "../str/string" import String
+from "../sys" import sysClockNanos, sysProcId
+from "../str/fmtspec" import format
+from "files" import makeDir, chmod, removeAll
+
+#if os == "windows"
+// https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-gettemppathw
+from "../encoding/utf16" import toUtf8
+@library("kernel32") declare fn GetTempPathW(cap: u32, buf: *u16) -> u32
+
+fn tempRoot() -> String {
+    local wide: [u16; 520] = [0; 520]
+    local units = GetTempPathW(520, &wide[0])          // ends with a backslash
+    local out = String(1600, 0)
+    out.len = toUtf8(&wide[0], units as usize, out.ptr, 1600, true)
+    return out
+}
+#else
+fn tempRoot() -> String { return String("/tmp/") }
+#endif
+
+export class TestDir {
+    path: String        // no separator at the end
+
+    fn init(self) {
+        self.path = format("{}xl-std-test-{}-{}", &tempRoot(), sysProcId(), sysClockNanos())
+        if !makeDir(&self.path) { panic("TestDir: cannot make the directory") }
+        chmod(&self.path, 448)                          // 0700
+    }
+
+    fn drop(self) {
+        if self.path.length() > 0 { removeAll(&self.path) }
+    }
+
+    /// The path of `name` inside the directory.
+    fn file(self, name: str) -> String {
+        local out = self.path.clone()
+        out.push(b'/')
+        out.append(name)
+        return out
+    }
+}
+#endif

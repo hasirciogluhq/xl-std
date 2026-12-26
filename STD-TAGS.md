@@ -350,9 +350,9 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:51:/// @ownership `text` is borrowed; the result is written through `out`.
 ./str/num.xl:70:/// @ownership `text` is borrowed; a negative value's digits are copied into one short `String`.
 ./str/num.xl:89:/// @ownership `text` is borrowed; the result is written through `out`.
-./str/string.xl:379:/// @ownership `parts` is borrowed; the result is a fresh String that the caller frees.
-./str/string.xl:412:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
-./str/string.xl:424:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:398:/// @ownership `parts` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:431:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
+./str/string.xl:443:/// @ownership `s` is borrowed; the result is a fresh String that the caller frees.
 ./str/unicode.xl:83:/// @ownership the iterator borrows the bytes of `s`; `s` must outlive the loop and must not change while it runs.
 ./str/unicode.xl:101:/// @ownership `s` is borrowed for the loop; the iterator never outlives it.
 ./str/unicode.xl:110:/// @ownership `s` is borrowed and grows by at most four bytes.
@@ -594,15 +594,15 @@ which keeps the view in the same commit as the tag it came from.
 ./str/search.xl:14:/// @cost `O(s.len + needle.len)` on any input, no allocation.
 ./str/search.xl:40:/// @cost linear in `s.len`, no allocation.
 ./str/str.xl:48:/// @cost `O(s.len + needle.len)` on any input (see `search`).
-./str/string.xl:111:    /// @cost `O(1)`; `reserve` is called only when the buffer is full.
-./str/string.xl:253:    /// @cost one pass over the bytes, one allocation.
-./str/string.xl:259:    /// @cost one pass over the bytes, one allocation.
-./str/string.xl:380:/// @cost `O(total bytes)` copies and one grow of the output, which is reserved once when
-./str/string.xl:381:/// @cost `parts.length() * 8` is already a lower bound on the text.
-./str/string.xl:413:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
-./str/string.xl:425:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
-./str/string.xl:531:/// @cost `O(min(len))` byte comparisons.
-./str/string.xl:537:/// @cost `O(min(len))` byte comparisons.
+./str/string.xl:130:    /// @cost `O(1)`; `reserve` is called only when the buffer is full.
+./str/string.xl:272:    /// @cost one pass over the bytes, one allocation.
+./str/string.xl:278:    /// @cost one pass over the bytes, one allocation.
+./str/string.xl:399:/// @cost `O(total bytes)` copies and one grow of the output, which is reserved once when
+./str/string.xl:400:/// @cost `parts.length() * 8` is already a lower bound on the text.
+./str/string.xl:432:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
+./str/string.xl:444:/// @cost one pass over the bytes, one allocation of `s.len` bytes.
+./str/string.xl:550:/// @cost `O(min(len))` byte comparisons.
+./str/string.xl:556:/// @cost `O(min(len))` byte comparisons.
 ./str/unicode.xl:63:/// @cost one pass, no allocation.
 ./str/unicode.xl:102:/// @cost one pass over the bytes, no allocation.
 ```

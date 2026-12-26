@@ -11,6 +11,13 @@ from "compare" import compare, equalIgnoreCase, globMatch
 from "fmt" import Writer, Display
 from "unicode" import Chars, chars, charCount
 
+// The largest capacity asked of an allocator: half the address space. No object is larger, and `cap + 1` cannot wrap below it.
+#if pointerWidth == 64
+define LARGEST = 0x7fffffffffffffff
+#else
+define LARGEST = 0x7fffffff
+#endif
+
 export class String {
     ptr: *u8     // nil when cap == 0
     len: usize    // bytes of content
@@ -80,10 +87,21 @@ export class String {
         return self.ptr[i]
     }
 
-    /// Makes room for `n` bytes of content. Growth: max(n, 2 * cap, 15).
+    /// Makes room for `n` bytes of content. Growth: max(n, 2 * cap, 15). Panics when there is no memory for it: a size that
+    /// comes from outside the program goes to `tryReserve`.
     fn reserve(self, n: usize) {
+        if !self.tryReserve(n) {
+            panic("String: out of memory")
+        }
+    }
+
+    /// Like `reserve`, but false, with the String unchanged, when the memory cannot be had.
+    fn tryReserve(self, n: usize) -> bool {
         if n <= self.cap {
-            return
+            return true
+        }
+        if n >= LARGEST {
+            return false
         }
         local want: usize = n
         if self.cap * 2 > want {
@@ -94,7 +112,7 @@ export class String {
         }
         local fresh: *u8 = allocate(want + 1, 1) as *u8
         if fresh == nil {
-            panic("String: out of memory")
+            return false
         }
         if self.len > 0 {
             memcpy(fresh as *void, self.ptr as *void, self.len)
@@ -105,6 +123,7 @@ export class String {
         }
         self.ptr = fresh
         self.cap = want
+        return true
     }
 
     /// Appends one byte.
