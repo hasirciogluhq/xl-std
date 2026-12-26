@@ -19,14 +19,15 @@ scripts/          tags.sh (STD-TAGS.md) and install-hooks.sh
 .github/          CI and release workflows, and the script that installs the compiler
 ```
 
-TLS, HTTP, S3, compression and archives are not part of the standard library; they are packages:
+TLS, HTTP, S3, compression and archives are not part of the standard library; they are packages. std 2.0.0 removed these modules:
 
-| Package | Content |
-|---|---|
-| [xl-xls](https://github.com/hasirciogluhq/xl-xls) | TLS |
-| [xl-http](https://github.com/hasirciogluhq/xl-http), [xl-web](https://github.com/hasirciogluhq/xl-web), [xl-fetch](https://github.com/hasirciogluhq/xl-fetch) | HTTP protocol, server, client |
-| [xl-s3](https://github.com/hasirciogluhq/xl-s3) | S3 and SigV4 |
-| [xl-compress](https://github.com/hasirciogluhq/xl-compress) | DEFLATE, zlib, gzip |
+| Removed module | Package | Content |
+|---|---|---|
+| `std/tls` | [xl-xls](https://github.com/hasirciogluhq/xl-xls) | TLS |
+| `std/http` | [xl-http](https://github.com/hasirciogluhq/xl-http), [xl-web](https://github.com/hasirciogluhq/xl-web), [xl-fetch](https://github.com/hasirciogluhq/xl-fetch) | HTTP protocol, server, client |
+| `std/cloud`, `std/auth/sigv4` | [xl-s3](https://github.com/hasirciogluhq/xl-s3) | S3 and SigV4 |
+| `std/compress` | [xl-compress](https://github.com/hasirciogluhq/xl-compress) | DEFLATE, zlib, gzip |
+| `std/archive` | [xl-archive](https://github.com/hasirciogluhq/xl-archive) | tar, zip |
 
 `src/` is the root of the library because `xlang.toml` names it as `[package] root`; a release archive flattens `src/` to the archive root, because the module root is what the compiler is given. Tests, CI files and this README are not part of a release archive.
 
