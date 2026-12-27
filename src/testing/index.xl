@@ -1,5 +1,7 @@
-// std/testing: the test framework (`testing`), assertions (`assert`) and the runner of the inline
-// `@test` functions that `xlc --test` builds (`inline`).
+// std/testing: the test framework (`testing`), assertions (`assert`), property-based tests (`property`, their inputs
+// in `gen`) and the runner of the inline `@test` functions that `xlc --test` builds (`inline`).
 export * from "testing"
 export * from "assert"
+export * from "gen"
+export * from "property"
 export * from "inline"

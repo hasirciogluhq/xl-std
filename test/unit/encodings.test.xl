@@ -1,5 +1,5 @@
 // Encoding known-answer tests: RFC 4648 section 10 vectors (base64, base64url, base16), hex, and rejection cases.
-from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq, expectProperty, Gen, assert
 from "std/encoding/base64" import base64Encode, base64Decode, base64UrlEncode, base64UrlDecode, base64EncodedLen
 from "std/encoding/hex" import hexEncode, hexDecode, base16Encode, base16Decode, hexEncodedLen
 from "std" import print, strlen
@@ -87,10 +87,24 @@ fn rejected(what: *u8, got: isize, text: *u8) {
     }
 }
 
+/// Any bytes come back from their base64 text.
+fn base64RoundTrip(t: *T) {
+    expectProperty(t, |g: *Gen| {
+        local data = g.stringUpTo(200)
+        local text: [u8; 272] = [0; 272]
+        local back: [u8; 204] = [0; 204]
+        local n = base64Encode(data.cstr(), data.length(), &text[0])
+        assert!(n == base64EncodedLen(data.length()))
+        assert!(base64Decode(&text[0], n, &back[0]) == data.length() as isize)
+        assert!(sameN(&back[0], data.cstr(), data.length()))
+    })
+}
+
 @entry fn main() -> i32 {
     local s: Suite = Suite { }
     suiteInit(&s)
     test(&s, "base64 and base16", checks)
+    test(&s, "base64 round trip of any bytes", base64RoundTrip)
     return suiteRun(&s)
 }
 
