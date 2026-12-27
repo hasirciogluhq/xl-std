@@ -75,6 +75,15 @@ define SYS_EPOLL_WAIT = 256
 #endif
 
 #if arch == "x86_64"
+define SYS_MREMAP = 25
+#elif arch == "aarch64"
+define SYS_MREMAP = 216
+#else
+define SYS_MREMAP = 163               // arm and i386
+#endif
+define MREMAP_MAYMOVE = 1
+
+#if arch == "x86_64"
 define SYS_GETRANDOM = 318
 define SYS_CLOCK_GETTIME = 228
 define SYS_CLOCK_NANOSLEEP = 230
@@ -215,6 +224,20 @@ export fn sysMap(size: usize) -> *void {
 
 export fn sysUnmap(p: *void, size: usize) {
     syscall(SYS_MUNMAP, p, size)
+}
+
+/// Grows the mapping of `size` bytes at `p` to `newSize`, moving its pages to a new address when the ones after it are
+/// taken (mremap(2), https://man7.org/linux/man-pages/man2/mremap.2.html). Returns the address, or nil with the
+/// mapping as it was. `p` and both sizes are whole pages.
+export fn sysRemap(p: *void, size: usize, newSize: usize) -> *void {
+    local r: i64 = syscall(SYS_MREMAP, p, size, newSize, MREMAP_MAYMOVE)
+    if r < 0 && r > -4096 { return nil }
+    return r as *void
+}
+
+/// There is no copy of pages apart from `sysRemap` here.
+export fn sysCopyPages(dst: *void, src: *void, size: usize) -> bool {
+    return false
 }
 
 export fn sysYield() {

@@ -47,6 +47,30 @@ export fn sysUnmap(p: *void, size: usize) {
     syscall(SYS_MUNMAP, p, size)
 }
 
+/// Grows the mapping of `size` bytes at `p` to `newSize` where it stands, when the pages after it are free: the hint of
+/// mmap(2) is taken only then. nil when it cannot, with the mapping as it was. `p` and both sizes are whole pages, and
+/// `newSize > size`; `sysUnmap` takes the grown mapping back whole.
+export fn sysRemap(p: *void, size: usize, newSize: usize) -> *void {
+    local end: usize = p as usize + size
+    local r: i64 = syscall(SYS_MMAP, end, newSize - size, PROT_READ_WRITE, MAP_PRIVATE_ANON, -1, 0)
+    if r < 0 && r > -4096 { return nil }
+    if r as usize != end {
+        syscall(SYS_MUNMAP, r, newSize - size)
+        return nil
+    }
+    return p
+}
+
+// vm_copy (mach/vm_map.defs, https://developer.apple.com/documentation/kernel/1402482-vm_copy) copies pages of one
+// task without reading them: they are shared until a side writes. `mach_task_self()` is the variable below.
+@library("System") declare global mach_task_self_: u32
+@library("System") declare fn vm_copy(task: u32, source: usize, size: usize, dest: usize) -> i32
+
+/// Copies `size` bytes of whole pages from `src` to the mapped, separate `dst`; false when the system refuses.
+export fn sysCopyPages(dst: *void, src: *void, size: usize) -> bool {
+    return vm_copy(mach_task_self_, src as usize, size, dst as usize) == 0
+}
+
 // sched_yield(2) and pthread_threadid_np(3) are libSystem functions; XNU has no system call of its own for either.
 @library("System") declare fn sched_yield() -> i32
 @library("System") declare fn pthread_threadid_np(thread: *void, id: *u64) -> i32

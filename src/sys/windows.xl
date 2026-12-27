@@ -106,6 +106,16 @@ export fn sysUnmap(p: *void, size: usize) {
     NtFreeVirtualMemory(CURRENT_PROCESS as i64, &base, &region, 32768)   // MEM_RELEASE
 }
 
+/// Always nil: MEM_RELEASE frees one reservation, so a mapping cannot grow into a second one and still be freed whole.
+export fn sysRemap(p: *void, size: usize, newSize: usize) -> *void {
+    return nil
+}
+
+/// Always false: pages are not copied without reading them here.
+export fn sysCopyPages(dst: *void, src: *void, size: usize) -> bool {
+    return false
+}
+
 // ---- guarded mapping ----------------------------------------------------------------------------
 // VirtualAlloc / VirtualProtect / VirtualFree (memoryapi.h), the documented user-mode virtual memory interface:
 //   https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc
