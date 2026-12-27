@@ -1,19 +1,21 @@
-// HashSet<T>: a set on top of HashMap<T, u8>, so the probing, growth and drop rules live in one
-// place. The stored value is a `u8` because a set has no payload; the key is the whole entry.
+// HashSet<T>: a set on top of HashMap, so the probing, growth and drop rules live in one place. The
+// stored value has no bytes, so a slot is as large as its key.
 from "hashmap" import HashMap, HashMapIter
-from "hash" import Hash
 from "vec" import Vec
 from "option" import Option
+
+/// The value of every entry of a set.
+struct Present { }
 
 /// An unordered set of distinct keys, kept by hash. A key is `T`, which implements `HashKey`
 /// (`hash` says how it hashes and how two keys compare for equality).
 /// @contract every element appears at most once; two equal keys never coexist.
 /// @cost `O(1)` expected per operation, `O(n)` on a grow.
 export class HashSet<T> {
-    map: HashMap<T, u8>
+    map: HashMap<T, Present>
 
     fn init(self) {
-        self.map = HashMap<T, u8>()
+        self.map = HashMap<T, Present>()
     }
 }
 
@@ -36,8 +38,7 @@ impl<T> HashSet<T> {
     /// @ownership `k` is moved in; an already-present equal key is dropped.
     /// @cost `O(1)` expected, `O(n)` on a grow.
     fn add(self: *HashSet<T>, k: T) {
-        local present: u8 = 0
-        self.map.put(k, present)
+        self.map.put(k, Present { })
     }
 
     /// Whether `k` is present.
@@ -75,14 +76,14 @@ impl<T> HashSet<T> {
 
 /// A `for` over `HashSet<T>` yields `*T`, the key in the set's own storage.
 export struct HashSetIter<T> {
-    inner: HashMapIter<T, u8>
+    inner: HashMapIter<T, Present>
 }
 
 impl<T> HashSetIter<T> {
     fn next(self: *HashSetIter<T>) -> Option<*T> {
-        local hit: Option<(*T, *u8)> = self.inner.next()
+        local hit: Option<(*T, *Present)> = self.inner.next()
         if hit.isNone() { return Option.None }
-        local pair: (*T, *u8) = hit.unwrap()
+        local pair: (*T, *Present) = hit.unwrap()
         local (k, v) = pair
         return Option.Some(k)
     }

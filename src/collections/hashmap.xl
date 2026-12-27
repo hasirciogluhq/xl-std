@@ -1,72 +1,107 @@
-// std/collections/hashmap: `HashMap<K, V>`, an open-addressing table with linear probing.
+// std/collections/hashmap: `HashMap<K, V>`, an open-addressing table with one control byte per slot (the layout of
+// Abseil's SwissTable and Rust's hashbrown, https://abseil.io/about/design/swisstables).
 //
-// The table is one array of slots and nothing else: no per-bucket list, no allocation per entry, so
-// a lookup is one probe sequence over a contiguous array and the whole table is two allocations (the
-// slots and a parallel occupancy flag). The load factor is kept at or below 3/4, which keeps the
-// expected probe length near two on a miss; growing doubles the slot count, so a rehash is
-// `O(n)` total and `O(1)` amortized per insert.
+// The table is one allocation: the slots, each a key beside its value, then one control byte per slot. A control byte is
+// `EMPTY`, `DELETED`, or the top 7 bits of the hash of the key in its slot. Slots are probed in aligned groups of 8 whose
+// control bytes are one `u64`, so 8 slots are tested with a few word operations and a key is compared only where the 7
+// bits match. The low bits of the hash pick the first group; the next ones follow the triangular numbers, which visit
+// every group of a power-of-two table. A probe ends at a group that has an `EMPTY` byte.
 //
-// The key type `K` implements `HashKey` (`std/collections/hash`) and must also provide `fn ==`
-// for `K`, because a probe has to compare the found key with the one it is looking for. Because the
-// language cannot implement an interface on a primitive (`E0706`), an integer key is a wrapper
-// struct: `HashMap<I32Key, i32>` or `HashMap<U64Key, String>`; a `String` key needs no wrapper.
+// At most 7 of 8 slots are full or `DELETED`, so every probe ends. A removed slot becomes `EMPTY` when its group has an
+// `EMPTY` byte: such a group was never full since the last rehash, so no probe went past it. Else it becomes
+// `DELETED`, and a rehash clears these.
+//
+// The key type `K` implements `HashKey` (`std/collections/hash`). Because the language cannot implement an interface on
+// a primitive (`E0706`), an integer key is a wrapper struct: `HashMap<I32Key, i32>` or `HashMap<U64Key, String>`; a
+// `String` key needs no wrapper.
 //
 //     local m: HashMap<String, i32> = HashMap<String, i32>()
 //     m.put(String("a"), 1)
-//     local one: Option<i32> = m.get(String("a"))
+//     local one: Option<*i32> = m.get(String("a"))
 //
-// Each table draws a `SipHash13` key from OS entropy (`newSeed`) and passes its first word as the
-// seed of every `hashKey` call, so the slot of a key differs per table and per run, and an
-// attacker who chooses the keys cannot force quadratic behavior (HashDoS).
+// Each table draws a 64-bit seed from OS entropy and passes it to every `hashKey` call, so the slot of a key differs per
+// table and per run, and an attacker who chooses the keys cannot force quadratic behavior (HashDoS).
 //
-// A slot owns its value while it is live, so a droppable `V` is dropped by `remove`, by `clear` and
-// by the table's own `drop`. The key is stored as data and never read out; it is dropped with the
-// slot, through `__builtin_drop`, because a generic field is not dropped by the compiler.
-from "hash" import HashKey, Hash, SipHash13, newSeed
+// A slot owns its key and value while its control byte is a hash, so `remove`, `clear` and the table's own `drop` drop
+// them through `__builtin_read`, because a generic field is not dropped by the compiler.
+from "hash" import HashKey
 from "option" import Option
-from "vec" import Vec
+from "../math/bits" import trailingZeros
 from "../mem/mem" import allocate, free
+from "../random/entropy" import randomU64
 from "../str/string" import String
+
+define GROUP = 8                          // slots that share one control word
+define FULL_PER_GROUP = 7                 // slots of a group that may be full or `DELETED`
+define EMPTY = 0xff                       // bits 7 and 6 set
+define DELETED = 0x80                     // bit 7 set, bit 6 clear
+define LOW_BITS = 0x0101010101010101      // the lowest bit of every byte
+define HIGH_BITS = 0x8080808080808080     // the highest bit of every byte
+define EMPTY_GROUP = 0xffffffffffffffff
+define NO_SLOT = ~(0 as usize)
+
+struct Slot<K, V> {
+    key: K
+    value: V
+}
+
+/// The bytes of `word` that are `EMPTY`, as their high bits.
+fn emptyIn(word: u64) -> u64 {
+    return word & (word << 1) & HIGH_BITS
+}
+
+/// The bytes of `word` that hold a hash, as their high bits.
+fn fullIn(word: u64) -> u64 {
+    return ~word & HIGH_BITS
+}
+
+/// The index in its group of the lowest byte marked in `marks`, which must not be 0.
+fn lowestByte(marks: u64) -> usize {
+    return (trailingZeros(marks) >> 3) as usize
+}
+
+/// The first slot on the probe sequence of `hash` that holds no entry. The table behind `ctrl` has `mask + 1` groups and
+/// at least one `EMPTY` slot.
+fn vacancy(ctrl: *u64, mask: usize, hash: u64) -> usize {
+    local g: usize = hash as usize & mask
+    local step: usize = 0
+    while true {
+        local open: u64 = ctrl[g] & HIGH_BITS
+        if open != 0 { return g * GROUP + lowestByte(open) }
+        step++
+        g = (g + step) & mask
+    }
+    return NO_SLOT
+}
 
 /// A key/value table with an amortized `O(1)` lookup, insert and remove.
 /// @ownership the table owns every key and value it holds; `remove` moves the value out and drops
-/// @ownership the key, and `drop` releases the slot array through the current allocator.
+/// @ownership the key, and `drop` releases the one allocation through the current allocator.
 /// @cost a lookup is `O(1)` expected and `O(n)` only under an adversarial key stream, which the
-/// @cost keyed hash prevents; an insert grows to twice the slots when the table passes 3/4 full,
-/// @cost moving every live entry once (`O(n)` amortized to `O(1)` per insert).
+/// @cost keyed hash prevents; the table is rebuilt when 7/8 of its slots are full or deleted, with
+/// @cost twice the slots or, when most of those are deleted, as many as before.
 export class HashMap<K, V> {
-    keys: *K
-    values: *V
-    live: *u8            // 1 when the slot holds an entry
+    slots: *Slot<K, V>   // the start of the allocation; nil while `groups` is 0
+    ctrl: *u64           // one word of control bytes per group, behind the slots
+    groups: usize        // 0 or a power of two
     count: usize         // live entries
-    cap: usize           // slots, 0 or a power of two
-    hasher: SipHash13
+    spare: usize         // `EMPTY` slots that may still be filled before a rehash
+    seed: u64
 
     fn init(self) {
-        self.keys = nil
-        self.values = nil
-        self.live = nil
+        self.slots = nil
+        self.ctrl = nil
+        self.groups = 0
         self.count = 0
-        self.cap = 0
-        self.hasher = newSeed()
+        self.spare = 0
+        self.seed = randomU64()
     }
 
     fn drop(self) {
-        // The slot loop is written out instead of calling `clear`: the `impl` block's `self` is a
-        // pointer, so a method call on it would need `&self` in a place `drop` cannot express.
-        if self.cap > 0 {
-            for i in 0..self.cap {
-                if self.live[i] != 0 {
-                    local goneKey: K = __builtin_read(self.keyAt(i))
-                    local goneValue: V = __builtin_read(self.valueAt(i))
-                    self.live[i] = 0
-                }
-            }
-            free(self.keys as *void)
-            free(self.values as *void)
-            free(self.live as *void)
+        if self.groups != 0 {
+            self.discard()
+            free(self.slots as *void)
         }
-        self.count = 0
     }
 
     /// The number of entries.
@@ -80,55 +115,120 @@ export class HashMap<K, V> {
 
     /// The key at slot `i`.
     fn keyAt(self, i: usize) -> *K {
-        return (self.keys as usize + i * sizeOf(K)) as *K
+        return &self.slots[i].key
     }
 
     /// The value at slot `i`.
     fn valueAt(self, i: usize) -> *V {
-        return (self.values as usize + i * sizeOf(V)) as *V
+        return &self.slots[i].value
     }
 
-    /// The slot `k` hashes to, `0` when the table has no slots yet.
-    fn slotOf(self, k: *K) -> usize {
-        if self.cap == 0 { return 0 }
-        return (k.hashKey(self.hasher.k0) & (self.cap - 1) as u64) as usize
+    fn controlAt(self, i: usize) -> u8 {
+        return (self.ctrl as *u8)[i]
     }
 
-    /// Grows the slot arrays to `cap` slots, a power of two at least twice the current one, and
-    /// re-inserts every live entry.
-    /// @cost `O(n)` moves, amortized to `O(1)` per insert over the life of the table.
-    fn grow(self, want: usize) {
-        local cap: usize = 4
-        while cap < want {
-            cap *= 2
-        }
-        local keys: *K = allocate(cap * sizeOf(K), alignOf(K)) as *K
-        local values: *V = allocate(cap * sizeOf(V), alignOf(V)) as *V
-        local live: *u8 = allocate(cap, 1) as *u8
-        for i in 0..cap {
-            live[i] = 0
-        }
-        // The old arrays are re-inserted by hash rather than copied, because a slot's index depends
-        // on the table's size.
-        if self.cap > 0 {
-            for i in 0..self.cap {
-                if self.live[i] == 0 { continue }
-                local at: usize = (self.keyAt(i).hashKey(self.hasher.k0) & (cap - 1) as u64) as usize
-                while live[at] != 0 {
-                    at = (at + 1) & (cap - 1)
+    fn setControl(self, i: usize, byte: u8) {
+        local bytes: *u8 = self.ctrl as *u8
+        bytes[i] = byte
+    }
+
+    /// Drops every entry and marks every slot `EMPTY`.
+    fn discard(self) {
+        if __builtin_needsDrop<K>() || __builtin_needsDrop<V>() {
+            for g in 0..self.groups {
+                local full: u64 = fullIn(self.ctrl[g])
+                while full != 0 {
+                    local at: usize = g * GROUP + lowestByte(full)
+                    full &= full - 1
+                    // `DELETED`, not `EMPTY`: a drop that panics leaves the other entries findable.
+                    self.setControl(at, DELETED)
+                    self.count--
+                    local goneKey: K = __builtin_read(self.keyAt(at))
+                    local goneValue: V = __builtin_read(self.valueAt(at))
                 }
-                __builtin_write((keys as usize + at * sizeOf(K)) as *K, __builtin_read(self.keyAt(i)))
-                __builtin_write((values as usize + at * sizeOf(V)) as *V, __builtin_read(self.valueAt(i)))
-                live[at] = 1
             }
-            free(self.keys as *void)
-            free(self.values as *void)
-            free(self.live as *void)
         }
-        self.keys = keys
-        self.values = values
-        self.live = live
-        self.cap = cap
+        for g in 0..self.groups {
+            self.ctrl[g] = EMPTY_GROUP
+        }
+        self.count = 0
+        self.spare = self.groups * FULL_PER_GROUP
+    }
+
+    /// The slot of the key equal to `k`, or `NO_SLOT`. The table must have slots and `hash` is the hash of `k`.
+    fn find(self, hash: u64, k: *K) -> usize {
+        local ctrl: *u64 = self.ctrl
+        local mask: usize = self.groups - 1
+        local same: u64 = (hash >> 57) * LOW_BITS
+        local g: usize = hash as usize & mask
+        local step: usize = 0
+        while true {
+            local word: u64 = ctrl[g]
+            // The high bit of each byte that equals the 7 bits of the hash. A byte above such a byte may be marked too;
+            // it is then a full slot as well, and the key comparison refuses it.
+            local differ: u64 = word ^ same
+            local hits: u64 = (differ - LOW_BITS) & ~differ & HIGH_BITS
+            while hits != 0 {
+                local at: usize = g * GROUP + lowestByte(hits)
+                if self.keyAt(at).equalsKey(k as *void) { return at }
+                hits &= hits - 1
+            }
+            if emptyIn(word) != 0 { return NO_SLOT }
+            step++
+            g = (g + step) & mask
+        }
+        return NO_SLOT
+    }
+
+    /// Moves every entry into a new allocation: twice the groups when more than half of the usable slots are live, else
+    /// as many as before, which only clears the `DELETED` slots. The table is unchanged when this panics.
+    /// @cost `O(n)` moves, amortized to `O(1)` per insert over the life of the table.
+    fn rehash(self) {
+        local groups: usize = 1
+        if self.groups != 0 {
+            groups = self.groups
+            if self.count >= self.groups * FULL_PER_GROUP / 2 { groups *= 2 }
+        }
+        // The size of one slot, as the address of the second: `sizeOf` takes no generic struct (E0724).
+        local none: *Slot<K, V> = nil
+        local size: usize = (&none[1]) as usize
+        // Half the address space at most, so that neither the sum below nor the allocator's header can wrap.
+        if groups > ~(0 as usize) / 2 / GROUP / (size + 1) {
+            panic("HashMap: capacity overflow")
+        }
+        local cap: usize = groups * GROUP
+        local ctrlStart: usize = (cap * size + 7) & ~(7 as usize)
+        local align: usize = 8
+        if alignOf(K) > align { align = alignOf(K) }
+        if alignOf(V) > align { align = alignOf(V) }
+        local base: *u8 = allocate(ctrlStart + cap, align) as *u8
+        if base == nil {
+            panic("HashMap: out of memory")
+        }
+        local slots: *Slot<K, V> = base as *Slot<K, V>
+        local ctrl: *u64 = (base as usize + ctrlStart) as *u64
+        local bytes: *u8 = ctrl as *u8
+        for g in 0..groups {
+            ctrl[g] = EMPTY_GROUP
+        }
+        for g in 0..self.groups {
+            local full: u64 = fullIn(self.ctrl[g])
+            while full != 0 {
+                local old: usize = g * GROUP + lowestByte(full)
+                full &= full - 1
+                local hash: u64 = self.keyAt(old).hashKey(self.seed)
+                local at: usize = vacancy(ctrl, groups - 1, hash)
+                bytes[at] = (hash >> 57) as u8
+                __builtin_write(&slots[at], __builtin_read(&self.slots[old]))
+            }
+        }
+        if self.groups != 0 {
+            free(self.slots as *void)
+        }
+        self.slots = slots
+        self.ctrl = ctrl
+        self.groups = groups
+        self.spare = groups * FULL_PER_GROUP - self.count
     }
 }
 
@@ -136,30 +236,30 @@ impl<K, V> HashMap<K, V> {
     /// Inserts `k` with value `v`, replacing the value of an existing equal key and dropping the
     /// old value and the new key.
     /// @contract the table owns `k` and `v`; an existing key is kept and the passed `k` is dropped.
-    /// @cost `O(1)` expected, plus `O(n)` on a grow.
+    /// @contract it panics when the new size overflows or the allocator gives no memory.
+    /// @cost `O(1)` expected, plus `O(n)` on a rehash.
     fn put(self: *HashMap<K, V>, k: K, v: V) {
-        if (self.count + 1) * 4 > self.cap * 3 {
-            local want: usize = 8
-            if self.cap > 0 { want = self.cap * 2 }
-            self.grow(want)
-        }
-        local at: usize = self.slotOf(&k)
-        local probe: usize = 0
-        while self.live[at] != 0 {
-            if self.keyAt(at).equalsKey(&k as *void) {
-                // Replace the value; the old one is dropped by the write.
-                local old: V = __builtin_read(self.valueAt(at))
-                __builtin_write(self.valueAt(at), v)
+        local hash: u64 = k.hashKey(self.seed)
+        local at: usize = NO_SLOT
+        if self.groups != 0 {
+            local found: usize = self.find(hash, &k)
+            if found != NO_SLOT {
+                // Replace the value; the old one is dropped with `old`.
+                local old: V = __builtin_read(self.valueAt(found))
+                __builtin_write(self.valueAt(found), v)
                 local unused: K = k
                 return
             }
-            at = (at + 1) & (self.cap - 1)
-            probe++
-            if probe > self.cap { return }
+            at = vacancy(self.ctrl, self.groups - 1, hash)
         }
+        if at == NO_SLOT || (self.spare == 0 && self.controlAt(at) == EMPTY) {
+            self.rehash()
+            at = vacancy(self.ctrl, self.groups - 1, hash)
+        }
+        if self.controlAt(at) == EMPTY { self.spare-- }
+        self.setControl(at, (hash >> 57) as u8)
         __builtin_write(self.keyAt(at), k)
         __builtin_write(self.valueAt(at), v)
-        self.live[at] = 1
         self.count++
     }
 
@@ -167,18 +267,10 @@ impl<K, V> HashMap<K, V> {
     /// @ownership the value is borrowed: it stays in the table and is invalidated by any insert
     /// @ownership that grows the table, so copy it out if it must outlive the next `put`.
     fn get(self: *HashMap<K, V>, k: K) -> Option<*V> {
-        if self.cap == 0 { return Option.None }
-        local at: usize = self.slotOf(&k)
-        local probe: usize = 0
-        while self.live[at] != 0 {
-            if self.keyAt(at).equalsKey(&k as *void) {
-                return Option.Some(self.valueAt(at))
-            }
-            at = (at + 1) & (self.cap - 1)
-            probe++
-            if probe > self.cap { break }
-        }
-        return Option.None
+        if self.count == 0 { return Option.None }
+        local at: usize = self.find(k.hashKey(self.seed), &k)
+        if at == NO_SLOT { return Option.None }
+        return Option.Some(self.valueAt(at))
     }
 
     /// Whether an entry for `k` is present.
@@ -188,67 +280,51 @@ impl<K, V> HashMap<K, V> {
 
     /// Removes the entry for `k`, returning its value; the key is dropped and the slot is cleared.
     /// @ownership the returned value is moved out and owned by the caller.
-    /// @cost linear probing stops at the slot, then the following run of live slots is re-inserted
-    /// @cost so no probe chain is broken; `O(1)` expected.
+    /// @cost `O(1)` expected; no other entry moves.
     fn remove(self: *HashMap<K, V>, k: K) -> Option<V> {
-        if self.cap == 0 { return Option.None }
-        local at: usize = self.slotOf(&k)
-        local probe: usize = 0
-        while self.live[at] != 0 {
-            if self.keyAt(at).equalsKey(&k as *void) {
-                local out: V = __builtin_read(self.valueAt(at))
-                local gone: K = __builtin_read(self.keyAt(at))
-                self.live[at] = 0
-                self.count--
-                // Re-insert the following run of live slots so that no chain of probes is severed
-                // by the new hole (linear probing only works while a chain is contiguous).
-                local next: usize = (at + 1) & (self.cap - 1)
-                while self.live[next] != 0 {
-                    local movedKey: K = __builtin_read(self.keyAt(next))
-                    local movedValue: V = __builtin_read(self.valueAt(next))
-                    self.live[next] = 0
-                    self.count--
-                    self.put(movedKey, movedValue)
-                    next = (next + 1) & (self.cap - 1)
-                }
-                return Option.Some(out)
-            }
-            at = (at + 1) & (self.cap - 1)
-            probe++
-            if probe > self.cap { break }
+        if self.count == 0 { return Option.None }
+        local at: usize = self.find(k.hashKey(self.seed), &k)
+        if at == NO_SLOT { return Option.None }
+        if emptyIn(self.ctrl[at / GROUP]) != 0 {
+            self.setControl(at, EMPTY)
+            self.spare++
+        } else {
+            self.setControl(at, DELETED)
         }
-        return Option.None
+        self.count--
+        local gone: K = __builtin_read(self.keyAt(at))
+        local out: V = __builtin_read(self.valueAt(at))
+        return Option.Some(out)
     }
 
-    /// Drops every entry and keeps the slot array.
+    /// Drops every entry and keeps the slots.
     fn clear(self: *HashMap<K, V>) {
-        if self.cap == 0 { return }
-        for i in 0..self.cap {
-            if self.live[i] != 0 {
-                local goneKey: K = __builtin_read(self.keyAt(i))
-                local goneValue: V = __builtin_read(self.valueAt(i))
-                self.live[i] = 0
-            }
-        }
-        self.count = 0
+        self.discard()
     }
 }
 
 /// Walks the live entries, yielding a pointer to each key and its value, so `for x, i in map` gives
-/// `(*K, *V)`.
+/// `(*K, *V)`. The order is that of the slots: it says nothing about the keys or the order of insertion.
 /// @ownership the pointers borrow the table and are invalidated by the next `put` that grows it.
 export struct HashMapIter<K, V> {
     map: *HashMap<K, V>
-    at: usize
+    group: usize        // the next group to read
+    full: u64           // the slots of the group before it that are still to yield, as high bits
 }
 
 impl<K, V> HashMapIter<K, V> {
     fn next(self: *HashMapIter<K, V>) -> Option<(*K, *V)> {
-        while self.at < self.map.cap {
-            local i: usize = self.at
-            self.at++
-            if self.map.live[i] != 0 {
-                return Option.Some((self.map.keyAt(i), self.map.valueAt(i)))
+        while true {
+            while self.full == 0 {
+                if self.group >= self.map.groups { return Option.None }
+                self.full = fullIn(self.map.ctrl[self.group])
+                self.group++
+            }
+            local at: usize = (self.group - 1) * GROUP + lowestByte(self.full)
+            self.full &= self.full - 1
+            // Tested again: the loop body may have removed this entry after its group was read.
+            if self.map.controlAt(at) < DELETED {
+                return Option.Some((self.map.keyAt(at), self.map.valueAt(at)))
             }
         }
         return Option.None
@@ -258,6 +334,6 @@ impl<K, V> HashMapIter<K, V> {
 impl<K, V> HashMap<K, V> {
     /// The iterator of `for x, i in map`: each round yields a pointer to the next key and its value.
     fn iter(self: *HashMap<K, V>) -> HashMapIter<K, V> {
-        return HashMapIter<K, V> { map: self, at: 0 }
+        return HashMapIter<K, V> { map: self, group: 0, full: 0 }
     }
 }
