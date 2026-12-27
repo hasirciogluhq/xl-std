@@ -1,9 +1,10 @@
 // std/meta and std/derive: the description of a declaration parsed into records, and the code `equality`,
-// `display` and `hashKey` write for a struct, a class and a generic struct.
+// `display` and `hashKey` write for a struct, a class and a generic struct, and `clone` and `defaultValue` for a struct.
 from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq, expectTrue, expectFalse
-from "std" import String
+from "std" import String, Vec, Option, HashMap, HashSet
+from "std/collections/deque" import Deque
 from "std/meta" import Decl, parseDecl, Source
-from "std/derive" import equality, display, hashKey
+from "std/derive" import equality, display, hashKey, clone, defaultValue
 
 @equality @display @hashKey
 struct Point {
@@ -143,6 +144,273 @@ fn empty(t: *T) {
     expectTrue(t, out.asStr() == "Empty {}")
 }
 
+@derive(clone, defaultValue, equality)
+struct Tag {
+    text: String
+    n: i64
+}
+
+@derive(clone, defaultValue)
+struct Record {
+    id: u32
+    ratio: f32
+    live: bool
+    note: str
+    name: String
+    tags: Vec<String>
+    head: Tag
+    pair: (i32, String, (bool, String))
+    grid: [[String; 2]; 2]
+    counts: [u8; 3]
+    view: []i32
+    @skip
+    hits: u64
+    @skip
+    seen: String
+}
+
+/// A class is not derived: it writes its own `clone` and `defaultValue`.
+class Folder {
+    title: String
+
+    fn init(self, title: String) { self.title = title }
+
+    fn clone(self) -> Folder { return Folder(self.title.clone()) }
+
+    static fn defaultValue() -> Folder { return Folder(String()) }
+}
+
+@derive(clone, defaultValue)
+struct Shelf {
+    folder: Folder
+}
+
+@derive(clone, defaultValue)
+struct Box2<A, B> {
+    a: A
+    b: B
+    both: (A, B)
+    two: [B; 2]
+}
+
+@derive(clone)
+struct Cached {
+    x: i32
+    @skip
+    at: *i32
+}
+
+enum Color {
+    Red
+    Green
+}
+
+impl Color {
+    static fn defaultValue() -> Color { return Color.Green }
+}
+
+@derive(defaultValue)
+struct Containers {
+    color: Color
+    list: Vec<i32>
+    set: HashSet<String>
+    table: HashMap<String, i32>
+    queue: Deque<i32>
+    maybe: Option<i32>
+    owned: Option<String>
+    link: *i32
+    nested: Box2<Color, Tag>
+}
+
+global made: i32 = 0
+global dropped: i32 = 0
+
+/// A value that owns something, counted. Zero bytes, which a `drop` must accept, count as nothing.
+class Counted {
+    id: i32
+
+    fn init(self) {
+        made++
+        self.id = made
+    }
+
+    fn clone(self) -> Counted { return Counted() }
+
+    fn drop(self) {
+        if self.id != 0 { dropped++ }
+    }
+}
+
+class Fuse {
+    blown: bool
+    text: String
+
+    fn init(self, blown: bool) {
+        self.blown = blown
+        self.text = String("fuse")
+    }
+
+    fn clone(self) -> Fuse {
+        if self.blown { panic("Fuse: blown") }
+        return Fuse(false)
+    }
+}
+
+@derive(clone)
+struct Wired {
+    first: Counted
+    pair: (Counted, Counted)
+    row: [Counted; 2]
+    fuse: Fuse
+    last: Counted
+}
+
+fn record() -> Record {
+    local r = Record.defaultValue()
+    r.id = 7
+    r.ratio = 1.5
+    r.live = true
+    r.note = "n"
+    r.name = String("name")
+    r.tags.push(String("t0"))
+    r.head.text = String("head")
+    r.head.n = 3
+    r.pair = (4, String("p"), (true, String("q")))
+    r.grid[1][1] = String("g")
+    r.counts[2] = 9
+    r.hits = 5
+    r.seen = String("seen")
+    return r
+}
+
+fn cloned(t: *T) {
+    local a = record()
+    local b = a.clone()
+    // Changing the original leaves the copy as it was.
+    a.name.append("!")
+    a.tags.get(0).append("!")
+    a.tags.push(String("t1"))
+    a.head.text.append("!")
+    a.pair.1.append("!")
+    a.pair.2.1.append("!")
+    a.grid[1][1].append("!")
+    a.counts[2] = 1
+    expectEq(t, b.id as i64, 7)
+    expectTrue(t, b.ratio == 1.5)
+    expectTrue(t, b.live)
+    expectTrue(t, b.note == "n")
+    expectTrue(t, b.name.asStr() == "name")
+    expectEq(t, b.tags.length() as i64, 1)
+    expectTrue(t, b.tags.get(0).asStr() == "t0")
+    expectTrue(t, b.head.text.asStr() == "head")
+    expectEq(t, b.head.n, 3)
+    expectEq(t, b.pair.0 as i64, 4)
+    expectTrue(t, b.pair.1.asStr() == "p")
+    expectTrue(t, b.pair.2.0)
+    expectTrue(t, b.pair.2.1.asStr() == "q")
+    expectTrue(t, b.grid[1][1].asStr() == "g")
+    expectEq(t, b.counts[2] as i64, 9)
+    // `@skip`: the copy has the default.
+    expectEq(t, b.hits as i64, 0)
+    expectEq(t, b.seen.length() as i64, 0)
+    local n = 5
+    local c = Cached { x: 2, at: &n }
+    local d = c.clone()
+    expectEq(t, d.x as i64, 2)
+    expectTrue(t, d.at == nil)
+}
+
+fn clonedClassFieldAndGeneric(t: *T) {
+    // A class field is copied by the `clone` the class writes.
+    local a = Shelf { folder: Folder(String("title")) }
+    local b = a.clone()
+    a.folder.title.append("!")
+    expectTrue(t, b.folder.title.asStr() == "title")
+
+    local two: [String; 2] = [String(), String("two")]
+    local g = Box2<i32, String> { a: 1, b: String("b"), both: (2, String("c")), two: two }
+    local h = g.clone()
+    g.b.append("!")
+    g.both.1.append("!")
+    g.two[1].append("!")
+    expectEq(t, h.a as i64, 1)
+    expectTrue(t, h.b.asStr() == "b")
+    expectEq(t, h.both.0 as i64, 2)
+    expectTrue(t, h.both.1.asStr() == "c")
+    expectTrue(t, h.two[1].asStr() == "two")
+}
+
+fn defaults(t: *T) {
+    local r = Record.defaultValue()
+    expectEq(t, r.id as i64, 0)
+    expectTrue(t, r.ratio == 0.0)
+    expectFalse(t, r.live)
+    expectTrue(t, r.note == "")
+    expectEq(t, r.name.length() as i64, 0)
+    expectEq(t, r.tags.length() as i64, 0)
+    expectEq(t, r.head.n, 0)
+    expectTrue(t, r.head == Tag.defaultValue())
+    expectEq(t, r.pair.0 as i64, 0)
+    expectFalse(t, r.pair.2.0)
+    expectEq(t, r.pair.2.1.length() as i64, 0)
+    expectEq(t, r.grid[1][1].length() as i64, 0)
+    expectEq(t, r.counts[2] as i64, 0)
+    expectEq(t, r.view.len as i64, 0)
+    expectEq(t, Shelf.defaultValue().folder.title.length() as i64, 0)
+
+    local c = Containers.defaultValue()
+    expectTrue(t, c.color == Color.Green)
+    expectEq(t, c.list.length() as i64, 0)
+    expectTrue(t, c.set.isEmpty())
+    expectTrue(t, c.table.isEmpty())
+    expectTrue(t, c.queue.isEmpty())
+    expectTrue(t, c.maybe.isNone())
+    expectTrue(t, c.owned.isNone())
+    expectTrue(t, c.link == nil)
+    expectTrue(t, c.nested.a == Color.Green)
+    expectEq(t, c.nested.b.n, 0)
+    expectEq(t, c.nested.two[1].text.length() as i64, 0)
+    c.table.put(String("k"), 1)
+    c.set.add(String("s"))
+    expectFalse(t, c.table.isEmpty())
+}
+
+fn genericDefaults(t: *T) {
+    local s = Box2<i32, String>.defaultValue()
+    expectEq(t, s.a as i64, 0)
+    expectEq(t, s.b.length() as i64, 0)
+    expectEq(t, s.both.1.length() as i64, 0)
+    expectEq(t, s.two[1].length() as i64, 0)
+    local v = Box2<Vec<i32>, Option<String>>.defaultValue()
+    v.a.push(1)
+    expectEq(t, v.a.length() as i64, 1)
+    expectTrue(t, v.b.isNone())
+    local m = Box2<HashMap<String, i32>, str>.defaultValue()
+    m.a.put(String("k"), 2)
+    expectTrue(t, m.b == "")
+    local u = Box2<Tag, *u8>.defaultValue()
+    expectEq(t, u.a.n, 0)
+    expectTrue(t, u.b == nil)
+}
+
+fn cloneAll(w: *Wired) {
+    local copy = w.clone()
+}
+
+fn panicking(t: *T) {
+    made = 0
+    dropped = 0
+    {
+        local w = Wired { first: Counted(), pair: (Counted(), Counted()), row: [Counted(), Counted()], fuse: Fuse(false), last: Counted() }
+        cloneAll(&w)
+        w.fuse.blown = true
+        local caught = 0
+        try { cloneAll(&w) } catch e { caught++ }
+        expectEq(t, caught as i64, 1)
+    }
+    expectEq(t, dropped as i64, made as i64)
+}
+
 @entry fn main() -> i32 {
     local s: Suite = Suite { }
     suiteInit(&s)
@@ -154,5 +422,10 @@ fn empty(t: *T) {
     test(&s, "@hashKey hashes and compares the fields", hashed)
     test(&s, "@derive runs its list, @skip and @rename mark a field", marked)
     test(&s, "@derive on a struct without fields", empty)
+    test(&s, "@clone copies what a value owns", cloned)
+    test(&s, "@clone of a class field and of a generic struct", clonedClassFieldAndGeneric)
+    test(&s, "@defaultValue gives each field its default", defaults)
+    test(&s, "@defaultValue of a generic struct", genericDefaults)
+    test(&s, "@clone drops nothing twice when a clone panics", panicking)
     return suiteRun(&s)
 }

@@ -1,0 +1,9 @@
+// @defaultValue refuses a `fn` field: no function stands for a default.
+from "std/derive" import defaultValue
+
+@defaultValue
+struct Hook {
+    run: fn(i32) -> i32
+}
+
+@entry fn main() -> i32 { return 0 }

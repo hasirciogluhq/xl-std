@@ -1,0 +1,10 @@
+// @clone of a field that owns memory and has no `clone`: the compiler names the field and its type.
+from "std/derive" import clone
+from "std" import HashMap, String
+
+@clone
+struct Index {
+    names: HashMap<String, i32>
+}
+
+@entry fn main() -> i32 { return 0 }

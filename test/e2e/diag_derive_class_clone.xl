@@ -1,0 +1,16 @@
+// @clone refuses a class: its declaration does not tell whether it has a base class.
+from "std/derive" import clone
+
+class Base {
+    a: i32
+    fn init(self) { self.a = 1 }
+}
+
+@clone
+class Sub : Base {
+    b: i32
+    fn init(self) { super.init()
+        self.b = 2 }
+}
+
+@entry fn main() -> i32 { return 0 }

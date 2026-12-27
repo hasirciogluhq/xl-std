@@ -1,0 +1,9 @@
+// @clone refuses a raw pointer field: a copy would share what it points at.
+from "std/derive" import clone
+
+@clone
+struct Node {
+    next: *u8
+}
+
+@entry fn main() -> i32 { return 0 }

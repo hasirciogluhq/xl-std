@@ -14,59 +14,13 @@
 // is added to the module that uses the attribute, so the names it needs from std are imported there under names
 // made from the type's (`deriveFmtPoint`), which never clash with the module's own.
 //
-// Only a struct or a class is derived; on another declaration the functions return nothing.
-from "../meta/decl" import Decl, DeclField, parseDecl
+// Only a struct or a class is derived; on another declaration the functions return nothing. The description names no
+// base class, so on a derived class the three leave the fields of the base out. `clone` and `defaultValue` are in
+// build.xl and take a struct only.
+from "../meta/decl" import parseDecl
 from "../meta/source" import Source
 from "../str/string" import String
-
-const SIGNED: i32 = 1
-const UNSIGNED: i32 = 2
-const FLOAT: i32 = 3
-const BOOL: i32 = 4
-const TEXT: i32 = 5
-const STRING: i32 = 6
-const POINTER: i32 = 7
-const OTHER: i32 = 0
-
-/// What a field's type is, as far as the generated code cares.
-fn kindOf(ty: *String) -> i32 {
-    local t = ty.asStr()
-    if t == "i8" || t == "i16" || t == "i32" || t == "i64" || t == "isize" { return SIGNED }
-    if t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize" { return UNSIGNED }
-    if t == "f32" || t == "f64" { return FLOAT }
-    if t == "bool" { return BOOL }
-    if t == "str" { return TEXT }
-    if t == "String" { return STRING }
-    if ty.startsWith("*") { return POINTER }
-    return OTHER
-}
-
-/// True when the type `ty` is one of the type parameters of `d`.
-fn isGeneric(d: *Decl, ty: *String) -> bool {
-    for g in d.generics {
-        if g.asStr() == ty.asStr() { return true }
-    }
-    return false
-}
-
-/// True when `d` is a struct or class the functions here derive for.
-fn derivable(d: *Decl) -> bool {
-    return d.kind.asStr() == "struct" || d.kind.asStr() == "class"
-}
-
-/// `impl<T> Name<T>` / `impl<T> Iface for Name<T>`: the head of the impl block, without the `{`.
-fn implHead(src: *Source, d: *Decl, iface: str) {
-    src.put("impl")
-    src.putString(&d.genericParams())
-    src.put(" ")
-    if iface.len > 0 {
-        src.put(iface)
-        src.put(" for ")
-    }
-    src.putString(&d.typeName())
-    src.put(" {\n")
-    src.depth++
-}
+from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER, kindOf, isGeneric, derivable, implHead
 
 /// `@equality`: `fn ==(self, other: *T) -> bool`, true when every field not marked `@skip` is equal. A `String`
 /// field compares its text; any other field compares with `==`, so its type needs one.
