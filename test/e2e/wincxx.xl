@@ -13,6 +13,7 @@ declare fn throwKind(kind: i32)
 declare fn guarded(call: fn(c)(i32) -> void, n: i32, ran: *i32)
 declare fn catches(call: fn(c)(i32) -> void, n: i32) -> i32
 declare fn catchesCopy(call: fn(c)(i32) -> void, n: i32) -> i32
+declare fn catchesPanicCopy(call: fn(c)(i32) -> void, n: i32) -> i32
 
 global cleanups: i32 = 0
 
@@ -60,6 +61,7 @@ fn messageOf(call: fn(c)(i32) -> void, n: i32, ran: *i32) -> String {
     if catchesCopy(panics, 0) != b'd' as i32 || cleanups != 7 { return 8 }
     if catches(throws, 1) != b'f' as i32 || cleanups != 8 { return 9 }
     if catches(passes, 7) != 1 || cleanups != 8 { return 10 }
+    if catchesPanicCopy(panics, 0) != b'd' as i32 || cleanups != 9 { return 12 }
     for i in 0..5000 {
         if !messageOf(throws, 1, &ran).equals("failure") { return 11 }
     }

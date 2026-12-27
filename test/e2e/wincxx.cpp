@@ -21,6 +21,11 @@ private:
 int exception::alive = 0;
 }
 
+// The class of a panic, as a program declares it: a `std::exception` and nothing more.
+namespace xlang {
+class panic : public std::exception {};
+}
+
 // Never allocated with new; the deleting destructor names one of them.
 void operator delete(void *) noexcept {}
 void operator delete(void *, unsigned long long) noexcept {}
@@ -72,11 +77,21 @@ extern "C" int catches(Callback call, int n) {
     return 0;
 }
 
-// Catches a copy.
+// Catches a copy. A copy longer than the class overwrites what stands behind it on this stack.
 extern "C" int catchesCopy(Callback call, int n) {
     try {
         call(n);
     } catch (std::exception e) {
+        return e.what()[0];
+    }
+    return 0;
+}
+
+// Catches a copy of the panic itself.
+extern "C" int catchesPanicCopy(Callback call, int n) {
+    try {
+        call(n);
+    } catch (xlang::panic e) {
         return e.what()[0];
     }
     return 0;
