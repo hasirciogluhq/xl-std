@@ -1,6 +1,6 @@
 // std/collections/sort: every ordering function against the definition of its result (sorted, and a permutation of
 // the input) on the input shapes that break sorts: random, sorted, reversed, equal keys, few keys and organ pipe.
-from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue, expectEq, expectEqUInt
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue, expectEq, expectEqUInt, expectProperty, Gen, assert
 from "std" import Vec, String, Xoshiro256
 from "std/str/string" import compareString
 from "std/collections/slice" import sortSlice
@@ -221,6 +221,17 @@ fn merging(t: *T) {
     expectTrue(t, e.isEmpty())
 }
 
+/// `sortSlice` of any values: in order, and the same multiset.
+fn anyInput(t: *T) {
+    expectProperty(t, |g: *Gen| {
+        local v = g.vec(|g: *Gen| g.i32())
+        local before = fingerprint(&v)
+        sortSlice<i32>(v.asMutSlice(), cmpI32)
+        assert!(isSortedSlice<i32>(v.asSlice(), cmpI32))
+        assert!(fingerprint(&v) == before)
+    })
+}
+
 @entry fn main() -> i32 {
     local s: Suite = Suite { }
     suiteInit(&s)
@@ -231,5 +242,6 @@ fn merging(t: *T) {
     test(&s, "radix sorts", radix)
     test(&s, "droppable elements are moved, not dropped", owned)
     test(&s, "mergeSorted", merging)
+    test(&s, "sortSlice of any input", anyInput)
     return suiteRun(&s)
 }

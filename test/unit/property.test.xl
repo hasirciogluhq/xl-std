@@ -1,0 +1,409 @@
+// std/testing/property: the generators keep their ranges and give their edges, the shrinker finds the smallest input of
+// planted bugs, a seed repeats a run, discards are counted and every value of a run is dropped once.
+from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectTrue, expectEqUInt, expectEqStr, assert,
+    Gen, PropertyConfig, PropertyResult, PropertyStatus, propertyConfig, runProperty
+from "std" import String, Vec, Option, format
+
+/// A config with a fixed seed: the tests of the framework must not depend on luck.
+fn seeded(seed: u64, runs: u32) -> PropertyConfig {
+    local config = propertyConfig()
+    config.seed = seed
+    config.runs = runs
+    return config
+}
+
+/// The bit `bit` of `*mask` records that a case was seen.
+fn see(mask: *u64, bit: u64, found: bool) {
+    if found { *mask |= (1 as u64) << bit }
+}
+
+fn integersKeepTheirRangesAndGiveEdges(t: *T) {
+    local mask: u64 = 0
+    local seen: *u64 = &mask
+    local r = runProperty(seeded(1, 2000), |g: *Gen| {
+        local a = g.u8()
+        see(seen, 0, a == 0)
+        see(seen, 1, a == 1)
+        see(seen, 2, a == 255)
+        local b = g.i8()
+        see(seen, 3, b == 0)
+        see(seen, 4, b == 1)
+        see(seen, 5, b == -1)
+        see(seen, 6, b == -128)
+        see(seen, 7, b == 127)
+        local c = g.i64()
+        see(seen, 8, c == -9223372036854775807 - 1)
+        see(seen, 9, c == 9223372036854775807)
+        local d = g.u64()
+        see(seen, 10, d == 0xffffffffffffffff)
+        local e = g.i32()
+        see(seen, 11, e == -2147483647 - 1)
+        see(seen, 12, e == 2147483647)
+        local f = g.u16()
+        see(seen, 13, f == 65535)
+        local h = g.i16()
+        see(seen, 14, h == -32768)
+        local i = g.u32()
+        see(seen, 15, i == 0xffffffff)
+        local j = g.usize()
+        see(seen, 16, j == 0 as usize - 1)
+        local k = g.isize()
+        see(seen, 17, k < 0)
+        see(seen, 18, g.boolean())
+        see(seen, 19, !g.boolean())
+    })
+    expectTrue(t, r.status == PropertyStatus.Passed)
+    expectEqUInt(t, mask, (1 << 20) - 1)
+}
+
+fn rangesAreKept(t: *T) {
+    local mask: u64 = 0
+    local seen: *u64 = &mask
+    local r = runProperty(seeded(2, 2000), |g: *Gen| {
+        local a = g.intIn(-5, 100)
+        assert!(a >= -5 && a <= 100)
+        see(seen, 0, a == -5)
+        see(seen, 1, a == 100)
+        see(seen, 2, a == 0)
+        local b = g.intIn(10, 12)
+        assert!(b >= 10 && b <= 12)
+        local c = g.intIn(-20, -10)
+        assert!(c >= -20 && c <= -10)
+        see(seen, 3, c == -20)
+        see(seen, 4, c == -10)
+        local d = g.intIn(-9223372036854775807 - 1, 9223372036854775807)
+        see(seen, 5, d < -1000000)
+        see(seen, 6, d > 1000000)
+        local e = g.uintIn(7, 9)
+        assert!(e >= 7 && e <= 9)
+        local f = g.uintIn(0, 0xffffffffffffffff)
+        see(seen, 7, f > 0x8000000000000000)
+        assert!(g.intIn(4, 4) == 4)
+    })
+    expectTrue(t, r.status == PropertyStatus.Passed)
+    expectEqUInt(t, mask, (1 << 8) - 1)
+}
+
+fn floatsGiveTheSpecialValues(t: *T) {
+    local mask: u64 = 0
+    local seen: *u64 = &mask
+    local r = runProperty(seeded(3, 2000), |g: *Gen| {
+        local a = g.f64()
+        see(seen, 0, a != a)
+        see(seen, 1, a > 1.7976931348623157e308)
+        see(seen, 2, a < -1.7976931348623157e308)
+        see(seen, 3, a == 0.0 && 1.0 / a < 0.0)
+        see(seen, 4, a == 0.0 && 1.0 / a > 0.0)
+        see(seen, 5, a > 0.0 && a < 1.0)
+        see(seen, 6, a > 1000000000.0 && a < 1.7976931348623157e308)
+        local b = g.f32()
+        see(seen, 7, b != b)
+        see(seen, 8, b as f64 > 1.0e39)
+        see(seen, 9, b == 0.0 && 1.0 / (b as f64) < 0.0)
+    })
+    expectTrue(t, r.status == PropertyStatus.Passed)
+    expectEqUInt(t, mask, (1 << 10) - 1)
+}
+
+struct Point { x: i32, y: i32 }
+
+fn point(g: *Gen) -> Point {
+    return Point { x: g.i32(), y: g.i32() }
+}
+
+fn textAndCollections(t: *T) {
+    local mask: u64 = 0
+    local seen: *u64 = &mask
+    local r = runProperty(seeded(4, 500), |g: *Gen| {
+        local s = g.string()
+        assert!(s.length() <= 1000)
+        see(seen, 0, s.length() == 0)
+        see(seen, 1, s.length() > 100)
+        for i in 0..s.length() { see(seen, 2, s.at(i) > 127) }
+        for i in 0..s.length() { see(seen, 3, s.at(i) == 0) }
+        assert!(g.stringUpTo(3).length() <= 3)
+        local v = g.vec(|g: *Gen| g.u8())
+        assert!(v.length() <= 100)
+        see(seen, 4, v.isEmpty())
+        see(seen, 5, v.length() > 40)
+        assert!(g.vecUpTo(2, point).length() <= 2)
+        local o = g.option(point)
+        see(seen, 6, o.isNone())
+        see(seen, 7, o.isSome())
+        local (a, b) = (g.i32(), g.boolean())
+        see(seen, 8, a != 0 && b)
+        local nested = g.vec(|g: *Gen| g.vec(|g: *Gen| g.string()))
+        see(seen, 9, nested.length() > 2)
+    })
+    expectTrue(t, r.status == PropertyStatus.Passed)
+    expectEqUInt(t, mask, (1 << 10) - 1)
+}
+
+/// The property must fail, and the input it reports must be `smallest`.
+fn expectSmallest(t: *T, r: PropertyResult, smallest: str) {
+    expectTrue(t, r.status == PropertyStatus.Failed)
+    expectEqStr(t, r.input.asStr(), smallest)
+}
+
+fn shrinksNumbers(t: *T) {
+    for seed in 1..6 as u64 {
+        local config = seeded(seed, 1000)
+        expectSmallest(t, runProperty(config, |g: *Gen| { assert!(g.u32() < 1000) }), "1000")
+        expectSmallest(t, runProperty(config, |g: *Gen| { assert!(g.i32() > -1234) }), "-1234")
+        expectSmallest(t, runProperty(config, |g: *Gen| { assert!(g.i64() < 77) }), "77")
+        expectSmallest(t, runProperty(config, |g: *Gen| { assert!(g.intIn(-100, 100) < 42) }), "42")
+        expectSmallest(t, runProperty(config, |g: *Gen| { assert!(g.uintIn(10, 1000) < 500) }), "500")
+        local float = runProperty(config, |g: *Gen| {
+            local x = g.f64()
+            assert!(!(x > 1.5))
+        })
+        expectSmallest(t, float, "2.0")
+        expectSmallest(t, runProperty(config, |g: *Gen| {
+            local x = g.f64()
+            assert!(x == x)
+        }), "nan")
+    }
+}
+
+fn shrinksCollections(t: *T) {
+    for seed in 1..6 as u64 {
+        local config = seeded(seed, 1000)
+        expectSmallest(t, runProperty(config, |g: *Gen| {
+            for x in g.vec(|g: *Gen| g.i32()) { assert!(*x < 100) }
+        }), "[100]")
+        expectSmallest(t, runProperty(config, |g: *Gen| {
+            assert!(g.vec(|g: *Gen| g.i32()).length() < 3)
+        }), "[0, 0, 0]")
+        expectSmallest(t, runProperty(config, |g: *Gen| {
+            for v in g.vec(|g: *Gen| g.vec(|g: *Gen| g.u8())) { assert!(v.length() < 2) }
+        }), "[[0, 0]]")
+        expectSmallest(t, runProperty(config, |g: *Gen| {
+            local s = g.string()
+            for i in 0..s.length() { assert!(s.at(i) < 128) }
+        }), "\"\\x80\"")
+        expectSmallest(t, runProperty(config, |g: *Gen| {
+            local p = g.option(point)
+            switch p {
+                case Option.Some(q) { assert!(!(q.x > 10 && q.y < 0)) }
+                case Option.None { }
+            }
+        }), "Some(11, -1)")
+        // Two values that fail only together and only when equal.
+        expectSmallest(t, runProperty(seeded(seed, 5000), |g: *Gen| {
+            local a = g.uintIn(0, 20)
+            local b = g.uintIn(0, 20)
+            assert!(!(a == b && a >= 5))
+        }), "5, 5")
+    }
+}
+
+fn shrinkingIsBounded(t: *T) {
+    local config = seeded(1, 100)
+    config.maxShrinks = 3
+    local r = runProperty(config, |g: *Gen| {
+        for x in g.vec(|g: *Gen| g.i64()) { assert!(*x < 100) }
+    })
+    expectTrue(t, r.status == PropertyStatus.Failed)
+    expectTrue(t, r.shrinks <= 3)
+}
+
+/// Every input of the runs of a property with `seed`, as one text.
+fn drawnBy(seed: u64) -> String {
+    local all = String()
+    local out: *String = &all
+    local r = runProperty(seeded(seed, 50), |g: *Gen| {
+        local a = g.i64()
+        local s = g.stringUpTo(20)
+        local f = g.f64()
+        out.append(format("{} {} {};", a, s.asStr(), f).asStr())
+    })
+    return all
+}
+
+fn aSeedRepeatsTheRun(t: *T) {
+    local first = drawnBy(9)
+    local again = drawnBy(9)
+    local other = drawnBy(10)
+    expectTrue(t, first.equals(&again))
+    expectTrue(t, !first.equals(&other))
+
+    local a = runProperty(seeded(11, 1000), |g: *Gen| {
+        for x in g.vec(|g: *Gen| g.i32()) { assert!(*x < 100) }
+    })
+    local b = runProperty(seeded(11, 1000), |g: *Gen| {
+        for x in g.vec(|g: *Gen| g.i32()) { assert!(*x < 100) }
+    })
+    expectTrue(t, a.input.equals(&b.input) && a.passed == b.passed && a.shrinks == b.shrinks)
+    expectTrue(t, propertyConfig().seed != propertyConfig().seed)
+}
+
+fn assumeDiscardsAndIsCounted(t: *T) {
+    local count: u32 = 0
+    local calls: *u32 = &count
+    local r = runProperty(seeded(5, 100), |g: *Gen| {
+        *calls += 1
+        local x = g.u32()
+        g.assume(x % 2 == 0)
+        assert!(x % 2 == 0)
+    })
+    expectTrue(t, r.status == PropertyStatus.Passed)
+    expectEqUInt(t, r.passed as u64, 100)
+    expectTrue(t, r.discarded > 0)
+    expectEqUInt(t, count as u64, (r.passed + r.discarded) as u64)
+}
+
+fn tooManyDiscardsFail(t: *T) {
+    local config = seeded(6, 20)
+    config.maxDiscardRatio = 3
+    local r = runProperty(config, |g: *Gen| { g.assume(false) })
+    expectTrue(t, r.status == PropertyStatus.GaveUp)
+    expectEqUInt(t, r.passed as u64, 0)
+    expectEqUInt(t, r.discarded as u64, 61)
+    expectEqStr(t, r.report().asStr(),
+        "property gave up, seed 6: too many inputs discarded (61 discarded, 0 of 20 runs passed)")
+}
+
+fn below100(n: u32) -> u32
+    requires n < 100
+    ensures result > n
+{
+    return n + 1
+}
+
+/// Calls `below100` outside its precondition for some inputs of its own: a bug of this function.
+fn callsBelow100(n: u32) -> u32
+    requires n < 1000
+{
+    return below100(n)
+}
+
+/// Its `ensures` is wrong from 100 on.
+fn brokenIncrement(n: u32) -> u32
+    ensures result > n
+{
+    return n < 100 ? n + 1 : n
+}
+
+fn requiresDiscardsOnlyWhenNamed(t: *T) {
+    local named = runProperty(seeded(7, 100), |g: *Gen| {
+        g.discardRequires("n < 100")
+        local r = below100(g.u32())
+    })
+    expectTrue(t, named.status == PropertyStatus.Passed)
+    expectTrue(t, named.discarded > 0)
+
+    local unnamed = runProperty(seeded(7, 100), |g: *Gen| { local r = below100(g.u32()) })
+    expectTrue(t, unnamed.status == PropertyStatus.Failed)
+    expectEqStr(t, unnamed.input.asStr(), "100")
+    expectTrue(t, unnamed.message.startsWith("contract failed: requires n < 100 ("))
+    expectTrue(t, unnamed.report().contains("Gen.discardRequires"))
+
+    // The precondition of the function under test is discarded; the one it breaks in a call is a failure.
+    local inner = runProperty(seeded(7, 1000), |g: *Gen| {
+        g.discardRequires("n < 1000")
+        local r = callsBelow100(g.u32())
+    })
+    expectTrue(t, inner.status == PropertyStatus.Failed)
+    expectEqStr(t, inner.input.asStr(), "100")
+}
+
+fn brokenEnsuresIsAFailure(t: *T) {
+    local r = runProperty(seeded(8, 1000), |g: *Gen| {
+        g.discardRequires("n < 100")
+        local x = brokenIncrement(g.u32())
+    })
+    expectTrue(t, r.status == PropertyStatus.Failed)
+    expectEqStr(t, r.input.asStr(), "100")
+    expectTrue(t, r.message.startsWith("contract failed: ensures result > n ("))
+}
+
+// ---- drops ------------------------------------------------------------------------------------------------------
+
+global made: u64 = 0
+global dropped: u64 = 0
+
+/// A value with a drop and a heap block of its own, so that a second drop is not silent.
+class Tracked {
+    text: String
+    live: bool
+
+    fn init(self, n: u8) {
+        self.text = String("tracked value with a heap block")
+        self.text.push(n)
+        self.live = true
+        made++
+    }
+
+    // A value of zero bytes was never filled.
+    fn drop(self) {
+        if self.live { dropped++ }
+    }
+}
+
+fn tracked(g: *Gen) -> Tracked {
+    return Tracked(g.u8())
+}
+
+/// Panics in the middle of a collection, with the items before it alive.
+fn trackedOrPanic(g: *Gen) -> Tracked {
+    local value = Tracked(g.u8())
+    assert!(value.text.at(value.text.length() - 1) < 200)
+    return value
+}
+
+fn expectAllDropped(t: *T) {
+    expectTrue(t, made > 0)
+    expectEqUInt(t, dropped, made)
+    made = 0
+    dropped = 0
+}
+
+fn valuesAreDroppedOnce(t: *T) {
+    made = 0
+    dropped = 0
+    local passing = runProperty(seeded(12, 100), |g: *Gen| {
+        local v = g.vec(tracked)
+        local o = g.option(tracked)
+        local one = tracked(g)
+    })
+    expectTrue(t, passing.status == PropertyStatus.Passed)
+    expectAllDropped(t)
+
+    local discarding = runProperty(seeded(12, 100), |g: *Gen| {
+        local v = g.vec(tracked)
+        g.assume(v.length() < 5)
+    })
+    expectTrue(t, discarding.discarded > 0)
+    expectAllDropped(t)
+
+    local panicking = runProperty(seeded(12, 100), |g: *Gen| {
+        local v = g.vec(tracked)
+        local one = tracked(g)
+        assert!(v.length() < 2)
+    })
+    expectTrue(t, panicking.status == PropertyStatus.Failed)
+    expectAllDropped(t)
+
+    local inGenerator = runProperty(seeded(12, 100), |g: *Gen| { local v = g.vec(trackedOrPanic) })
+    expectTrue(t, inGenerator.status == PropertyStatus.Failed)
+    expectAllDropped(t)
+}
+
+@entry fn main() -> i32 {
+    local s: Suite = Suite { }
+    suiteInit(&s)
+    test(&s, "integers keep their widths and give edges", integersKeepTheirRangesAndGiveEdges)
+    test(&s, "ranges are kept", rangesAreKept)
+    test(&s, "floats give the special values", floatsGiveTheSpecialValues)
+    test(&s, "text and collections", textAndCollections)
+    test(&s, "numbers shrink to the smallest failing one", shrinksNumbers)
+    test(&s, "collections shrink to the smallest failing one", shrinksCollections)
+    test(&s, "shrinking is bounded", shrinkingIsBounded)
+    test(&s, "a seed repeats the run", aSeedRepeatsTheRun)
+    test(&s, "assume discards and is counted", assumeDiscardsAndIsCounted)
+    test(&s, "too many discards fail", tooManyDiscardsFail)
+    test(&s, "requires discards only when named", requiresDiscardsOnlyWhenNamed)
+    test(&s, "a broken ensures is a failure", brokenEnsuresIsAFailure)
+    test(&s, "values are dropped once", valuesAreDroppedOnce)
+    return suiteRun(&s)
+}

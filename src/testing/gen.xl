@@ -1,0 +1,421 @@
+// std/testing/gen: `Gen`, where a property draws its inputs. Every value is made of choices, numbers in `0..=max`, and
+// `Gen` records them. Replaying a record gives the same values again, and a record with fewer or lower choices gives a
+// simpler input: that is all the shrinker of `property` changes, so no generator needs a shrinker of its own (the
+// internal shrinking of Hypothesis, https://hypothesis.works/articles/integrated-shrinking/). For this every generator
+// gives its simplest value for the choice 0, and a simpler one for a lower choice.
+//
+// A generator of an own type is a plain function that draws its parts, `fn point(g: *Gen) -> Point`, and is passed on as
+// it is: `g.vec(point)`. A tuple is drawn part by part: `(g.i32(), g.boolean())`.
+from "../collections/option" import Option
+from "../collections/vec" import Vec
+from "../random/prng" import Xoshiro256
+from "../str/fmtspec" import format
+from "../str/string" import String
+
+const ALL_BITS: u64 = 0xffffffffffffffff
+/// After this many choices every further one is 0, so a generator that recurses or loops on its draws comes to an end.
+const MAX_CHOICES: usize = 20000
+const MAX_ITEMS: usize = 100
+const MAX_BYTES: usize = 1000
+
+/// -0.0, inf, -inf, NaN, the greatest and the least finite, the smallest subnormal and normal, epsilon, 2^53.
+const F64_SPECIALS: [u64; 10] = [0x8000000000000000, 0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000000,
+    0x7fefffffffffffff, 0xffefffffffffffff, 1, 0x0010000000000000, 0x3cb0000000000000, 0x4340000000000000]
+/// The same for `f32`, the last one 2^24.
+const F32_SPECIALS: [u32; 10] = [0x80000000, 0x7f800000, 0xff800000, 0x7fc00000, 0x7f7fffff, 0xff7fffff, 1,
+    0x00800000, 0x34000000, 0x4b800000]
+
+fn f64OfBits(bits: u64) -> f64 {
+    local b = bits
+    return *(&b as *f64)
+}
+
+fn f32OfBits(bits: u32) -> f32 {
+    local b = bits
+    return *(&b as *f32)
+}
+
+/// The first choice of a float that is a fraction, and the number of those choices.
+const FIRST_FRACTION: u64 = 1 << 21
+const FRACTIONS: u64 = 1 << 31
+
+/// The whole number or the fraction of a choice below the special values.
+fn plainFloat(code: u64) -> f64 {
+    if code < FIRST_FRACTION { return signedBits(code) as i64 as f64 }
+    local rest = code - FIRST_FRACTION
+    return signedBits(rest >> 10) as i64 as f64 + (rest & 1023) as f64 / 1024.0
+}
+
+/// The two's complement bits of the signed value of a choice: 0, 1, -1, 2, -2, ..., so that a lower choice is nearer
+/// to zero. The highest choice of a width is its least value.
+fn signedBits(code: u64) -> u64 {
+    return (code & 1) != 0 ? (code >> 1) + 1 : 0 - (code >> 1)
+}
+
+/// The choice of `value` in `lo..=hi`: the values near `origin` alternate above and below it, the ones past the nearer
+/// end follow in order.
+fn rangeCode(value: i64, origin: i64, near: u64) -> u64 {
+    local above = value > origin
+    local distance: u64 = above ? (value as u64) - (origin as u64) : (origin as u64) - (value as u64)
+    if distance > near { return near + distance }
+    if distance == 0 { return 0 }
+    return above ? distance * 2 - 1 : distance * 2
+}
+
+/// The source of the inputs of one run of a property. `property` makes it; a property only draws from it.
+export class Gen {
+    rng: *Xoshiro256            // nil when a record is replayed
+    record: *Vec<u64>           // the choices to replay, nil when they are random
+    tape: Vec<u64>              // the choices made so far
+    preconditions: Vec<String>  // the `requires` clauses that discard the input
+    shown: String               // the drawn values as text, only when `tracing`
+    tracing: bool
+    discarded: bool
+
+    fn init(self, rng: *Xoshiro256) {
+        self.rng = rng
+        self.record = nil
+        self.tape = Vec<u64>()
+        self.preconditions = Vec<String>()
+        self.shown = String()
+        self.tracing = false
+        self.discarded = false
+    }
+
+    fn init(self, record: *Vec<u64>) {
+        self.rng = nil
+        self.record = record
+        self.tape = Vec<u64>()
+        self.preconditions = Vec<String>()
+        self.shown = String()
+        self.tracing = false
+        self.discarded = false
+    }
+
+    // ---- choices ------------------------------------------------------------------------------------------
+
+    /// One choice in `0..=max`: `sample` of a random run, the next one of a record, else 0.
+    fn choose(self, max: u64, sample: u64) -> u64 {
+        local at = self.tape.length()
+        local v: u64 = 0
+        if at < MAX_CHOICES {
+            if self.rng != nil {
+                v = sample
+            } else if at < self.record.length() {
+                v = *self.record.get(at)
+            }
+            if v > max { v = max }
+        }
+        self.tape.push(v)
+        return v
+    }
+
+    /// A random number below `bound`, 0 in a replay.
+    fn roll(self, bound: u64) -> u64 {
+        return self.rng == nil ? 0 : self.rng.below(bound)
+    }
+
+    fn rollBits(self) -> u64 {
+        return self.rng == nil ? 0 : self.rng.next()
+    }
+
+    /// The choice of a `width`-bit integer. A third of the random ones are edges, a third small.
+    fn integerCode(self, width: u64, signed: bool) -> u64 {
+        local max: u64 = ALL_BITS >> (64 - width)
+        local sample: u64 = 0
+        local kind = self.roll(10)
+        if kind < 3 {
+            // Unsigned: 0, 1, max, max - 1, and the middle pair. Signed: 0, 1, -1, min, max, min + 1.
+            local edge = self.roll(6)
+            if signed {
+                local edges: [u64; 6] = [0, 1, 2, max, max - 2, max - 1]
+                sample = edges[edge as usize]
+            } else {
+                local edges: [u64; 6] = [0, 1, max, max - 1, max >> 1, (max >> 1) + 1]
+                sample = edges[edge as usize]
+            }
+        } else if kind < 6 {
+            sample = self.roll(33)
+        } else if kind < 8 {
+            sample = self.rollBits() >> (63 - self.roll(width))
+        } else {
+            sample = self.rollBits() & max
+        }
+        return self.choose(max, sample)
+    }
+
+    fn unsigned(self, width: u64) -> u64 {
+        local v = self.integerCode(width, false)
+        if self.tracing { self.show(format("{}", v).asStr()) }
+        return v
+    }
+
+    fn signed(self, width: u64) -> i64 {
+        local v = signedBits(self.integerCode(width, true)) as i64
+        // The least value of a width is its own negation: its choice gives the positive number one above the greatest.
+        local wide: i64 = width < 64 && v == (1 as i64) << (width - 1) ? 0 - v : v
+        if self.tracing { self.show(format("{}", wide).asStr()) }
+        return wide
+    }
+
+    // ---- integers and bool ----------------------------------------------------------------------------------
+
+    fn u8(self) -> u8 { return self.unsigned(8) as u8 }
+    fn u16(self) -> u16 { return self.unsigned(16) as u16 }
+    fn u32(self) -> u32 { return self.unsigned(32) as u32 }
+    fn u64(self) -> u64 { return self.unsigned(64) }
+    fn usize(self) -> usize { return self.unsigned((sizeOf(usize) * 8) as u64) as usize }
+    fn i8(self) -> i8 { return self.signed(8) as i8 }
+    fn i16(self) -> i16 { return self.signed(16) as i16 }
+    fn i32(self) -> i32 { return self.signed(32) as i32 }
+    fn i64(self) -> i64 { return self.signed(64) }
+    fn isize(self) -> isize { return self.signed((sizeOf(isize) * 8) as u64) as isize }
+
+    /// A value of `lo..=hi`, both ends included; it shrinks towards zero, or towards the end nearest to zero.
+    /// Panics when `lo > hi`.
+    fn intIn(self, lo: i64, hi: i64) -> i64 {
+        if lo > hi { panic("property: intIn with lo > hi") }
+        local origin: i64 = lo > 0 ? lo : (hi < 0 ? hi : 0)
+        local below: u64 = (origin as u64) - (lo as u64)
+        local above: u64 = (hi as u64) - (origin as u64)
+        local near: u64 = below < above ? below : above
+        local span: u64 = below + above
+        local sample: u64 = 0
+        local kind = self.roll(8)
+        if kind < 2 {
+            local ends: [i64; 4] = [lo, hi, origin, above > 0 ? origin + 1 : origin]
+            sample = rangeCode(ends[self.roll(4) as usize], origin, near)
+        } else if kind == 2 {
+            sample = self.roll(33)
+        } else {
+            sample = span == ALL_BITS ? self.rollBits() : self.roll(span + 1)
+        }
+        local code = self.choose(span, sample)
+        local v: i64 = origin
+        if code > near * 2 {
+            local distance = code - near
+            v = above > below ? ((origin as u64) + distance) as i64 : ((origin as u64) - distance) as i64
+        } else if (code & 1) != 0 {
+            v = ((origin as u64) + (code >> 1) + 1) as i64
+        } else {
+            v = ((origin as u64) - (code >> 1)) as i64
+        }
+        if self.tracing { self.show(format("{}", v).asStr()) }
+        return v
+    }
+
+    /// A value of `lo..=hi`, both ends included; it shrinks towards `lo`. Panics when `lo > hi`.
+    fn uintIn(self, lo: u64, hi: u64) -> u64 {
+        if lo > hi { panic("property: uintIn with lo > hi") }
+        local span = hi - lo
+        local sample: u64 = 0
+        local kind = self.roll(8)
+        if kind < 2 {
+            local ends: [u64; 4] = [0, span, span > 0 ? 1 : 0, span > 0 ? span - 1 : 0]
+            sample = ends[self.roll(4) as usize]
+        } else if kind == 2 {
+            sample = self.roll(33)
+        } else {
+            sample = span == ALL_BITS ? self.rollBits() : self.roll(span + 1)
+        }
+        local v = lo + self.choose(span, sample)
+        if self.tracing { self.show(format("{}", v).asStr()) }
+        return v
+    }
+
+    fn boolean(self) -> bool {
+        local v = self.choose(1, self.roll(2)) == 1
+        if self.tracing { self.show(v ? "true" : "false") }
+        return v
+    }
+
+    // ---- floats ----------------------------------------------------------------------------------------------
+    // A float is one choice, so that lowering it can go from any form to a whole number: the whole numbers come first
+    // (in the order of signed integers), then the numbers of 1/1024, the ten special values, and any bit pattern.
+
+    /// The random choice of a float whose bit patterns start at `bits` and go to `max`.
+    fn floatCode(self, max: u64) -> u64 {
+        local specials = FIRST_FRACTION + FRACTIONS
+        local bits = specials + 10
+        local kind = self.roll(10)
+        local sample: u64 = 0
+        if kind < 3 {
+            sample = self.roll(self.roll(2) == 0 ? 8 : FIRST_FRACTION)
+        } else if kind < 5 {
+            sample = FIRST_FRACTION + self.roll(self.roll(2) == 0 ? 8192 : FRACTIONS)
+        } else if kind < 8 {
+            sample = specials + self.roll(10)
+        } else {
+            sample = max == ALL_BITS ? self.rollBits() : bits + (self.rollBits() >> 32)
+        }
+        return self.choose(max, sample)
+    }
+
+    /// Whole numbers, fractions, NaN, both infinities, -0.0, the limits and any bit pattern.
+    fn f64(self) -> f64 {
+        local code = self.floatCode(ALL_BITS)
+        local specials = FIRST_FRACTION + FRACTIONS
+        local v: f64 = 0.0
+        if code < specials {
+            v = plainFloat(code)
+        } else if code < specials + 10 {
+            v = f64OfBits(F64_SPECIALS[(code - specials) as usize])
+        } else {
+            v = f64OfBits(code)         // the patterns below are tiny positive numbers, one of them a special value
+        }
+        if self.tracing { self.show(format("{}", v).asStr()) }
+        return v
+    }
+
+    /// As `f64`, with the limits of `f32`.
+    fn f32(self) -> f32 {
+        local specials = FIRST_FRACTION + FRACTIONS
+        local code = self.floatCode(specials + 10 + 0xffffffff)
+        local v: f32 = 0.0
+        if code < specials {
+            v = plainFloat(code) as f32
+        } else if code < specials + 10 {
+            v = f32OfBits(F32_SPECIALS[(code - specials) as usize])
+        } else {
+            v = f32OfBits((code - specials - 10) as u32)
+        }
+        if self.tracing { self.show(format("{}", v as f64).asStr()) }
+        return v
+    }
+
+    // ---- collections -----------------------------------------------------------------------------------------
+
+    /// The chance of one more item, out of 256, chosen once for a collection: some are empty, some long.
+    fn lengthChance(self) -> u64 {
+        local kind = self.roll(20)
+        if kind < 2 { return 0 }
+        return kind == 2 ? 255 : 218
+    }
+
+    /// Whether a collection gets one more item: a choice of its own, so that the shrinker can drop an item.
+    fn more(self, chance: u64) -> bool {
+        local sample: u64 = self.roll(256) < chance ? 1 : 0
+        return self.choose(1, sample) == 1
+    }
+
+    /// At most 1000 bytes of any value, mostly letters; a byte shrinks towards 'a'.
+    fn string(self) -> String {
+        return self.stringUpTo(MAX_BYTES)
+    }
+
+    /// At most `max` bytes. The text need not be UTF-8.
+    fn stringUpTo(self, max: usize) -> String {
+        local out = String()
+        local chance = self.lengthChance()
+        while out.length() < max && self.more(chance) {
+            out.push(self.textByte())
+        }
+        if self.tracing { self.showText(&out) }
+        return out
+    }
+
+    fn textByte(self) -> u8 {
+        local kind = self.roll(10)
+        local sample: u64 = 0
+        if kind < 6 {
+            sample = self.roll(26)
+        } else if kind < 8 {
+            sample = (self.roll(95) + 32 + 256 - 97) & 255
+        } else if kind == 8 {
+            sample = self.roll(256)
+        } else {
+            local specials: [u64; 5] = [0, 10, 127, 128, 255]
+            sample = (specials[self.roll(5) as usize] + 256 - 97) & 255
+        }
+        return ((self.choose(255, sample) + 97) & 255) as u8
+    }
+
+    /// At most 100 items of `item`.
+    fn vec<T>(self, item: fn(*Gen) -> T) -> Vec<T> {
+        return self.vecUpTo(MAX_ITEMS, item)
+    }
+
+    /// At most `max` items of `item`.
+    fn vecUpTo<T>(self, max: usize, item: fn(*Gen) -> T) -> Vec<T> {
+        local out = Vec<T>()
+        local chance = self.lengthChance()
+        if self.tracing { self.show("[") }
+        while out.length() < max && self.more(chance) {
+            out.push(item(self))
+        }
+        if self.tracing { self.shown.push(b']') }
+        return out
+    }
+
+    /// `None`, or in four runs of five a `Some` of `item`.
+    fn option<T>(self, item: fn(*Gen) -> T) -> Option<T> {
+        local sample: u64 = self.roll(5) == 0 ? 0 : 1
+        if self.choose(1, sample) == 0 {
+            if self.tracing { self.show("None") }
+            return Option.None
+        }
+        if self.tracing { self.show("Some(") }
+        local v = item(self)
+        if self.tracing { self.shown.push(b')') }
+        return Option.Some(v)
+    }
+
+    // ---- discarding ------------------------------------------------------------------------------------------
+
+    /// Discards the run when `holds` is false: the input is not one the property is about.
+    fn assume(self, holds: bool) {
+        if holds { return }
+        self.discarded = true
+        panic("property: input discarded")
+    }
+
+    /// Names a precondition of the function under test: a run that ends because this `requires` clause failed is
+    /// discarded. `clause` is the text after `requires` as written, `"n < 10"`, or with its place when another
+    /// function has the same text: `"n < 10 (math/x.xl:4:14)"`. Every other failed clause is a failure: the message of
+    /// a `requires` does not say whose call broke it.
+    fn discardRequires(self, clause: str) {
+        self.preconditions.push(String(clause))
+    }
+
+    /// Whether a run that ended in the panic `message` is discarded.
+    fn discards(self, message: str) -> bool {
+        if self.discarded { return true }
+        for clause in self.preconditions {
+            local exact = format("contract failed: requires {}", clause.asStr())
+            if message == exact.asStr() { return true }
+            exact.append(" (")
+            if message.len >= exact.length() && message[0..exact.length()] == exact.asStr() { return true }
+        }
+        return false
+    }
+
+    // ---- the text of the drawn values ------------------------------------------------------------------------
+
+    /// Appends `text` as the next value or as the opening of one, after a comma unless it is the first one in its
+    /// brackets.
+    fn show(self, text: str) {
+        local n = self.shown.length()
+        if n > 0 {
+            local last = self.shown.at(n - 1)
+            if last != b'[' && last != b'(' { self.shown.append(", ") }
+        }
+        self.shown.append(text)
+    }
+
+    fn showText(self, s: *String) {
+        local out = String("\"")
+        for i in 0..s.length() {
+            local c = s.at(i)
+            if c == b'"' || c == b'\\' {
+                out.push(b'\\')
+                out.push(c)
+            } else if c >= 32 && c < 127 {
+                out.push(c)
+            } else {
+                out.append(format("\\x{:02x}", c as u32).asStr())
+            }
+        }
+        out.push(b'"')
+        self.show(out.asStr())
+    }
+}

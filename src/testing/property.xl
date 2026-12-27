@@ -1,0 +1,277 @@
+// std/testing/property: property-based tests. A property draws its inputs from a `Gen`, calls what it tests and panics
+// when that is wrong (`assert!`, a failed `ensures`, any other panic). It runs on many inputs; the first one that fails
+// is shrunk and reported with the seed that repeats the run.
+//
+//     @test fn reverseTwiceIsTheSame() {
+//         property(|g: *Gen| {
+//             local v = g.vec(|g: *Gen| g.i32())
+//             local w = v.clone()
+//             w.reverse()
+//             w.reverse()
+//             assert!(w.length() == v.length())
+//         })
+//     }
+//
+// A test of a `Suite` calls `expectProperty(t, ...)` instead. `requires` and `ensures` are the oracle: a broken
+// `ensures` fails the property, and a broken `requires` that `Gen.discardRequires` names discards the input. The
+// clauses are run-time tests only with `--contracts=check`, the default.
+from "../io/io" import eprint
+from "../random/entropy" import randomU64
+from "../random/prng" import Xoshiro256
+from "../str/fmtspec" import format
+from "../str/str" import fromC, startsWith
+from "../str/string" import String
+from "../collections/option" import Option
+from "../collections/vec" import Vec
+from "gen" import Gen
+from "testing" import T, expect
+
+/// How a property runs. `propertyConfig()` gives the defaults with a random seed.
+export struct PropertyConfig {
+    seed: u64               // the same seed gives the same inputs
+    runs: u32               // the inputs the property must pass
+    maxDiscardRatio: u32    // gives up after more than `runs * maxDiscardRatio` discarded inputs
+    maxShrinks: u32         // the runs the shrinker may use
+}
+
+export fn propertyConfig() -> PropertyConfig {
+    return PropertyConfig { seed: randomU64(), runs: 100, maxDiscardRatio: 10, maxShrinks: 5000 }
+}
+
+export enum PropertyStatus: u8 { Passed, Failed, GaveUp }
+
+/// What `runProperty` found.
+export class PropertyResult {
+    status: PropertyStatus
+    seed: u64
+    runs: u32
+    passed: u32
+    discarded: u32
+    shrinks: u32        // the runs the shrinker used
+    message: String     // the panic of the smallest failing input
+    input: String       // the values that input was drawn as
+
+    fn init(self, config: PropertyConfig) {
+        self.status = PropertyStatus.Passed
+        self.seed = config.seed
+        self.runs = config.runs
+        self.passed = 0
+        self.discarded = 0
+        self.shrinks = 0
+        self.message = String()
+        self.input = String()
+    }
+
+    /// The first line of the report: it names the seed, so it keeps it where a long message is cut.
+    fn summary(self) -> String {
+        if self.status == PropertyStatus.GaveUp {
+            return format("property gave up, seed {}: too many inputs discarded ({} discarded, {} of {} runs passed)",
+                self.seed, self.discarded, self.passed, self.runs)
+        }
+        if self.status == PropertyStatus.Failed {
+            return format("property failed, seed {}: {}", self.seed, self.message.asStr())
+        }
+        return format("property passed, seed {}: {} runs, {} discarded", self.seed, self.passed, self.discarded)
+    }
+
+    /// The whole report.
+    fn report(self) -> String {
+        local out = self.summary()
+        if self.status != PropertyStatus.Failed { return out }
+        out.append(format("\n  input: {}", self.input.asStr()).asStr())
+        out.append(format("\n  after {} passed and {} discarded runs, {} shrink runs", self.passed, self.discarded,
+            self.shrinks).asStr())
+        if startsWith(self.message.asStr(), "contract failed: requires ") {
+            out.append("\n  a precondition of the function under test is named with Gen.discardRequires")
+        }
+        return out
+    }
+}
+
+/// Runs `body` once: the message of its panic, `None` when it passed or discarded the input (`g.discarded` tells).
+fn runOnce<F: fn(*Gen)>(g: *Gen, body: F) -> Option<String> {
+    local failure = String()
+    local failed = false
+    try {
+        body(g)
+    } catch e {
+        failure.append(fromC(e))
+        failed = true
+    }
+    if failed && g.discards(failure.asStr()) { g.discarded = true }
+    if !failed || g.discarded { return Option.None }
+    return Option.Some(failure)
+}
+
+// ---- shrinking -------------------------------------------------------------------------------------------------
+// The smallest failing record so far is changed and run again. A change is kept only when the run still fails and its
+// record is smaller: shorter, or as long and lower at the first place they differ. No record can get smaller for ever,
+// and `maxShrinks` bounds the runs besides.
+
+struct Shrinker {
+    best: Vec<u64>
+    message: String
+    runs: u32
+    maxRuns: u32
+}
+
+fn isSmaller(a: *Vec<u64>, b: *Vec<u64>) -> bool {
+    if a.length() != b.length() { return a.length() < b.length() }
+    for i in 0..a.length() {
+        if *a.get(i) != *b.get(i) { return *a.get(i) < *b.get(i) }
+    }
+    return false
+}
+
+fn tryRecord<F: fn(*Gen)>(s: *Shrinker, record: *Vec<u64>, body: F) -> bool {
+    if s.runs >= s.maxRuns { return false }
+    s.runs++
+    local g = Gen(record)
+    local failure = runOnce(&g, body)
+    if failure.isNone() || !isSmaller(&g.tape, &s.best) { return false }
+    s.best = g.tape.clone()
+    s.message = failure.unwrap()
+    return true
+}
+
+/// Drops blocks of choices, the large ones first: an item of a collection, or many of them.
+fn deleteBlocks<F: fn(*Gen)>(s: *Shrinker, body: F) -> bool {
+    local sizes: [usize; 11] = [64, 32, 16, 8, 7, 6, 5, 4, 3, 2, 1]
+    local found = false
+    for size in sizes {
+        local end = s.best.length()
+        while end >= *size && s.runs < s.maxRuns {
+            local record = Vec<u64>()
+            for i in 0..s.best.length() {
+                if i < end - *size || i >= end { record.push(*s.best.get(i)) }
+            }
+            if tryRecord(s, &record, body) {
+                found = true
+                if end > s.best.length() { end = s.best.length() }
+            } else {
+                end--
+            }
+        }
+    }
+    return found
+}
+
+/// Whether the record still fails with `value` at `i` and at `j`.
+fn tryValue<F: fn(*Gen)>(s: *Shrinker, i: usize, j: usize, value: u64, body: F) -> bool {
+    local record = s.best.clone()
+    record.set(i, value)
+    record.set(j, value)
+    return tryRecord(s, &record, body)
+}
+
+/// Lowers the choice at `i`, and the one at `j` with it when `j != i`, by the same amount. First it jumps: to 0, or to
+/// the lowest `2^k - 2` or `2^k - 1` that fails, which leaves a float of any bits for a whole number. Then it steps down
+/// by ever smaller powers of two; an even step keeps the sign of a signed value.
+fn lower<F: fn(*Gen)>(s: *Shrinker, i: usize, j: usize, body: F) -> bool {
+    if i >= s.best.length() || j >= s.best.length() { return false }
+    local value = *s.best.get(i)
+    if value == 0 || *s.best.get(j) != value { return false }
+    if tryValue(s, i, j, 0, body) { return true }
+    local found = false
+    local power: u64 = 2
+    while !found && power < value && power != 0 {
+        found = tryValue(s, i, j, power - 1, body) || tryValue(s, i, j, power, body)
+        power *= 2
+    }
+    if i >= s.best.length() || j >= s.best.length() { return found }
+    local step: u64 = 1
+    while step <= *s.best.get(i) / 2 { step *= 2 }
+    while step > 0 && s.runs < s.maxRuns {
+        while i < s.best.length() && j < s.best.length() && *s.best.get(i) >= step && *s.best.get(j) == *s.best.get(i) {
+            local next = s.best.clone()
+            next.set(i, *s.best.get(i) - step)
+            next.set(j, *s.best.get(i) - step)
+            if !tryRecord(s, &next, body) { break }
+            found = true
+        }
+        step /= 2
+    }
+    return found
+}
+
+fn shrink<F: fn(*Gen)>(s: *Shrinker, body: F) {
+    local found = true
+    while found && s.runs < s.maxRuns {
+        found = deleteBlocks(s, body)
+        local i: usize = 0
+        while i < s.best.length() {
+            if lower(s, i, i, body) { found = true }
+            i++
+        }
+        // Equal choices lowered together: two values that must stay equal to fail.
+        i = 0
+        while i < s.best.length() {
+            for j in i + 1..i + 9 {
+                if lower(s, i, j, body) { found = true }
+            }
+            i++
+        }
+    }
+}
+
+// ---- running ---------------------------------------------------------------------------------------------------
+
+/// Runs `body` on `config.runs` inputs and shrinks the first one that fails. Reports nothing: the caller reads the
+/// result.
+export fn runProperty<F: fn(*Gen)>(config: PropertyConfig, body: F) -> PropertyResult {
+    local result = PropertyResult(config)
+    local rng = Xoshiro256(config.seed)
+    local limit: u64 = config.runs as u64 * config.maxDiscardRatio as u64
+    while result.passed < config.runs {
+        local g = Gen(&rng)
+        local failure = runOnce(&g, body)
+        if g.discarded {
+            result.discarded++
+            if result.discarded as u64 > limit {
+                result.status = PropertyStatus.GaveUp
+                return result
+            }
+        } else if failure.isNone() {
+            result.passed++
+        } else {
+            local s = Shrinker { best: g.tape.clone(), message: failure.unwrap(), runs: 0, maxRuns: config.maxShrinks }
+            shrink(&s, body)
+            local replay = Gen(&s.best)
+            replay.tracing = true
+            runOnce(&replay, body)          // for the text of the values it draws
+            result.status = PropertyStatus.Failed
+            result.shrinks = s.runs
+            result.message = s.message.clone()
+            result.input = replay.shown.clone()
+            return result
+        }
+    }
+    return result
+}
+
+/// The form for a `@test fn`: panics when the property fails or gives up, with the report on stderr.
+export fn property<F: fn(*Gen)>(config: PropertyConfig, body: F) {
+    local result = runProperty(config, body)
+    if result.status == PropertyStatus.Passed { return }
+    local report = result.report()
+    report.push(b'\n')
+    eprint(report.asStr())
+    local summary = result.summary()
+    panic(summary.cstr())
+}
+
+export fn property<F: fn(*Gen)>(body: F) {
+    property(propertyConfig(), body)
+}
+
+/// The form for a test of a `Suite`: fails `t` with the report when the property fails or gives up.
+export fn expectProperty<F: fn(*Gen)>(t: *T, config: PropertyConfig, body: F) {
+    local result = runProperty(config, body)
+    if result.status == PropertyStatus.Passed { return }
+    local report = result.report()
+    expect(t, false, report.cstr())
+}
+
+export fn expectProperty<F: fn(*Gen)>(t: *T, body: F) {
+    expectProperty(t, propertyConfig(), body)
+}
