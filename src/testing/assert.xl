@@ -1,6 +1,15 @@
-// std/testing/assert: `assert!(cond)`; `panic` is registered, so no import is needed for it.
-export define assert(cond: expr) {
+// std/testing/assert: `assert!(cond)` and `assert!(cond, "text")`; `panic` is registered, so no import is needed for
+// it.
+
+/// Panics when `cond` is false, with "assertion failed" or with the string literal `message`. `cond` is evaluated once,
+/// `message` only on failure. A second `message` is E0709 (a duplicate `case`): `switch true` takes one message.
+export macro assert(cond: expr, message: expr...) {
     if !(cond) {
-        panic("assertion failed")
+        switch true {
+            for m in message... {
+                case true { panic(m) }
+            }
+            default { panic("assertion failed") }
+        }
     }
 }

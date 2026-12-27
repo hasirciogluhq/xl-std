@@ -1,0 +1,7 @@
+// `assert!` takes one message: a second one is E0709, so that it is not dropped without a word.
+from "std" import assert
+
+@entry fn main() -> i32 {
+    assert!(true, "one", "two")
+    return 0
+}

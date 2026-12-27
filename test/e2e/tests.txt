@@ -9,6 +9,7 @@ run|fsjson|0|
 run|argv|0|argv ok
 run|panics|134|before
 run|vecpanic|134|before
+run|assertfail|134|assertfail.xl:7
 run|trace|134|at middle (
 run|threads|0|40000
 run|ipv6|0|ipv6
@@ -31,6 +32,7 @@ diag|diag_init_args||E0729
 diag|diag_static_entry|--emit=static|E0754
 diag|diag_shared_args|--emit=shared|E0755
 diag|diag_slice_readonly||E0716
+diag|diag_assert_messages||E0709
 diag|diag_derive_pointer||a raw pointer that a copy would share
 diag|diag_derive_class_clone||is a class, and its declaration does not tell
 diag|diag_derive_class_default||write `defaultValue` by hand

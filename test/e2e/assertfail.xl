@@ -1,0 +1,10 @@
+// A failed `assert!` exits with 134 and says its message and the line of the call, not one of std/testing/assert.
+from "std" import assert, print
+
+@entry fn main() -> i32 {
+    print("before\n")
+    local ready = false
+    assert!(ready, "assert message")
+    print("not reached\n")
+    return 0
+}
