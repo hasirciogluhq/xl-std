@@ -89,7 +89,11 @@ struct Descriptor {
     name: [u8; 32]
 }
 
-/// `xlang::panic`, laid out like `std::exception`: the virtual table, the text, and whether the object owns it.
+// The size of `std::exception` in MSVC's layout: the virtual table, the text, and whether the object owns it. C++ knows
+// `xlang::panic` by this layout too, and a catch by value copies this many bytes into an object of its own stack.
+define EXCEPTION_SIZE = 24        // three words: this file is for 64-bit targets only
+
+/// `xlang::panic`: a `std::exception` and, behind it, what only the runtime reads.
 @repr(c)
 struct PanicObject {
     table: *usize
@@ -97,6 +101,8 @@ struct PanicObject {
     owned: usize
     frame: usize         // the frame record of the panic, for its stack when nothing catches it
 }
+
+staticAssert(offsetOf(PanicObject, frame) == EXCEPTION_SIZE)
 
 // The names a C++ compiler gives `class xlang::panic` and `class std::exception`.
 const PANIC_NAME: str = ".?AVpanic@xlang@@"
@@ -124,7 +130,7 @@ fn fillType(t: *CatchableType, descriptor: *Descriptor, name: str, image: usize)
     memcpy(&descriptor.name as *void, name.ptr as *void, name.len)
     t.descriptor = (descriptor as usize - image) as u32
     t.vbase = -1
-    t.size = sizeOf(PanicObject) as u32
+    t.size = EXCEPTION_SIZE as u32
 }
 
 /// Fills the tables that describe `xlang::panic`: no initializer can say an address relative to the image. Two threads may do it at
@@ -218,8 +224,10 @@ export fn forgetTries(low: usize, high: usize) { }
 export(c) fn xlUnhandled(pointers: **Record) -> i32 {
     local r = pointers[0]
     if isCxx(r) && objectAs(r, PANIC_NAME) != 0 {
-        // The stack has not been unwound yet, so the frames of the panic are still there to name.
-        fatalPanic(whatOf(r), (objectAs(r, PANIC_NAME) as *PanicObject).frame)
+        // The stack has not been unwound yet, so the frames of the panic are still there to name. Only the object this
+        // runtime raised has a frame behind it: a copy that C++ threw again is a `std::exception` and no more.
+        local frame: usize = r.info == &panicInfo ? (objectAs(r, PANIC_NAME) as *PanicObject).frame : 0
+        fatalPanic(whatOf(r), frame)
     }
     if nextFilter == 0 { return 0 }            // EXCEPTION_CONTINUE_SEARCH
     local next = nextFilter as fn(c)(**Record) -> i32
