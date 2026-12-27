@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.0](https://github.com/hasirciogluhq/xl-std/compare/v2.2.0...v2.3.0) (2026-12-27)
+
+
+### Features
+
+* **testing:** assert is a macro and takes a message ([c81f94b](https://github.com/hasirciogluhq/xl-std/commit/c81f94bad08dbe7542f76495b6fa6838b4c374eb))
+* **testing:** property-based tests with generators and shrinking ([d51a131](https://github.com/hasirciogluhq/xl-std/commit/d51a131a8de1f62477bf9d3f1d93d15833b83182))
+
 ## [2.2.0](https://github.com/hasirciogluhq/xl-std/compare/v2.1.0...v2.2.0) (2026-12-27)
 
 
