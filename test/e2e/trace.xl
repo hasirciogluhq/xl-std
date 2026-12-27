@@ -1,0 +1,20 @@
+// A panic names the frames of its stack on stderr, the innermost first, inlined calls included; the exit code is 134.
+// Built with `--backtrace=off` there is no table and the program still links (see the `diag` entry).
+from "std" import print, Vec
+
+fn inner(v: *Vec<u64>, i: usize) -> u64 { return *v.get(i) }
+
+fn middle(v: *Vec<u64>, i: usize) -> u64 {
+    return inner(v, i) + 1
+}
+
+@noinline fn outer(i: usize) -> u64 {
+    local v = Vec<u64>()
+    v.push(1)
+    return middle(&v, i) * 2
+}
+
+@entry fn main(argc: i32, argv: **u8) -> i32 {
+    print("before\n")
+    return outer(argc as usize + 5) as i32
+}

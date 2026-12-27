@@ -14,5 +14,5 @@ from "unwind" import unwindPanic
 
 register(panic) fn panic(msg: *u8) -> never {
     unwindPanic(msg)
-    fatalPanic(msg)
+    fatalPanic(msg, 0)
 }

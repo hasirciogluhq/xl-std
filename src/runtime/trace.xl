@@ -1,0 +1,425 @@
+// std/runtime/trace: the stack of a panic, named from the backtrace table of the compiler (xlc docs/codegen.md,
+// "Backtrace table"). Nothing is trusted: every read of the table stays between its bounds and the frame chain is
+// followed only through code the table knows, so a missing or damaged table prints fewer frames or none.
+from "../sys" import sysWriteFile
+
+define MAX_FRAMES = 64                 // lines of a listing
+define MAX_INLINED = 16                // calls inlined into one another that one address names
+define MAX_FRAME_BYTES = 16777216      // a saved frame pointer further up than this is no frame
+
+/// Text of the table or of this file: not terminated.
+struct Text {
+    at: *u8
+    len: usize
+}
+
+/// One line of a listing; `line` 0 and an empty `file` for code without a source position.
+struct Line {
+    name: Text
+    file: Text
+    line: u32
+}
+
+/// The lines one code address stands for: the calls inlined there, the innermost first, then the function.
+struct Lines {
+    items: [Line; MAX_INLINED]
+    count: usize
+}
+
+fn noLines() -> Lines {
+    local none: Line = Line { name: Text { at: nil, len: 0 }, file: Text { at: nil, len: 0 }, line: 0 }
+    return Lines { items: [none; MAX_INLINED], count: 0 }
+}
+
+/// A place in one block of the table that never reads at or past `end`; `bad` once a read would have.
+struct Cursor {
+    at: usize
+    end: usize
+    bad: bool
+}
+
+impl Cursor {
+    /// The next unsigned LEB128 number of at most 32 bits; 0 once the cursor is bad.
+    fn number(self: *Cursor) -> u32 {
+        local value: u64 = 0
+        local shift: u32 = 0
+        while !self.bad && self.at < self.end && shift < 35 {
+            local b: u8 = *(self.at as *u8)
+            self.at++
+            value |= (b & 127) as u64 << shift as u64
+            if b < 128 {
+                if value > 0xffffffff { break }
+                return value as u32
+            }
+            shift += 7
+        }
+        self.bad = true
+        return 0
+    }
+}
+
+/// One block: its bytes `[start, end)` and the offset of its texts.
+struct Block {
+    start: usize
+    end: usize
+    texts: usize
+}
+
+impl Block {
+    /// A cursor at `offset` bytes from the block, bad when that is outside it.
+    fn cursor(self: *Block, offset: usize) -> Cursor {
+        if offset >= self.end - self.start { return Cursor { at: self.end, end: self.end, bad: true } }
+        return Cursor { at: self.start + offset, end: self.end, bad: false }
+    }
+
+    /// The text the next number of `r` names among the texts: its length and its bytes. `r` turns bad when the text
+    /// does not lie in the block.
+    fn text(self: *Block, r: *Cursor) -> Text {
+        local none: Text = Text { at: nil, len: 0 }
+        local offset: usize = r.number() as usize
+        if r.bad || offset >= self.end - self.texts {
+            r.bad = true
+            return none
+        }
+        local t: Cursor = Cursor { at: self.texts + offset, end: self.end, bad: false }
+        local len: usize = t.number() as usize
+        if t.bad || len > self.end - t.at {
+            r.bad = true
+            return none
+        }
+        return Text { at: t.at as *u8, len: len }
+    }
+
+    /// The name of file `index` of the list of `count` paths at `files`; empty when there is none.
+    fn file(self: *Block, files: usize, count: u32, index: u32) -> Text {
+        local none: Text = Text { at: nil, len: 0 }
+        if index >= count { return none }
+        local r: Cursor = Cursor { at: files, end: self.end, bad: false }
+        for i in 0..index { r.number() }
+        local t: Text = self.text(&r)
+        return r.bad ? none : t
+    }
+}
+
+fn word(p: usize) -> usize {
+    return *(p as *usize)
+}
+
+fn half(p: usize) -> u32 {
+    return *(p as *u32)
+}
+
+/// A code address without the Thumb bit of 32-bit ARM.
+fn codeAddress(a: usize) -> usize {
+#if arch == "arm"
+    return a & ~(1 as usize)
+#else
+    return a
+#endif
+}
+
+/// The lines of the code at `pc`, from the blocks between `start` and `end`. False when no block knows the address or
+/// what it says does not hold together.
+fn linesAt(start: usize, end: usize, pc: usize, out: *Lines) -> bool {
+    out.count = 0
+    local word4: usize = sizeOf(usize)
+    local entry: usize = word4 + 8
+    local p: usize = start
+    while p < end && end - p >= 16 {
+        local size: usize = half(p) as usize
+        if size == 0 {
+            p += word4          // padding between two objects
+            continue
+        }
+        if size < 16 || size % word4 != 0 || size > end - p { return false }
+        local count: usize = half(p + 4) as usize
+        local texts: usize = half(p + 8) as usize
+        if count > (size - 16) / entry || texts >= size { return false }
+        for i in 0..count {
+            local at: usize = p + 16 + i * entry
+            local first: usize = codeAddress(word(at))
+            if pc >= first && pc - first < half(at + word4) as usize {
+                local block: Block = Block { start: p, end: p + size, texts: p + texts }
+                return describe(&block, half(at + word4 + 4) as usize, (pc - first) as u32, out)
+            }
+        }
+        p += size
+    }
+    return false
+}
+
+/// Adds the lines of the byte `offset` of the function whose numbers are at `numbers` of the block.
+fn describe(block: *Block, numbers: usize, offset: u32, out: *Lines) -> bool {
+    local r: Cursor = block.cursor(numbers)
+    local name: Text = block.text(&r)
+    local files: u32 = r.number()
+    local filesAt: usize = r.at
+    for i in 0..files {
+        r.number()
+        if r.bad { return false }
+    }
+    local calls: u32 = r.number()
+    local callsAt: usize = r.at
+    for i in 0..calls {
+        for field in 0..4 { r.number() }
+        if r.bad { return false }
+    }
+    local rows: u32 = r.number()
+    local at: u32 = 0
+    local file: u32 = 0
+    local scope: u32 = 0
+    local line: u32 = 0
+    for i in 0..rows {
+        local step: u32 = r.number()
+        if r.bad || step / 2 > offset - at { break }
+        at += step / 2
+        if step % 2 == 1 {
+            file = r.number()
+            scope = r.number()
+        }
+        local d: u32 = r.number()
+        line = d % 2 == 1 ? __builtin_wrappingSub(line, d / 2 + 1) : __builtin_wrappingAdd(line, d / 2)
+    }
+    if r.bad { return false }
+    // The inlined call the code is in, then the calls that one is in. A table that makes a circle stops at the limit.
+    while scope != 0 && out.count + 1 < MAX_INLINED {
+        if scope > calls { return false }
+        local c: Cursor = Cursor { at: callsAt, end: block.end, bad: false }
+        for i in 0..(scope - 1) * 4 { c.number() }
+        local parent: u32 = c.number()
+        local inlined: Text = block.text(&c)
+        local callFile: u32 = c.number()
+        local callLine: u32 = c.number()
+        if c.bad { return false }
+        out.items[out.count] = Line { name: inlined, file: block.file(filesAt, files, file), line: line }
+        out.count++
+        file = callFile
+        line = callLine
+        scope = parent
+    }
+    out.items[out.count] = Line { name: name, file: block.file(filesAt, files, file), line: line }
+    out.count++
+    return true
+}
+
+/// Whether the last bytes of `t` are `want`.
+fn endsWith(t: Text, want: str) -> bool {
+    if t.len < want.len { return false }
+    for i in 0..want.len {
+        if t.at[t.len - want.len + i] != want.ptr[i] { return false }
+    }
+    return true
+}
+
+/// Whether the line is in the panic machinery itself, which a listing does not start with.
+fn isMachinery(l: *Line) -> bool {
+    return endsWith(l.file, "runtime/panic.xl") || endsWith(l.file, "runtime/fatal.xl")
+        || endsWith(l.file, "runtime/trace.xl") || endsWith(l.file, "runtime/seh.xl")
+        || endsWith(l.file, "str/panic.xl")
+}
+
+fn put(text: Text) {
+    if text.len > 0 { sysWriteFile(2, text.at, text.len) }
+}
+
+fn say(s: str) {
+    sysWriteFile(2, s.ptr, s.len)
+}
+
+/// `  at NAME (FILE:LINE)`, the part in parentheses only when the line is known.
+fn printLine(l: *Line) {
+    say("  at ")
+    put(l.name)
+    if l.file.len > 0 && l.line > 0 {
+        local digits: [u8; 10] = [0; 10]
+        local first: usize = 10
+        local left: u32 = l.line
+        while left > 0 {
+            first--
+            digits[first] = (left % 10) as u8 + b'0'
+            left /= 10
+        }
+        say(" (")
+        put(l.file)
+        say(":")
+        sysWriteFile(2, &digits[first], 10 - first)
+        say(")")
+    }
+    say("\n")
+}
+
+global printing: u32 = 0
+
+/// Writes the frames of the stack to stderr, the innermost first: those of the frame record `frame` and above, or of
+/// the caller of this function when `frame` is 0. Nothing is written without a table (`--backtrace=off`), and only one
+/// listing in the life of the program, so that a fault of this code cannot bring it back.
+@noinline export fn printTrace(frame: usize) {
+    local fp: usize = frame
+    if fp == 0 {
+#if arch == "x86_64"
+        __builtin_asm("mov {0}, rbp", out(reg) fp)
+#elif arch == "aarch64"
+        __builtin_asm("mov {0}, x29", out(reg) fp)
+#elif arch == "x86"
+        __builtin_asm("mov {0}, ebp", out(reg) fp)
+#elif arch == "arm"
+        __builtin_asm("mov {0}, r11", out(reg) fp)
+#endif
+    }
+    local start: usize = __builtin_backtraceStart() as usize
+    local end: usize = __builtin_backtraceEnd() as usize
+    if start == 0 || end <= start { return }
+    if __builtin_atomicCas(&printing, 0, 1, MemoryOrder.acquire) != 0 { return }
+    walk(fp, start, end)
+}
+
+/// Follows the frame records from `fp` while their return addresses are code the table knows. A frame of other code,
+/// which may keep anything in the frame pointer register, ends the walk before that register is read.
+fn walk(fp: usize, start: usize, end: usize) {
+    local at: usize = fp
+    local written: usize = 0
+    while at != 0 && at % sizeOf(usize) == 0 && written < MAX_FRAMES {
+        local back: usize = word(at + sizeOf(usize))
+        if back == 0 { return }
+        local lines: Lines = noLines()
+        // The call is the instruction before the return address.
+        if !linesAt(start, end, codeAddress(back) - 1, &lines) { return }
+        for i in 0..lines.count {
+            if written == 0 && isMachinery(&lines.items[i]) { continue }
+            printLine(&lines.items[i])
+            written++
+        }
+        local up: usize = word(at)
+        if up <= at || up - at > MAX_FRAME_BYTES { return }
+        at = up
+    }
+}
+
+#if test
+from "../testing/assert" import assert
+from "../sys" import sysMap, sysUnmap
+
+define FAKE_CODE = 4096                 // the address of the one function of the test block
+define TEST_PAGES = 65536               // a multiple of every page size
+
+/// Writes a table byte by byte.
+struct TableWriter { at: usize }
+
+impl TableWriter {
+    fn byte(self: *TableWriter, b: u8) {
+        *(self.at as *u8) = b
+        self.at++
+    }
+
+    fn half(self: *TableWriter, v: u32) {
+        for i in 0..4 as u32 { self.byte((v >> (i * 8)) as u8) }
+    }
+
+    fn pointer(self: *TableWriter, v: usize) {
+        for i in 0..sizeOf(usize) { self.byte((v >> (i * 8)) as u8) }
+    }
+}
+
+/// A block of one function `f` of 100 bytes in `a.xl`, with `g` inlined at line 7: its code is at line 3 from the
+/// start, and from byte 10 on it is in `g` at line 5. Returns its size.
+fn writeBlock(to: usize) -> usize {
+    local header: usize = 16 + sizeOf(usize) + 8
+    local numbers: [u8; 20] = [
+        0,                      // name: the text at 0
+        1, 2,                   // one file: the text at 2
+        1, 0, 7, 0, 7,          // one inlined call: in no other, `g`, file 0, line 7
+        2,                      // two rows
+        1, 0, 0, 6,             // byte 0: file 0, no call, line +3
+        21, 0, 1, 4,            // 10 bytes on: file 0, call 1, line +2
+        0, 0, 0,
+    ]
+    local texts: [u8; 9] = [1, b'f', 4, b'a', b'.', b'x', b'l', 1, b'g']
+    local textsAt: usize = header + numbers.len
+    local size: usize = (textsAt + texts.len + 15) / 8 * 8
+    local w: TableWriter = TableWriter { at: to }
+    w.half(size as u32)
+    w.half(1)
+    w.half(textsAt as u32)
+    w.half(0)
+    w.pointer(FAKE_CODE)
+    w.half(100)
+    w.half(header as u32)
+    for b in numbers { w.byte(*b) }
+    for b in texts { w.byte(*b) }
+    while w.at < to + size { w.byte(0) }
+    return size
+}
+
+global testTable: [u64; 16]
+
+fn lineIs(l: *Line, name: str, line: u32) -> bool {
+    return l.name.len == name.len && endsWith(l.name, name) && endsWith(l.file, "a.xl") && l.line == line
+}
+
+@test fn anAddressIsNamedWithTheCallsInlinedThere() {
+    local start: usize = &testTable[0] as usize
+    local end: usize = start + writeBlock(start)
+    local lines: Lines = noLines()
+    assert!(linesAt(start, end, FAKE_CODE + 9, &lines))
+    assert!(lines.count == 1 && lineIs(&lines.items[0], "f", 3))
+    assert!(linesAt(start, end, FAKE_CODE + 10, &lines))
+    assert!(lines.count == 2 && lineIs(&lines.items[0], "g", 5) && lineIs(&lines.items[1], "f", 7))
+    assert!(!linesAt(start, end, FAKE_CODE - 1, &lines))
+    assert!(!linesAt(start, end, FAKE_CODE + 100, &lines))
+    assert!(!linesAt(start, start, FAKE_CODE, &lines))
+    assert!(!linesAt(0, 0, FAKE_CODE, &lines))
+    // Zero words between two objects are stepped over.
+    local padded: usize = start + 2 * sizeOf(usize)
+    local size: usize = writeBlock(padded)
+    for i in 0..2 * sizeOf(usize) { *((start + i) as *u8) = 0 }
+    assert!(linesAt(start, padded + size, FAKE_CODE, &lines))
+}
+
+/// Every text of a listing lies in the table.
+fn staysInside(lines: *Lines, start: usize, end: usize) -> bool {
+    if lines.count > MAX_INLINED { return false }
+    for i in 0..lines.count {
+        for t in [lines.items[i].name, lines.items[i].file] {
+            if t.len != 0 && (t.at as usize < start || t.at as usize + t.len > end) { return false }
+        }
+    }
+    return true
+}
+
+/// Looks up addresses of the block at `start` after changing each of its bytes to each value, and with every end
+/// before its own. Nothing outside `[start, end)` may be read.
+fn damage(start: usize, size: usize) {
+    local end: usize = start + size
+    local lines: Lines = noLines()
+    for i in 0..size {
+        local p: *u8 = (start + i) as *u8
+        local was: u8 = *p
+        for value in 0..256 as u32 {
+            *p = value as u8
+            for offset in [0, 10, 99] {
+                if linesAt(start, end, FAKE_CODE + *offset as usize, &lines) {
+                    assert!(staysInside(&lines, start, end))
+                }
+            }
+        }
+        *p = was
+    }
+    for cut in 0..size { linesAt(start, start + cut, FAKE_CODE, &lines) }
+}
+
+// The block ends where the mapping does, so a read past it faults. Windows frees only whole reservations.
+@test fn aDamagedTableIsReadInsideItsBoundsOnly() {
+#if os == "windows"
+    local start: usize = &testTable[0] as usize
+    damage(start, writeBlock(start))
+#else
+    local pages: usize = sysMap(2 * TEST_PAGES) as usize
+    sysUnmap((pages + TEST_PAGES) as *void, TEST_PAGES)
+    local size: usize = writeBlock(&testTable[0] as usize)
+    local start: usize = pages + TEST_PAGES - size
+    writeBlock(start)
+    damage(start, size)
+    sysUnmap(pages as *void, TEST_PAGES)
+#endif
+}
+#endif

@@ -95,6 +95,7 @@ struct PanicObject {
     table: *usize
     text: *u8
     owned: usize
+    frame: usize         // the frame record of the panic, for its stack when nothing catches it
 }
 
 // The names a C++ compiler gives `class xlang::panic` and `class std::exception`.
@@ -198,7 +199,13 @@ export fn unwindPanic(msg: *u8) {
     // Set at the first panic, so a program or a host without one keeps its own filter to itself.
     local before = SetUnhandledExceptionFilter(xlUnhandled as usize)
     if before != xlUnhandled as usize { nextFilter = before }
-    local object = PanicObject { table: &panicTable[1], text: msg, owned: 0 }
+    local frame: usize = 0
+#if arch == "x86_64"
+    __builtin_asm("mov {0}, rbp", out(reg) frame)
+#else
+    __builtin_asm("mov {0}, x29", out(reg) frame)
+#endif
+    local object = PanicObject { table: &panicTable[1], text: msg, owned: 0, frame: frame }
     local args: [usize; 4] = [MAGIC, &object as usize, &panicInfo as usize, image]
     RaiseException(CXX, NONCONTINUABLE, 4, &args as *void)
 }
@@ -210,7 +217,10 @@ export fn forgetTries(low: usize, high: usize) { }
 /// exception goes to the filter that was there before.
 export(c) fn xlUnhandled(pointers: **Record) -> i32 {
     local r = pointers[0]
-    if isCxx(r) && objectAs(r, PANIC_NAME) != 0 { fatalPanic(whatOf(r)) }
+    if isCxx(r) && objectAs(r, PANIC_NAME) != 0 {
+        // The stack has not been unwound yet, so the frames of the panic are still there to name.
+        fatalPanic(whatOf(r), (objectAs(r, PANIC_NAME) as *PanicObject).frame)
+    }
     if nextFilter == 0 { return 0 }            // EXCEPTION_CONTINUE_SEARCH
     local next = nextFilter as fn(c)(**Record) -> i32
     return next(pointers)
