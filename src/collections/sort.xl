@@ -2,6 +2,7 @@
 // same merge sort (`mergeSort` below), so a slice and a vector of the same elements sort alike.
 //
 //   mergeSort          stable merge sort, one buffer of n elements (on a slice: `sortSlice` in `slice`)
+//   sortOrdered        stable sort by `fn <` of elements that need no drop: `Vec.sort`
 //   sortUnstableSlice  introsort: quicksort with a heapsort fallback, no allocation
 //   partialSortSlice   the k smallest elements, in order, at the front
 //   selectNthSlice     the element of rank k at index k (quickselect with the same fallback)
@@ -23,6 +24,10 @@ from "vec" import Vec
 define SMALL_SORT = 16
 /// The run length the merge sort starts from; a slice no longer than this needs no buffer.
 define MERGE_RUN = 8
+/// An input that falls at most this often is merged as the runs it is made of.
+define FEW_RUNS = 16
+/// From this length on `sortOrdered` picks its pivot from nine elements.
+define NINTHER_MIN = 64
 
 /// The address of element `i` of the array at `p`.
 /// @safety `i` must be within the array `p` points to.
@@ -39,42 +44,71 @@ fn swapAt<T>(p: *T, i: usize, j: usize) {
     __builtin_write(at<T>(p, j), t)
 }
 
-/// Stable insertion sort of `p[lo..hi]`. The element being placed is held out of the array while the greater ones
-/// move up by one, which is one move per step instead of the three of a swap.
+/// Moves element `i` down to `j <= i`, the elements between them up by one: one move per step instead of the three
+/// of a swap.
+/// @safety `j <= i`, within the array.
+fn rotateDown<T>(p: *T, j: usize, i: usize) {
+    local held: T = __builtin_read(at<T>(p, i))
+    local k: usize = i
+    while k > j {
+        __builtin_write(at<T>(p, k), __builtin_read(at<T>(p, k - 1)))
+        k--
+    }
+    __builtin_write(at<T>(p, j), held)
+}
+
+/// Stable insertion sort of `p[lo..hi]`. The place of an element is found before anything moves, so a `cmp` that
+/// panics leaves every element in the array once.
 /// @safety `lo <= hi`, and `hi` must not exceed the array.
 fn insertionSort<T>(p: *T, lo: usize, hi: usize, cmp: fn(*T, *T) -> i32) {
     for i in lo + 1..hi {
-        if cmp(at<T>(p, i), at<T>(p, i - 1)) >= 0 { continue }
-        local held: T = __builtin_read(at<T>(p, i))
         local j: usize = i
-        while j > lo && cmp(&held, at<T>(p, j - 1)) < 0 {
-            __builtin_write(at<T>(p, j), __builtin_read(at<T>(p, j - 1)))
-            j--
-        }
-        __builtin_write(at<T>(p, j), held)
+        while j > lo && cmp(at<T>(p, i), at<T>(p, j - 1)) < 0 { j-- }
+        if j != i { rotateDown<T>(p, j, i) }
     }
 }
 
 /// Stable merge sort of the `n` elements at `p`: the one implementation behind `Vec.sort`, `Vec.sortBy` and
 /// `sortSlice`.
 /// @contract `cmp` must be a consistent total order; otherwise the order of the result is unspecified, but it is
-/// @contract still a permutation of the input.
+/// @contract still a permutation of the input. It is one too when `cmp` panics.
+/// @contract Panics, with the elements as they were, when there is no memory for the buffer.
 /// @safety `p` must point to `n` initialized elements.
 /// @cost `n log n` calls to `cmp` and one buffer of `n` elements; no buffer up to 8 elements, and no merge for two
 /// @cost runs that are already in order, so sorted input costs `n` comparisons per pass and is only copied.
 export fn mergeSort<T>(p: *T, n: usize, cmp: fn(*T, *T) -> i32) {
-    if n < 2 { return }
+    if n <= MERGE_RUN {
+        insertionSort<T>(p, 0, n, cmp)
+        return
+    }
+    local buf: *T = sortBuffer<T>(n)
+    defer free(buf as *void)
+    mergeThrough<T>(p, buf, n, cmp)
+}
+
+/// The buffer of a sort of `n` elements, asked for before the first element moves.
+fn sortBuffer<T>(n: usize) -> *T {
+    local buf: *T = allocate(n * sizeOf(T), alignOf(T)) as *T
+    if buf == nil { panic("sort: out of memory") }
+    return buf
+}
+
+/// The merge sort with its buffer given: insertion sorted runs of `MERGE_RUN` elements, then merge passes that
+/// alternate between the array and `buf`, so each element moves once per pass. The source of a pass always holds
+/// every element: that one is copied back at the end, also when `cmp` panics.
+/// @safety `p` and `buf` hold `n` slots each.
+fn mergeThrough<T>(p: *T, buf: *T, n: usize, cmp: fn(*T, *T) -> i32) {
     local run: usize = 0
     while run < n {
         local end: usize = n - run < MERGE_RUN ? n : run + MERGE_RUN
         insertionSort<T>(p, run, end, cmp)
         run = end
     }
-    if n <= MERGE_RUN { return }
-    // The passes alternate between the array and the buffer, so each element moves once per pass.
-    local buf: *T = allocate(n * sizeOf(T), alignOf(T)) as *T
     local src: *T = p
     local dst: *T = buf
+    defer {
+        if src as usize != p as usize { memcpy(p as *void, src as *void, n * sizeOf(T)) }
+    }
     local width: usize = MERGE_RUN
     while width < n {
         local lo: usize = 0
@@ -89,8 +123,180 @@ export fn mergeSort<T>(p: *T, n: usize, cmp: fn(*T, *T) -> i32) {
         dst = t
         width *= 2
     }
-    if src as usize != p as usize { memcpy(p as *void, src as *void, n * sizeOf(T)) }
-    free(buf as *void)
+}
+
+/// Stable sort of `n` elements that need no drop by their `fn <`, which is written in place so that a plain type
+/// compares without a call. `Vec.sort` uses it; `cmp` must be the three-way form of the same order.
+///
+/// Input that is one run costs one scan; a run of half the elements and then anything, a sort of the rest and one
+/// merge; a few ascending runs, a merge sort that only merges them. Anything else is a stable quicksort through a
+/// buffer: a partition reads the array and writes the buffer, so the array holds every element whenever `<` runs.
+/// Panics, with the elements as they were, when there is no memory for the buffer.
+/// @cost `n log n` comparisons on average and at worst, one buffer of `n` elements; none up to 16 elements and for
+/// @cost input that is one run.
+export fn sortOrdered<T>(p: *T, n: usize, cmp: fn(*T, *T) -> i32) {
+    if n <= SMALL_SORT {
+        insertionOrdered<T>(p, 0, n)
+        return
+    }
+    local falling: usize = fallingRun<T>(p, n)
+    local run: usize = leadingRun<T>(p, n, falling)
+    if run == n {
+        reverse<T>(p, falling)
+        return
+    }
+    local buf: *T = sortBuffer<T>(n)
+    defer free(buf as *void)
+    reverse<T>(p, falling)
+    if run >= n / 2 {
+        quickOrdered<T>(p, buf, run, n, depthLimit(n - run), cmp)
+        mergeRuns<T>(p, buf, 0, run, n, cmp)
+        memcpy(p as *void, buf as *void, n * sizeOf(T))
+    } else if fewRuns<T>(p, n) {
+        mergeThrough<T>(p, buf, n, cmp)
+    } else {
+        quickOrdered<T>(p, buf, 0, n, depthLimit(n), cmp)
+    }
+}
+
+/// The length of the strictly descending run at the start of `p[0..n]`, `n >= 2`; 1 when there is none.
+fn fallingRun<T>(p: *T, n: usize) -> usize {
+    local run: usize = 1
+    while run < n && *at<T>(p, run) < *at<T>(p, run - 1) { run++ }
+    return run
+}
+
+/// The length of the ascending run that the start of `p[0..n]` is once its `falling` first elements are reversed.
+/// Nothing moves, so a sort that gets no buffer leaves the array as it was.
+fn leadingRun<T>(p: *T, n: usize, falling: usize) -> usize {
+    // After the reversal the last element of the falling run is the first one, and the first one the last.
+    if falling == n || *at<T>(p, falling) < *at<T>(p, 0) { return falling }
+    local run: usize = falling + 1
+    while run < n && !(*at<T>(p, run) < *at<T>(p, run - 1)) { run++ }
+    return run
+}
+
+/// Reverses `p[0..n]`. A strictly descending run keeps the order of equal elements this way: it has none.
+fn reverse<T>(p: *T, n: usize) {
+    for i in 0..n / 2 { swapAt<T>(p, i, n - 1 - i) }
+}
+
+/// Whether `p[0..n]` falls at most `FEW_RUNS` times; a scan that stops at the next fall, so unordered input costs a
+/// few comparisons.
+fn fewRuns<T>(p: *T, n: usize) -> bool {
+    local falls: usize = 0
+    for i in 1..n {
+        if *at<T>(p, i) < *at<T>(p, i - 1) {
+            falls++
+            if falls > FEW_RUNS { return false }
+        }
+    }
+    return true
+}
+
+/// `insertionSort` with `<` in place.
+fn insertionOrdered<T>(p: *T, lo: usize, hi: usize) {
+    for i in lo + 1..hi {
+        local j: usize = i
+        while j > lo && *at<T>(p, i) < *at<T>(p, j - 1) { j-- }
+        if j != i { rotateDown<T>(p, j, i) }
+    }
+}
+
+/// Sorts `p[lo..hi]` stably; the smaller part recurses and the larger one loops. After `limit` partitions the range
+/// is merge sorted, which also ends the work for a `<` that is no order.
+/// @safety `buf` holds as many slots as `p`, at the same indices.
+fn quickOrdered<T>(p: *T, buf: *T, lo: usize, hi: usize, limit: u32, cmp: fn(*T, *T) -> i32) {
+    local a: usize = lo
+    local b: usize = hi
+    local depth: u32 = limit
+    while b - a > SMALL_SORT {
+        if depth == 0 {
+            // The buffer's slots at these indices are free here, so the fallback asks for no memory of its own.
+            mergeThrough<T>(at<T>(p, a), at<T>(buf, a), b - a, cmp)
+            return
+        }
+        depth--
+        local pivot: *T = choosePivot<T>(p, a, b)
+        local less: usize = splitBelow<T>(p, buf, a, b, pivot)
+        if less == 0 {
+            // The pivot is the least: the elements equal to it are done.
+            local equal: usize = splitUpTo<T>(p, buf, a, b, pivot)
+            gather<T>(p, buf, a, b, equal)
+            a += equal
+            continue
+        }
+        gather<T>(p, buf, a, b, less)
+        if less < b - a - less {
+            quickOrdered<T>(p, buf, a, a + less, depth, cmp)
+            a += less
+        } else {
+            quickOrdered<T>(p, buf, a + less, b, depth, cmp)
+            b = a + less
+        }
+    }
+    insertionOrdered<T>(p, a, b)
+}
+
+/// The median of the elements at the start, the middle and the end of `p[lo..hi]`, `hi - lo > 16`; on a long range
+/// each of them is itself the median of three spread over an eighth, so that a repeating pattern does not pick the
+/// least one.
+fn choosePivot<T>(p: *T, lo: usize, hi: usize) -> *T {
+    local n: usize = hi - lo
+    local mid: usize = lo + n / 2
+    if n < NINTHER_MIN {
+        return medianOfThree<T>(at<T>(p, lo), at<T>(p, mid), at<T>(p, hi - 1))
+    }
+    local eighth: usize = n / 8
+    local first: *T = medianOfThree<T>(at<T>(p, lo), at<T>(p, lo + eighth / 2), at<T>(p, lo + eighth))
+    local middle: *T = medianOfThree<T>(at<T>(p, mid - eighth / 2), at<T>(p, mid), at<T>(p, mid + eighth / 2))
+    local last: *T = medianOfThree<T>(at<T>(p, hi - 1 - eighth), at<T>(p, hi - 1 - eighth / 2), at<T>(p, hi - 1))
+    return medianOfThree<T>(first, middle, last)
+}
+
+fn medianOfThree<T>(x: *T, y: *T, z: *T) -> *T {
+    if *x < *y {
+        if *y < *z { return y }
+        return *x < *z ? z : x
+    }
+    if *x < *z { return x }
+    return *y < *z ? z : y
+}
+
+/// Writes the elements of `p[lo..hi]` below the pivot to the front of `buf[lo..hi]` in their order, and the others
+/// from its end backwards; returns the count of the first. The index is picked without a branch on the comparison.
+fn splitBelow<T>(p: *T, buf: *T, lo: usize, hi: usize, pivot: *T) -> usize {
+    local front: usize = lo
+    local back: usize = hi
+    for i in lo..hi {
+        local first: usize = (*at<T>(p, i) < *pivot) as usize
+        back -= 1 - first
+        __builtin_write(at<T>(buf, first == 1 ? front : back), __builtin_read(at<T>(p, i)))
+        front += first
+    }
+    return front - lo
+}
+
+/// `splitBelow` with the elements that are not above the pivot in front.
+fn splitUpTo<T>(p: *T, buf: *T, lo: usize, hi: usize, pivot: *T) -> usize {
+    local front: usize = lo
+    local back: usize = hi
+    for i in lo..hi {
+        local first: usize = !(*pivot < *at<T>(p, i)) as usize
+        back -= 1 - first
+        __builtin_write(at<T>(buf, first == 1 ? front : back), __builtin_read(at<T>(p, i)))
+        front += first
+    }
+    return front - lo
+}
+
+/// Copies a split of `buf[lo..hi]` back: the `front` elements as they are, the others from the end, which restores
+/// their order.
+fn gather<T>(p: *T, buf: *T, lo: usize, hi: usize, front: usize) {
+    memcpy(at<T>(p, lo) as *void, at<T>(buf, lo) as *void, front * sizeOf(T))
+    for i in 0..hi - lo - front {
+        __builtin_write(at<T>(p, lo + front + i), __builtin_read(at<T>(buf, hi - 1 - i)))
+    }
 }
 
 /// Merges the runs `[lo, mid)` and `[mid, hi)` of `src` into the same positions of `dst`; a tie takes the left
@@ -337,15 +543,37 @@ fn radixSort<T>(p: *T, n: usize, bytes: usize) {
 
 /// Merges two vectors, each sorted by `cmp`, into one sorted vector; a tie takes the element of `a` first.
 /// @contract an input that is not sorted gives a permutation in no particular order.
-/// @ownership both vectors are consumed and every element moves into the result.
+/// @ownership both vectors are consumed and every element moves into the result. When `cmp` panics each element is
+/// @ownership still dropped once.
 /// @cost at most `a.length() + b.length() - 1` calls to `cmp` and one allocation.
 export fn mergeSorted<T>(a: Vec<T>, b: Vec<T>, cmp: fn(*T, *T) -> i32) -> Vec<T> {
     local out: Vec<T> = Vec<T>()
     out.reserve(a.len + b.len)
+    moveMerged<T>(&out, &a, &b, cmp)
+    return out
+}
+
+/// Moves the elements of `a` and `b` to the end of `out` in the order of `cmp` and leaves both empty.
+/// @safety `out` has room for all of them, so that no push allocates.
+fn moveMerged<T>(out: *Vec<T>, a: *Vec<T>, b: *Vec<T>, cmp: fn(*T, *T) -> i32) {
     local i: usize = 0
     local j: usize = 0
-    while i < a.len || j < b.len {
-        if j == b.len || (i < a.len && cmp(a.slot(i), b.slot(j)) <= 0) {
+    // What is left moves over at the end of the merge, and also when `cmp` panics: then every element is in `out`
+    // alone, and the inputs only free their storage.
+    defer {
+        while i < a.len {
+            out.push(__builtin_read(a.slot(i)))
+            i++
+        }
+        while j < b.len {
+            out.push(__builtin_read(b.slot(j)))
+            j++
+        }
+        a.len = 0
+        b.len = 0
+    }
+    while i < a.len && j < b.len {
+        if cmp(a.slot(i), b.slot(j)) <= 0 {
             out.push(__builtin_read(a.slot(i)))
             i++
         } else {
@@ -353,8 +581,256 @@ export fn mergeSorted<T>(a: Vec<T>, b: Vec<T>, cmp: fn(*T, *T) -> i32) -> Vec<T>
             j++
         }
     }
-    // The elements now belong to `out`; the inputs only free their storage.
-    a.len = 0
-    b.len = 0
-    return out
 }
+
+#if test
+from "../testing/assert" import assert
+
+/// The number of `<` or `cmp` calls left before one panics; negative: none does. With `scrambled` the answers follow
+/// a counter and no order.
+global callsLeft: i64 = -1
+global scrambled: bool = false
+global calls: u64 = 0
+
+/// Ordered by `key` alone, so `seq` tells whether equal elements kept their order.
+struct Keyed { key: u32, seq: u32 }
+
+fn answer(a: u32, b: u32) -> bool {
+    if callsLeft == 0 {
+        callsLeft = -1
+        panic("comparison")
+    }
+    if callsLeft > 0 { callsLeft-- }
+    calls++
+    if scrambled { return __builtin_wrappingMul(calls, 0x9e3779b97f4a7c15) >> 63 == 0 }
+    return a < b
+}
+
+fn <(a: *Keyed, b: *Keyed) -> bool { return answer(a.key, b.key) }
+
+fn cmpKeyed(a: *Keyed, b: *Keyed) -> i32 {
+    if *a < *b { return -1 }
+    return *b < *a ? 1 : 0
+}
+
+/// `n` keys in one of the shapes that take the different ways through the sorts.
+fn keyed(shape: u32, n: usize) -> Vec<Keyed> {
+    local v = Vec<Keyed>()
+    local state: u64 = 88172645463325252
+    for i in 0..n {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        local r: u32 = (state % 100000) as u32
+        local key: u32 = r
+        switch shape {
+            case 1 { key = i as u32 }                              // ascending
+            case 2 { key = (n - i) as u32 }                        // strictly descending
+            case 3 { key = ((n - i) / 3) as u32 }                  // descending with equal keys
+            case 4 { key = r % 4 }                                 // few keys
+            case 5 { key = 7 }                                     // one key
+            case 6 { key = i < n / 2 + 1 ? i as u32 : r }          // a long run, then anything
+            case 7 { key = i < n / 2 + 1 ? (n - i) as u32 : r }    // a long falling run, then anything
+            case 8 { key = (i < n / 2 ? i : n - i) as u32 }        // organ pipe
+            case 9 { key = (i % (n / 4 + 1)) as u32 }              // a few ascending runs
+            default { }
+        }
+        v.push(Keyed { key: key, seq: i as u32 })
+    }
+    return v
+}
+
+/// Every element of `keyed` once.
+fn isPermutation(v: *Vec<Keyed>) -> bool {
+    local seen = Vec<bool>()
+    for i in 0..v.length() { seen.push(false) }
+    for x in v {
+        if x.seq as usize >= v.length() || *seen.get(x.seq as usize) { return false }
+        seen.set(x.seq as usize, true)
+    }
+    return true
+}
+
+fn isStablySorted(v: *Vec<Keyed>) -> bool {
+    for i in 1..v.length() {
+        local a: *Keyed = v.get(i - 1)
+        local b: *Keyed = v.get(i)
+        if b.key < a.key || (a.key == b.key && b.seq < a.seq) { return false }
+    }
+    return true
+}
+
+global sizes: [usize; 10] = [0, 1, 2, 9, 16, 17, 18, 100, 1000, 20000]
+
+@test fn bothStableSortsOrderEveryShapeAndKeepEqualElements() {
+    for n in sizes {
+        for shape in 0..10 as u32 {
+            local byOperator = keyed(shape, *n)
+            byOperator.sort()
+            assert!(isStablySorted(&byOperator) && isPermutation(&byOperator))
+            local byCmp = keyed(shape, *n)
+            byCmp.sortBy(cmpKeyed)
+            assert!(isStablySorted(&byCmp) && isPermutation(&byCmp))
+        }
+    }
+}
+
+@test fn theMergeAfterTooManyPartitionsIsStableToo() {
+    for limit in 0..3 as u32 {
+        local v = keyed(0, 1000)
+        local buf = keyed(0, 1000)
+        quickOrdered<Keyed>(v.data, buf.data, 0, 1000, limit, cmpKeyed)
+        assert!(isStablySorted(&v) && isPermutation(&v))
+    }
+}
+
+@test fn anOrderThatIsNoneStillLeavesEveryElement() {
+    for n in sizes {
+        for shape in 0..10 as u32 {
+            local byOperator = keyed(shape, *n)
+            local byCmp = keyed(shape, *n)
+            scrambled = true
+            byOperator.sort()
+            byCmp.sortBy(cmpKeyed)
+            scrambled = false
+            assert!(isPermutation(&byOperator) && isPermutation(&byCmp))
+        }
+    }
+}
+
+/// Sorts with a comparison that panics at call `at`, then at every `step` further; false once none is reached.
+fn panicsKeepEveryElement(shape: u32, n: usize, byOperator: bool, at: i64) -> bool {
+    local v = keyed(shape, n)
+    local caught = false
+    callsLeft = at
+    try {
+        if byOperator { v.sort() } else { v.sortBy(cmpKeyed) }
+    } catch e { caught = true }
+    callsLeft = -1
+    assert!(isPermutation(&v))
+    return caught
+}
+
+@test fn aComparisonThatPanicsLosesNoElement() {
+    for shape in 0..10 as u32 {
+        for byOperator in [true, false] {
+            local at: i64 = 0
+            while panicsKeepEveryElement(shape, 300, *byOperator, at) { at += at < 40 ? 1 : 37 }
+            assert!(at > 0)
+        }
+    }
+}
+
+global droppedOwned: u64 = 0
+
+class Owned {
+    id: u32
+    fn init(self, id: u32) { self.id = id }
+    fn drop(self) {
+        if self.id != 0 { droppedOwned++ }
+    }
+}
+
+fn cmpOwned(a: *Owned, b: *Owned) -> i32 {
+    if answer(a.id % 50, b.id % 50) { return -1 }
+    return answer(b.id % 50, a.id % 50) ? 1 : 0
+}
+
+@test fn aComparisonThatPanicsDropsNoElementTwice() {
+    local at: i64 = 0
+    local caught = true
+    while caught {
+        droppedOwned = 0
+        {
+            local v = Vec<Owned>()
+            for i in 1..101 as u32 { v.push(Owned(i * 37 % 101)) }
+            caught = false
+            callsLeft = at
+            try { v.sortBy(cmpOwned) } catch e { caught = true }
+            callsLeft = -1
+            local sum: u64 = 0
+            for x in v { sum += x.id as u64 }
+            assert!(v.length() == 100 && sum == 5050 && droppedOwned == 0)
+        }
+        assert!(droppedOwned == 100)
+        at += 1
+    }
+}
+
+@test fn aMergeOfTwoVectorsThatPanicsDropsEveryElementOnce() {
+    local at: i64 = 0
+    local caught = true
+    while caught {
+        droppedOwned = 0
+        caught = false
+        {
+            local a = Vec<Owned>()
+            local b = Vec<Owned>()
+            // Ids in ascending order of `id % 50`, interleaved, so that the merge takes from both until late.
+            for i in 0..20 as u32 { a.push(Owned(50 + i * 2)) }
+            for i in 0..30 as u32 { b.push(Owned(100 + i)) }
+            callsLeft = at
+            try {
+                local all: Vec<Owned> = mergeSorted<Owned>(a, b, cmpOwned)
+                assert!(all.length() == 50)
+            } catch e { caught = true }
+            callsLeft = -1
+        }
+        assert!(droppedOwned == 50)
+        at += 1
+    }
+    assert!(at > 20)
+}
+
+#if featureDefaultAllocator
+from "../mem/mem" import Allocator, currentAllocator
+
+class NoSortMemory { }
+
+global noSortMemory: NoSortMemory
+
+impl Allocator for NoSortMemory {
+    fn alloc(self, size: usize, align: usize) -> *void { return nil }
+    fn free(self, p: *void) { }
+}
+
+/// Sorts while no allocation succeeds; false when the sort panicked. Then every element is where it was.
+fn sortsWithoutMemory(shape: u32, n: usize, byOperator: bool) -> bool {
+    local v = keyed(shape, n)
+    local before = keyed(shape, n)
+    local own: Allocator = currentAllocator
+    currentAllocator = noSortMemory
+    local sorted = true
+    try {
+        if byOperator { v.sort() } else { v.sortBy(cmpKeyed) }
+    } catch e { sorted = false }
+    currentAllocator = own
+    if sorted {
+        assert!(isStablySorted(&v))
+    } else {
+        for i in 0..n { assert!(v.get(i).seq == before.get(i).seq) }
+    }
+    return sorted
+}
+
+@test fn aSortWithoutMemoryForItsBufferPanicsAndKeepsTheArray() {
+    for shape in 0..10 as u32 {
+        for byOperator in [true, false] {
+            local sorted: bool = sortsWithoutMemory(shape, 1000, *byOperator)
+            // One run by `<`, rising or strictly falling, needs no buffer.
+            assert!(sorted == (*byOperator && (shape == 1 || shape == 2 || shape == 5)))
+        }
+    }
+}
+
+@test fn theMergeFallbackOfSortOrderedAsksForNoMemory() {
+    local v = keyed(0, 1000)
+    local buf = keyed(0, 1000)
+    local own: Allocator = currentAllocator
+    currentAllocator = noSortMemory
+    quickOrdered<Keyed>(v.data, buf.data, 0, 1000, 1, cmpKeyed)
+    currentAllocator = own
+    assert!(isStablySorted(&v) && isPermutation(&v))
+}
+#endif
+#endif
