@@ -49,6 +49,7 @@ tests=(
   "panics|134|before|0|1"
   "panichook|134|outer|0|1"
   "vecpanic|134|before|0|1"
+  "trace|134|at middle (|0|1"
   "threads|0|40000|1|1"
   "threadlocal|0|threadlocal ok|1|1"
   "ipv6|0|ipv6 |1|1"
@@ -268,7 +269,14 @@ diags=(
   "diag_shared_args|--emit=shared|E0755"
   "diag_slice_readonly||E0716"
   "diag_iface_stack||E0760"
+  "diag_derive_pointer||a raw pointer that a copy would share"
+  "diag_derive_class_clone||is a class, and its declaration does not tell"
+  "diag_derive_class_default||write \`defaultValue\` by hand"
+  "diag_derive_fn||which has no default"
+  "diag_derive_noclone||self.names.clone()"
+  "diag_derive_nodefault||Color.defaultValue()"
   "entry_order||ok"
+  "trace|--backtrace=off|ok"
   "shared_hook|--emit=static|ok"
 )
 for d in "${diags[@]}"; do

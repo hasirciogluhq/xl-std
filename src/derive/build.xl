@@ -1,0 +1,446 @@
+// std/derive/build: the attribute functions that make a new value of a type: `clone` from a value, `defaultValue`
+// from nothing. Both first fill one local per field and then put the locals together, so a `clone` that panics
+// half way leaves every value with one owner.
+//
+// Only a struct is derived, and it is built with a literal. Both refuse a class: the description of a class does not
+// name its base class, so the fields of a base would be left zero without a word. A class writes its own `clone`
+// and `defaultValue`.
+from "../collections/vec" import Vec
+from "../meta/decl" import Decl, parseDecl
+from "../meta/source" import Source
+from "../str/string" import String
+from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, kindOf, isGeneric, implHead
+
+/// The byte position of each `separator` of `ty` that is outside every bracket.
+fn topLevel(ty: *String, separator: u8) -> Vec<usize> {
+    local out = Vec<usize>()
+    local depth: i32 = 0
+    for i in 0..ty.length() {
+        local c = ty.at(i)
+        // The `>` of `->` closes nothing.
+        local arrow = c == b'>' && i > 0 && ty.at(i - 1) == b'-'
+        if c == b'(' || c == b'[' || c == b'<' {
+            depth++
+        } else if c == b')' || c == b']' || (c == b'>' && !arrow) {
+            depth--
+        } else if c == separator && depth == 0 {
+            out.push(i)
+        }
+    }
+    return out
+}
+
+/// `ty` without its first and last byte and the space around what is left.
+fn inner(ty: *String) -> String {
+    local body = ty.slice(1, ty.length() - 2)
+    return trimmed(&body)
+}
+
+fn trimmed(s: *String) -> String {
+    local first: usize = 0
+    local end = s.length()
+    while first < end && s.at(first) == b' ' { first++ }
+    while end > first && s.at(end - 1) == b' ' { end-- }
+    return s.slice(first, end - first)
+}
+
+/// The element types of a tuple `(A, B)`.
+fn tupleElements(ty: *String) -> Vec<String> {
+    local body = inner(ty)
+    local out = Vec<String>()
+    local first: usize = 0
+    for at in topLevel(&body, b',') {
+        local part = body.slice(first, *at - first)
+        out.push(trimmed(&part))
+        first = *at + 1
+    }
+    local rest = body.slice(first, body.length() - first)
+    out.push(trimmed(&rest))
+    return out
+}
+
+/// Appends the decimal digits of `i`.
+fn appendIndex(out: *String, i: usize) {
+    if i >= 10 { appendIndex(out, i / 10) }
+    out.push(b'0' + (i % 10) as u8)
+}
+
+/// True for an array `[T; N]`; a slice `[]T` is not one.
+fn isArray(ty: *String) -> bool {
+    return ty.startsWith("[") && !ty.startsWith("[]")
+}
+
+/// The element type and the length of an array `[T; N]`.
+fn arrayParts(ty: *String) -> (String, String) {
+    local body = inner(ty)
+    local at = *topLevel(&body, b';').last()
+    local element = body.slice(0, at)
+    local length = body.slice(at + 1, body.length() - at - 1)
+    return (trimmed(&element), trimmed(&length))
+}
+
+/// True when a value of `ty` holds a raw pointer in place: the type itself, or an element of a tuple or array.
+fn holdsPointer(ty: *String) -> bool {
+    if kindOf(ty) == POINTER { return true }
+    if isArray(ty) { return holdsPointer(&arrayParts(ty).0) }
+    if ty.startsWith("(") {
+        for element in tupleElements(ty) {
+            if holdsPointer(element) { return true }
+        }
+    }
+    return false
+}
+
+/// True when a default of `ty` would need a function: nothing stands for one.
+fn holdsFunction(ty: *String) -> bool {
+    if ty.startsWith("fn(") { return true }
+    if isArray(ty) { return holdsFunction(&arrayParts(ty).0) }
+    if ty.startsWith("(") {
+        for element in tupleElements(ty) {
+            if holdsFunction(element) { return true }
+        }
+    }
+    return false
+}
+
+/// True when `ty` uses `defaultInto`: a type parameter, alone or inside a tuple or array.
+fn needsHelper(d: *Decl, ty: *String) -> bool {
+    if isGeneric(d, ty) { return true }
+    if isArray(ty) { return needsHelper(d, &arrayParts(ty).0) }
+    if ty.startsWith("(") {
+        for element in tupleElements(ty) {
+            if needsHelper(d, element) { return true }
+        }
+    }
+    return false
+}
+
+/// True when `ty` is a std type whose constructor without arguments is its default.
+fn isStdContainer(ty: *String) -> bool {
+    return ty.startsWith("Vec<") || ty.startsWith("HashMap<") || ty.startsWith("HashSet<") || ty.startsWith("Deque<")
+}
+
+/// The text that stops the compilation: `derive(NAME): field `f` of `T` has type `X`, WHY`.
+fn refuseField(src: *Source, derive: str, d: *Decl, field: *String, ty: *String, why: str) {
+    local text = String("derive(")
+    text.append(derive)
+    text.append("): field `")
+    text.append(field)
+    text.append("` of `")
+    text.append(&d.name)
+    text.append("` has type `")
+    text.append(ty)
+    text.append("`, ")
+    text.append(why)
+    refuse(src, &text)
+}
+
+fn refuse(src: *Source, text: *String) {
+    src.put("#error ")
+    src.quoted(text)
+    src.put("\n")
+}
+
+/// The refusal of a class by the attribute function `derive`.
+fn refuseClass(src: *Source, derive: str, d: *Decl) {
+    local text = String("derive(")
+    text.append(derive)
+    text.append("): `")
+    text.append(&d.name)
+    text.append("` is a class, and its declaration does not tell whether it has a base class, whose fields would be ")
+    text.append("left out; write `")
+    text.append(derive)
+    text.append("` by hand")
+    refuse(src, &text)
+}
+
+/// `local NAME: TY` and the end of the line, `= VALUE` when `value` is not empty.
+fn writeLocal(src: *Source, name: *String, ty: *String, value: str) {
+    src.indent()
+    src.put("local ")
+    src.putString(name)
+    src.put(": ")
+    src.putString(ty)
+    if value.len > 0 {
+        src.put(" = ")
+        src.put(value)
+    }
+    src.put("\n")
+}
+
+/// The statements that declare the local `name` of type `ty` with its default. `helper` is the name `defaultInto`
+/// was imported under. A type that is none of the forms below gives its own `TY.defaultValue()`.
+fn writeDefault(src: *Source, d: *Decl, ty: *String, name: *String, helper: *String) {
+    local kind = kindOf(ty)
+    if isGeneric(d, ty) {
+        writeLocal(src, name, ty, "")
+        src.indent()
+        src.putString(helper)
+        src.put("(&")
+        src.putString(name)
+        src.put(")\n")
+    } else if kind == SIGNED || kind == UNSIGNED {
+        writeLocal(src, name, ty, "0")
+    } else if kind == FLOAT {
+        writeLocal(src, name, ty, "0.0")
+    } else if kind == BOOL {
+        writeLocal(src, name, ty, "false")
+    } else if kind == TEXT {
+        writeLocal(src, name, ty, "\"\"")
+    } else if kind == POINTER {
+        writeLocal(src, name, ty, "nil")
+    } else if ty.startsWith("[]") {
+        // Zero bytes are the empty slice.
+        writeLocal(src, name, ty, "")
+    } else if isArray(ty) {
+        writeArrayDefault(src, d, ty, name, helper)
+    } else if ty.startsWith("(") {
+        writeTupleDefault(src, d, ty, name, helper)
+    } else if ty.startsWith("Option<") {
+        writeLocal(src, name, ty, "Option.None")
+    } else {
+        local value = ty.clone()
+        value.append(kind == STRING || isStdContainer(ty) ? "()" : ".defaultValue()")
+        writeLocal(src, name, ty, value.asStr())
+    }
+}
+
+/// An array is filled element by element, so an element that owns memory is made once per slot.
+fn writeArrayDefault(src: *Source, d: *Decl, ty: *String, name: *String, helper: *String) {
+    local parts = arrayParts(ty)
+    local index = name.clone()
+    index.append("_i")
+    local element = name.clone()
+    element.append("_e")
+    writeLocal(src, name, ty, "")
+    src.indent()
+    src.put("for ")
+    src.putString(&index)
+    src.put(" in 0..")
+    src.putString(&parts.1)
+    src.put(" {\n")
+    src.depth++
+    writeDefault(src, d, &parts.0, &element, helper)
+    src.indent()
+    src.putString(name)
+    src.put("[")
+    src.putString(&index)
+    src.put("] = ")
+    src.putString(&element)
+    src.put("\n")
+    src.close()
+}
+
+fn writeTupleDefault(src: *Source, d: *Decl, ty: *String, name: *String, helper: *String) {
+    local values = String("(")
+    for element, i in tupleElements(ty) {
+        local part = name.clone()
+        part.append("_")
+        appendIndex(&part, i)
+        writeDefault(src, d, element, &part, helper)
+        if i > 0 { values.append(", ") }
+        values.append(&part)
+    }
+    values.append(")")
+    writeLocal(src, name, ty, values.asStr())
+}
+
+/// The statements that declare the local `name` as a copy of the place `from` of type `ty`: the value itself when
+/// its type owns nothing, else a tuple or array element by element and any other type with its own `clone`. Only
+/// the branch that fits the type is compiled.
+fn writeCopy(src: *Source, ty: *String, place: *String, name: *String) {
+    writeLocal(src, name, ty, "")
+    src.indent()
+    src.put("if __builtin_needsDrop<")
+    src.putString(ty)
+    src.put(">() {\n")
+    src.depth++
+    if isArray(ty) {
+        writeArrayCopy(src, ty, place, name)
+    } else if ty.startsWith("(") {
+        writeTupleCopy(src, ty, place, name)
+    } else {
+        local value = place.clone()
+        value.append(".clone()")
+        writeMove(src, name, &value)
+    }
+    src.depth--
+    src.line("} else {")
+    src.depth++
+    src.indent()
+    src.putString(name)
+    src.put(" = ")
+    src.putString(place)
+    src.put("\n")
+    src.close()
+}
+
+/// `__builtin_write(&NAME, VALUE)`: stores into the local without dropping what it holds, which is nothing yet.
+fn writeMove(src: *Source, name: *String, value: *String) {
+    src.indent()
+    src.put("__builtin_write(&")
+    src.putString(name)
+    src.put(", ")
+    src.putString(value)
+    src.put(")\n")
+}
+
+fn writeArrayCopy(src: *Source, ty: *String, place: *String, name: *String) {
+    local parts = arrayParts(ty)
+    local index = name.clone()
+    index.append("_i")
+    local element = name.clone()
+    element.append("_e")
+    src.indent()
+    src.put("for ")
+    src.putString(&index)
+    src.put(" in 0..")
+    src.putString(&parts.1)
+    src.put(" {\n")
+    src.depth++
+    local at = place.clone()
+    at.append("[")
+    at.append(&index)
+    at.append("]")
+    writeCopy(src, &parts.0, &at, &element)
+    src.indent()
+    src.putString(name)
+    src.put("[")
+    src.putString(&index)
+    src.put("] = ")
+    src.putString(&element)
+    src.put("\n")
+    src.close()
+}
+
+fn writeTupleCopy(src: *Source, ty: *String, place: *String, name: *String) {
+    local values = String("(")
+    for element, i in tupleElements(ty) {
+        local part = name.clone()
+        part.append("_")
+        appendIndex(&part, i)
+        local at = place.clone()
+        at.append(".")
+        appendIndex(&at, i)
+        writeCopy(src, element, &at, &part)
+        if i > 0 { values.append(", ") }
+        values.append(&part)
+    }
+    values.append(")")
+    writeMove(src, name, &values)
+}
+
+/// The statement that returns a value of the type made of the locals `derive_FIELD`.
+fn writeResult(src: *Source, d: *Decl) {
+    src.indent()
+    src.put("return ")
+    src.putString(&d.typeName())
+    src.put(" {")
+    for f, i in d.fields {
+        src.put(i > 0 ? ", " : " ")
+        src.putString(&f.name)
+        src.put(": derive_")
+        src.putString(&f.name)
+    }
+    src.put(" }\n")
+}
+
+/// The import of `defaultInto` under a name made from the type's, when a field of `d` needs it; returns the name.
+fn writeHelperImport(src: *Source, d: *Decl, derive: str, onlySkipped: bool) -> String {
+    local helper = String("derive")
+    helper.append(derive)
+    helper.append(&d.name)
+    for f in d.fields {
+        if onlySkipped && !f.has("skip") { continue }
+        if !needsHelper(d, &f.ty) { continue }
+        src.put("from \"std/derive\" import defaultInto as ")
+        src.putString(&helper)
+        src.put("\n")
+        break
+    }
+    return helper
+}
+
+/// `@clone`: `fn clone(self) -> T`, a deep copy. A field whose type owns memory is copied with its own `clone`, any
+/// other value as it is (a `str`, a slice and a `fn` stay views of the same thing). A field marked `@skip` gets its
+/// default. Refused: a class (see above) and a raw pointer field, which a copy would share. A field whose type owns
+/// memory and has no `clone` is the compiler's error.
+@attribute export fn clone(decl: str) -> str {
+    local d = parseDecl(decl)
+    local src = Source()
+    if d.kind.asStr() == "class" { refuseClass(&src, "clone", &d) }
+    if d.kind.asStr() != "struct" { return src.finish() }
+    for f in d.fields {
+        if f.has("skip") {
+            if holdsFunction(&f.ty) {
+                refuseField(&src, "clone", &d, &f.name, &f.ty, "which has no default for its `@skip`")
+                return src.finish()
+            }
+        } else if holdsPointer(&f.ty) {
+            refuseField(&src, "clone", &d, &f.name, &f.ty,
+                "a raw pointer that a copy would share; mark it `@skip` or write `clone` by hand")
+            return src.finish()
+        }
+    }
+    local helper = writeHelperImport(&src, &d, "Clone", true)
+    implHead(&src, &d, "")
+    // Some locals are declared without a value and filled through a pointer or element by element.
+    src.line("@allow(W0772)")
+    src.indent()
+    src.put("fn clone(self: *")
+    src.putString(&d.typeName())
+    src.put(") -> ")
+    src.putString(&d.typeName())
+    src.put(" {\n")
+    src.depth++
+    for f in d.fields {
+        local name = String("derive_")
+        name.append(&f.name)
+        if f.has("skip") {
+            writeDefault(&src, &d, &f.ty, &name, &helper)
+        } else {
+            local place = String("self.")
+            place.append(&f.name)
+            writeCopy(&src, &f.ty, &place, &name)
+        }
+    }
+    writeResult(&src, &d)
+    src.close()
+    src.close()
+    return src.finish()
+}
+
+/// `@defaultValue`: `static fn defaultValue() -> T`, each field at its default: zero, `false`, `""`, `nil`, an empty
+/// `String`, `Vec`, `HashMap`, `HashSet` or `Deque`, `None`, a tuple or array of defaults, and for any other type its
+/// own `defaultValue()`, which `@defaultValue` or an `impl` gives it. Refused: a class (see above) and a `fn`
+/// field. A type without `defaultValue` is the compiler's error. (`default` is a keyword of the language, so it
+/// cannot name a function.)
+@attribute export fn defaultValue(decl: str) -> str {
+    local d = parseDecl(decl)
+    local src = Source()
+    if d.kind.asStr() == "class" { refuseClass(&src, "defaultValue", &d) }
+    if d.kind.asStr() != "struct" { return src.finish() }
+    for f in d.fields {
+        if holdsFunction(&f.ty) {
+            refuseField(&src, "defaultValue", &d, &f.name, &f.ty, "which has no default")
+            return src.finish()
+        }
+    }
+    local helper = writeHelperImport(&src, &d, "Default", false)
+    implHead(&src, &d, "")
+    src.line("@allow(W0772)")
+    src.indent()
+    src.put("static fn defaultValue() -> ")
+    src.putString(&d.typeName())
+    src.put(" {\n")
+    src.depth++
+    for f in d.fields {
+        local name = String("derive_")
+        name.append(&f.name)
+        writeDefault(&src, &d, &f.ty, &name, &helper)
+    }
+    writeResult(&src, &d)
+    src.close()
+    src.close()
+    return src.finish()
+}

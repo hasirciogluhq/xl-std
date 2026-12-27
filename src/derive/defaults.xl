@@ -1,0 +1,39 @@
+// std/derive/defaults: the default of a field whose type is a type parameter. `@defaultValue` writes a call of
+// `defaultInto` for it, and the overload of the instance's type is chosen when the instance is compiled. Every other
+// field gets its default written out by the attribute function.
+//
+// Every overload writes `out`: xlc 1.0.0-rc.25 does not zero a scalar local without a value on x86-64.
+from "../collections/deque" import Deque
+from "../collections/hashmap" import HashMap
+from "../collections/hashset" import HashSet
+from "../collections/option" import Option
+from "../collections/vec" import Vec
+from "../str/string" import String
+
+export fn defaultInto(out: *i8) { *out = 0 }
+export fn defaultInto(out: *i16) { *out = 0 }
+export fn defaultInto(out: *i32) { *out = 0 }
+export fn defaultInto(out: *i64) { *out = 0 }
+export fn defaultInto(out: *isize) { *out = 0 }
+export fn defaultInto(out: *u8) { *out = 0 }
+export fn defaultInto(out: *u16) { *out = 0 }
+export fn defaultInto(out: *u32) { *out = 0 }
+export fn defaultInto(out: *u64) { *out = 0 }
+export fn defaultInto(out: *usize) { *out = 0 }
+export fn defaultInto(out: *f32) { *out = 0.0 }
+export fn defaultInto(out: *f64) { *out = 0.0 }
+export fn defaultInto(out: *bool) { *out = false }
+export fn defaultInto(out: *str) { *out = "" }
+// This overload is the first generic one and its parameters are `T, V`: xlc 1.0.0-rc.25 looks the type names in the
+// body of every overload up in the list of the first one.
+export fn defaultInto<T, V>(out: *HashMap<T, V>) { *out = HashMap<T, V>() }
+/// A pointer is `nil`.
+export fn defaultInto<T>(out: **T) { *out = nil }
+export fn defaultInto(out: *String) { *out = String() }
+export fn defaultInto<T>(out: *Vec<T>) { *out = Vec<T>() }
+export fn defaultInto<T>(out: *Deque<T>) { *out = Deque<T>() }
+export fn defaultInto<T>(out: *HashSet<T>) { *out = HashSet<T>() }
+export fn defaultInto<T>(out: *Option<T>) { *out = Option.None }
+
+/// Any other type gives its own default, `T.defaultValue()`; a type without one is a compile error.
+export fn defaultInto<T>(out: *T) { *out = T.defaultValue() }

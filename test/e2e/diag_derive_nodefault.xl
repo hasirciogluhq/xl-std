@@ -1,0 +1,14 @@
+// @defaultValue of a field whose type has no `defaultValue`: the compiler names the field and its type.
+from "std/derive" import defaultValue
+
+enum Color {
+    Red
+    Green
+}
+
+@defaultValue
+struct Paint {
+    color: Color
+}
+
+@entry fn main() -> i32 { return 0 }
