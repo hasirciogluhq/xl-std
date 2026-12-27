@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.2.0](https://github.com/hasirciogluhq/xl-std/compare/v2.1.0...v2.2.0) (2026-12-27)
+
+
+### Features
+
+* **derive:** add clone and defaultValue for structs ([ec1a121](https://github.com/hasirciogluhq/xl-std/commit/ec1a1212136d82665415af202dfca53d6a8a1116))
+* **runtime:** a panic prints its stack with names, files and lines ([958b110](https://github.com/hasirciogluhq/xl-std/commit/958b110dbb931c357b5285aa38bb08ee1527b43c))
+
+
+### Bug Fixes
+
+* **collections:** a comparison that panics loses no element and drops none twice ([7f30910](https://github.com/hasirciogluhq/xl-std/commit/7f309104514a6f66d03166e72219960d3b83e1d8))
+* **runtime:** C++ copies no more than a std::exception of a panic ([6fd4413](https://github.com/hasirciogluhq/xl-std/commit/6fd441307e62095b22853b5a7c1258a3ccecc798))
+
+
+### Performance
+
+* **collections:** HashMap is one table with a control byte per slot ([1270e65](https://github.com/hasirciogluhq/xl-std/commit/1270e6548eb2723e4ed209a68688c081286d656f))
+* **collections:** Vec grows through reallocate, sorts plain elements in place and shortens at once ([6f520af](https://github.com/hasirciogluhq/xl-std/commit/6f520af14dac52517d8adc377e31af3b97056c57))
+* **mem:** the heap keeps freed large blocks and grows them without a copy ([e9be35f](https://github.com/hasirciogluhq/xl-std/commit/e9be35fcfc0782712f7e75d596700cc01521f1d0))
+
 ## [2.1.0](https://github.com/hasirciogluhq/xl-std/compare/v2.0.0...v2.1.0) (2026-12-26)
 
 
