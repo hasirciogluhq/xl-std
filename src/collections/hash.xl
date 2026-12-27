@@ -8,9 +8,10 @@
 // * `HashKey` is what a key type implements: one function from the key to `u64`. A container of
 //   `K` needs `K: HashKey`, so the key of a `HashMap`/`HashSet` is a *struct* (a one-field wrapper
 //   is enough for an integer: `struct Id { v: u64 }`).
-// * `Hash` is the seeded hasher *object* a container owns. The default, `SipHash13`, is keyed from
-//   process entropy through `SeedHasher`, so an attacker choosing keys cannot drive the table into
-//   quadratic behavior (HashDoS). A caller that wants a fast unkeyed table passes its own `Hash`.
+// * `Hash` is a seeded hasher *object*, for code that hashes bytes itself. `SipHash13` is the one the
+//   library ships, keyed from OS entropy by `newSeed`. `HashMap` takes no `Hash`: it keeps its own
+//   random seed and passes it to `hashKey`, so an attacker choosing keys cannot drive a table into
+//   quadratic behavior (HashDoS).
 //
 // A key combines its fields by folding each one into the running hash:
 //
@@ -67,7 +68,7 @@ fn rotl(x: u64, n: u32) -> u64 {
 }
 
 /// One SipHash round: the four ARX steps of section 2.4 of the paper, in place on the state.
-fn sipRound(v0: *u64, v1: *u64, v2: *u64, v3: *u64) {
+@inline fn sipRound(v0: *u64, v1: *u64, v2: *u64, v3: *u64) {
     *v0 += *v1
     *v1 = rotl(*v1, 13)
     *v1 ^= *v0
@@ -108,12 +109,7 @@ export fn siphash13(k0: u64, k1: u64, data: *u8, n: usize) -> u64 {
     }
     // The tail is the remaining bytes little-endian in a word whose top byte is the message length,
     // which is what makes a 0 and a 1 byte message hash differently (section 2.3).
-    local last: u64 = (n as u64 & 0xff) << 56
-    local tail: usize = 0
-    while tail < (n & 7) {
-        last |= (data[i + tail] as u64) << (8 * tail as u32)
-        tail++
-    }
+    local last: u64 = (n as u64 & 0xff) << 56 | loadTail(data, i, n & 7)
     v3 ^= last
     sipRound(&v0, &v1, &v2, &v3)
     v0 ^= last
@@ -131,13 +127,57 @@ export fn siphash13Str(k0: u64, k1: u64, s: str) -> u64 {
     return siphash13(k0, k1, s.ptr, s.len)
 }
 
+/// SipHash-1-3 of the 8 little-endian bytes of `m`: what `siphash13` gives for them, without a loop or a read from
+/// memory. The key types of fixed size hash through it.
+@inline fn siphash13Word(k0: u64, k1: u64, m: u64) -> u64 {
+    local v0: u64 = k0 ^ SIP_C0
+    local v1: u64 = k1 ^ SIP_C1
+    local v2: u64 = k0 ^ SIP_C2
+    local v3: u64 = k1 ^ SIP_C3
+    v3 ^= m
+    sipRound(&v0, &v1, &v2, &v3)
+    v0 ^= m
+    // The last block of an 8-byte message holds its length and no byte of it.
+    local last: u64 = (8 as u64) << 56
+    v3 ^= last
+    sipRound(&v0, &v1, &v2, &v3)
+    v0 ^= last
+    v2 ^= 0xff
+    sipRound(&v0, &v1, &v2, &v3)
+    sipRound(&v0, &v1, &v2, &v3)
+    sipRound(&v0, &v1, &v2, &v3)
+    return v0 ^ v1 ^ v2 ^ v3
+}
+
 /// Reads 8 bytes of `data` at `at` as a little-endian `u64`, so a key hashes the same on a
-/// little-endian and a big-endian target.
+/// little-endian and a big-endian target. Where the CPU allows it, the compiler makes one load of them.
 /// @safety `at + 8` must not exceed the length of `data`; the only caller tests `i + 8 <= n`.
 fn loadLe64(data: *u8, at: usize) -> u64 {
+    local p: *u8 = (data as usize + at) as *u8
+    return loadLe32(p) | loadLe32((p as usize + 4) as *u8) << 32
+}
+
+/// Reads the 4 bytes at `p` as a little-endian number.
+@inline fn loadLe32(p: *u8) -> u64 {
+    return (p[0] as u64) | (p[1] as u64) << 8 | (p[2] as u64) << 16 | (p[3] as u64) << 24
+}
+
+/// Reads the `n < 8` bytes of `data` at `at` as a little-endian number, in at most three reads.
+/// @safety `at + n` must not exceed the length of `data`.
+fn loadTail(data: *u8, at: usize, n: usize) -> u64 {
+    local p: *u8 = (data as usize + at) as *u8
     local v: u64 = 0
-    for k in 0..8 {
-        v |= (data[at + k as usize] as u64) << (8 * k as u32)
+    local done: usize = 0
+    if n & 4 != 0 {
+        v = loadLe32(p)
+        done = 4
+    }
+    if n & 2 != 0 {
+        v |= ((p[done] as u64) | (p[done + 1] as u64) << 8) << (8 * done as u32)
+        done += 2
+    }
+    if n & 1 != 0 {
+        v |= (p[done] as u64) << (8 * done as u32)
     }
     return v
 }
@@ -171,8 +211,8 @@ export fn newSeed() -> SipHash13 {
 //
 // The helpers take the hash of the earlier fields as `seed` and mix one value in, so a key's
 // `hashKey` is a nested expression over them and every key type keeps the same behaviour. Each
-// one is a single SipHash-1-3 call over the value's 8 little-endian bytes, with the seed split
-// into the key by two odd multipliers (no sharing between the two key words).
+// one is a single SipHash-1-3 over the value's bytes (8 little-endian ones for a number), with the
+// two key words made from the seed in two ways.
 
 fn seedKey0(seed: u64) -> u64 {
     return seed * 0x9e3779b97f4a7c15
@@ -184,22 +224,19 @@ fn seedKey1(seed: u64) -> u64 {
 
 /// Folds an `i32` field into the running hash `seed`.
 /// @cost one SipHash call, no allocation.
-export fn hashI32(v: i32, seed: u64) -> u64 {
-    local w: u64 = v as u64
-    return siphash13(seedKey0(seed), seedKey1(seed), &w as *u8, 8)
+@inline export fn hashI32(v: i32, seed: u64) -> u64 {
+    return siphash13Word(seedKey0(seed), seedKey1(seed), v as u64)
 }
 
 /// Folds a `u64` field into the running hash `seed`.
 /// @cost one SipHash call, no allocation.
-export fn hashU64(v: u64, seed: u64) -> u64 {
-    local w: u64 = v
-    return siphash13(seedKey0(seed), seedKey1(seed), &w as *u8, 8)
+@inline export fn hashU64(v: u64, seed: u64) -> u64 {
+    return siphash13Word(seedKey0(seed), seedKey1(seed), v)
 }
 
 /// Folds a `bool` field into the running hash `seed`.
 export fn hashBool(v: bool, seed: u64) -> u64 {
-    local w: u64 = v ? 1 : 0
-    return siphash13(seedKey0(seed), seedKey1(seed), &w as *u8, 8)
+    return siphash13Word(seedKey0(seed), seedKey1(seed), v ? 1 : 0)
 }
 
 /// Folds a `str` field into the running hash `seed`.
@@ -223,7 +260,7 @@ export fn hashString(s: *String, seed: u64) -> u64 {
 /// An `i32` as a table key.
 export struct I32Key { v: i32 }
 impl HashKey for I32Key {
-    fn hashKey(self, seed: u64) -> u64 { return hashI32(self.v, seed) }
+    @inline fn hashKey(self, seed: u64) -> u64 { return hashI32(self.v, seed) }
 
     fn equalsKey(self, other: *void) -> bool {
         local o: *I32Key = other as *I32Key
@@ -237,7 +274,7 @@ fn <(a: *I32Key, b: *I32Key) -> bool { return a.v < b.v }
 /// A `u64` as a table key.
 export struct U64Key { v: u64 }
 impl HashKey for U64Key {
-    fn hashKey(self, seed: u64) -> u64 { return hashU64(self.v, seed) }
+    @inline fn hashKey(self, seed: u64) -> u64 { return hashU64(self.v, seed) }
 
     fn equalsKey(self, other: *void) -> bool {
         local o: *U64Key = other as *U64Key
@@ -251,7 +288,7 @@ fn <(a: *U64Key, b: *U64Key) -> bool { return a.v < b.v }
 /// An `i64` as a table key (the bits are the hash input, so `-1` and `u64` max differ).
 export struct I64Key { v: i64 }
 impl HashKey for I64Key {
-    fn hashKey(self, seed: u64) -> u64 { return hashU64(self.v as u64, seed) }
+    @inline fn hashKey(self, seed: u64) -> u64 { return hashU64(self.v as u64, seed) }
 
     fn equalsKey(self, other: *void) -> bool {
         local o: *I64Key = other as *I64Key
