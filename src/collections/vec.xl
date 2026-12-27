@@ -2,12 +2,11 @@
 // slots; a slot is written with __builtin_write and read with __builtin_read, so the Vec owns a
 // slot's element exactly while its index is below `len`. Element accessors return pointers, so
 // no element is ever duplicated by a call to get, first or last.
-from "../mem/mem" import allocate, free
-from "../mem/memory" import memcpy
+from "../mem/mem" import free, reallocate
 from "../str/panic" import fmtIndexPanic
 from "../str/string" import String
 from "option" import Option
-from "sort" import mergeSort, sortUnstableSlice
+from "sort" import mergeSort, sortOrdered, sortUnstableSlice
 
 export class Vec<T> {
     data: *T      // nil when cap == 0
@@ -44,7 +43,8 @@ export class Vec<T> {
         return (self.data as usize + i * sizeOf(T)) as *T
     }
 
-    /// Makes room for `n` elements. Growth: max(n, 2 * cap, 4). Existing elements are moved.
+    /// Makes room for `n` elements. Growth: max(n, 2 * cap, 4). Existing elements are moved. Panics, with the Vec as
+    /// it was, when the size does not fit the address space or memory is out.
     fn reserve(self, n: usize) {
         if n <= self.cap {
             return
@@ -56,10 +56,13 @@ export class Vec<T> {
         if want < 4 {
             want = 4
         }
-        local fresh: *T = allocate(want * sizeOf(T), alignOf(T)) as *T
-        if self.cap > 0 {
-            memcpy(fresh as *void, self.data as *void, self.len * sizeOf(T))
-            free(self.data as *void)
+        if sizeOf(T) != 0 && want > ((0 as usize) - 1) / sizeOf(T) {
+            panic("Vec: capacity overflow")
+        }
+        // `data` is nil and `len` 0 while nothing is allocated, which `reallocate` takes as a first allocation.
+        local fresh: *T = reallocate(self.data as *void, self.len * sizeOf(T), want * sizeOf(T), alignOf(T)) as *T
+        if fresh == nil {
+            panic("Vec: out of memory")
         }
         self.data = fresh
         self.cap = want
@@ -158,11 +161,16 @@ export class Vec<T> {
         return out
     }
 
-    /// Drops every element from `n` on and keeps the first `n`; does nothing when `n >= length`.
+    /// Drops every element from `n` on, the last one first, and keeps the first `n`; does nothing when `n >= length`.
+    /// @cost `O(1)` for a `T` that needs no drop, else one drop per removed element.
     fn truncate(self, n: usize) {
-        while self.len > n {
-            self.len = self.len - 1
-            local dropped: T = __builtin_read(self.slot(self.len))
+        if __builtin_needsDrop<T>() {
+            while self.len > n {
+                self.len = self.len - 1
+                local dropped: T = __builtin_read(self.slot(self.len))
+            }
+        } else {
+            if self.len > n { self.len = n }
         }
     }
 
@@ -229,16 +237,21 @@ impl<T> Vec<T> {
         }
     }
 
-    /// Sorts ascending with the element's own `fn <`, using a stable merge sort.
+    /// Sorts ascending with the element's own `fn <`, stably: a merge sort for a `T` that needs drop, else
+    /// `sort.sortOrdered`, which compares in place.
     /// @contract the relative order of elements that compare equal is kept, so a `sort` after a
     /// @contract `sortBy` on another field uses that field as the tiebreak.
     /// @ownership the elements are moved, never cloned, so a droppable `T` is dropped exactly once.
-    /// @cost `n log n` comparisons and one auxiliary buffer of `n` elements; a run of 8 or fewer
-    /// @cost elements is insertion-sorted in place with no buffer.
+    /// @cost `n log n` comparisons and one auxiliary buffer of `n` elements; a few elements (8, or 16 of a plain
+    /// @cost `T`) are insertion-sorted in place with no buffer.
     /// @todo the element type needs `fn <`, found because this module imports `str/string`; a type
     /// @todo declared elsewhere without such an import does not resolve here, so it uses `sortBy`.
     fn sort(self: *Vec<T>) {
-        self.sortBy(compareDefault<T>)
+        if __builtin_needsDrop<T>() {
+            self.sortBy(compareDefault<T>)
+        } else {
+            sortOrdered<T>(self.data, self.len, compareDefault<T>)
+        }
     }
 
     /// Sorts with `cmp`, which returns a negative number when its first argument is less, zero when
@@ -362,6 +375,93 @@ fn sliceSum(xs: []i32) -> i32 {
     local address: *Vec<i32> = &numbers
     assert!(address.length() == 2)
 }
+#endif
+
+#if test
+from "../testing/assert" import assert
+#if featureDefaultAllocator
+from "../mem/mem" import Allocator, currentAllocator
+#endif
+
+/// The ids of the dropped `Numbered` values, one decimal digit each, the first dropped in front.
+global droppedIds: u64 = 0
+
+class Numbered {
+    id: u64
+
+    fn init(self, id: u64) { self.id = id }
+
+    // A value of zero bytes was never filled, so it is not counted.
+    fn drop(self) {
+        if self.id != 0 { droppedIds = droppedIds * 10 + self.id }
+    }
+}
+
+@test fn truncateOfPlainElementsOnlyShortens() {
+    local v = Vec<u64>()
+    v.truncate(0)
+    assert!(v.length() == 0 && v.capacity() == 0)
+    for i in 0..5 { v.push(i as u64) }
+    local room = v.capacity()
+    v.truncate(9)
+    v.truncate(5)
+    assert!(v.length() == 5)
+    v.truncate(2)
+    assert!(v.length() == 2 && v.capacity() == room && *v.last() == 1)
+    v.clear()
+    assert!(v.isEmpty() && v.capacity() == room)
+}
+
+@test fn truncateDropsEachRemovedElementLastFirst() {
+    droppedIds = 0
+    {
+        local v = Vec<Numbered>()
+        for i in 1..5 { v.push(Numbered(i as u64)) }
+        v.truncate(4)
+        assert!(droppedIds == 0)
+        v.truncate(2)
+        assert!(droppedIds == 43 && v.length() == 2)
+    }
+    assert!(droppedIds == 4321)
+}
+
+@test fn growthPastTheHeapsLargeBlocksKeepsEveryElement() {
+    local v = Vec<u64>()
+    for i in 0..5000000 as usize { v.push(i as u64 * 3) }
+    for i in 0..5000000 as usize { assert!(*v.get(i) == i as u64 * 3) }
+    assert!(v.capacity() == 8388608)
+}
+
+@test fn aCapacityThatDoesNotFitPanicsAndKeepsTheVec() {
+    local v = Vec<u64>()
+    v.push(7)
+    local caught: u32 = 0
+    try { v.reserve((0 as usize) - 1) } catch e { caught++ }
+    try { v.reserve((0 as usize) - 1) } catch e { caught++ }
+    assert!(caught == 2 && v.length() == 1 && v.capacity() == 4 && *v.get(0) == 7)
+}
+
+#if featureDefaultAllocator
+class NoMemory { }
+
+global noMemory: NoMemory
+
+impl Allocator for NoMemory {
+    fn alloc(self, size: usize, align: usize) -> *void { return nil }
+    fn free(self, p: *void) { }
+}
+
+@test fn growthWithoutMemoryPanicsAndKeepsTheVec() {
+    local v = Vec<u64>()
+    v.push(7)
+    local own: Allocator = currentAllocator
+    currentAllocator = noMemory
+    local caught: u32 = 0
+    try { v.reserve(100) } catch e { caught++ }
+    currentAllocator = own
+    assert!(caught == 1 && v.length() == 1 && v.capacity() == 4 && *v.get(0) == 7)
+}
+#endif
 #endif
 
 /// The two words of a slice: the language slices an array, a `str` and a slice, but not a raw pointer, so a view of
