@@ -45,6 +45,15 @@ export fn sysUnmap(p: *void, size: usize) {
     if unmapPages != nil { unmapPages(p, size) }
 }
 
+/// Always nil and false: the program's pages have no way to grow or to be copied without reading them.
+export fn sysRemap(p: *void, size: usize, newSize: usize) -> *void {
+    return nil
+}
+
+export fn sysCopyPages(dst: *void, src: *void, size: usize) -> bool {
+    return false
+}
+
 export fn sysRandom(buf: *u8, n: usize) -> bool {
     return fillRandom != nil && fillRandom(buf, n)
 }

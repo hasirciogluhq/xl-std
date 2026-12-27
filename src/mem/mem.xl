@@ -2,8 +2,9 @@
 // `alloc`/`free` functions that `new` and `delete` call (std feature `default-allocator`, plan 7.2).
 // The compiler knows only the two registered functions. A program replaces the allocator by assigning
 // `currentAllocator` (for example from an `@init` function) or by registering its own `alloc` and `free`.
-from "../sys" import sysMap, sysUnmap, sysYield
+from "../sys" import sysMap, sysUnmap, sysRemap, sysCopyPages, sysYield
 from "../runtime" import panic
+from "memory" import memcpy
 
 export interface Allocator {
     fn alloc(self, size: usize, align: usize) -> *void
@@ -17,13 +18,68 @@ define CLASS_COUNT = 20            // 32 B .. 16 MiB
 define MIN_CLASS_SHIFT = 5
 define CHUNK = 262144              // refill granularity for small classes
 define DIRECT = 255                // class marker: block was mapped on its own
+define ALIGNED = 254               // class marker of a second header: [marker][bytes back to the block's pages]
 define PAGE = 4096
+define LARGE_SIZE = 8388608        // a request above this is mapped on its own
+define LARGE_UNIT = 65536          // in multiples of this: a multiple of every page size
+define KEPT_SLOTS = 8              // freed large blocks that stay mapped, at most
+define KEPT_BYTES = 134217728      // and their mapped bytes together, at most
+
+/// The freed large blocks that stay mapped for the next large request, the oldest first, so that a program that frees
+/// and asks again for megabytes does not unmap and fault the same pages each time. A kept block holds its old bytes.
+/// Only the addresses and mapped lengths are used; the caller holds the heap lock and does the unmapping.
+struct KeptBlocks {
+    blocks: [*u8; KEPT_SLOTS]
+    lengths: [usize; KEPT_SLOTS]
+    count: usize
+    bytes: usize
+}
+
+impl KeptBlocks {
+    /// Removes entry `i`, `i < count`, and returns its block.
+    fn removeAt(self: *KeptBlocks, i: usize) -> *u8 {
+        local block: *u8 = self.blocks[i]
+        self.bytes -= self.lengths[i]
+        self.count--
+        for j in i..self.count {
+            self.blocks[j] = self.blocks[j + 1]
+            self.lengths[j] = self.lengths[j + 1]
+        }
+        return block
+    }
+
+    /// Takes the smallest block of at least `length` bytes that is at most a quarter longer; nil when there is none.
+    fn take(self: *KeptBlocks, length: usize) -> *u8 {
+        local best: usize = KEPT_SLOTS
+        for i in 0..self.count {
+            local have: usize = self.lengths[i]
+            if have < length || have - length > length / 4 { continue }
+            if best == KEPT_SLOTS || have < self.lengths[best] { best = i }
+        }
+        return best == KEPT_SLOTS ? nil : self.removeAt(best)
+    }
+
+    /// Removes and returns the oldest block while a block of `length` bytes does not fit, else nil.
+    fn evictFor(self: *KeptBlocks, length: usize) -> *u8 {
+        if self.count == 0 || (self.count < KEPT_SLOTS && length <= KEPT_BYTES - self.bytes) { return nil }
+        return self.removeAt(0)
+    }
+
+    /// Adds a block of `length <= KEPT_BYTES` bytes, after `evictFor(length)` has returned nil.
+    fn add(self: *KeptBlocks, block: *u8, length: usize) {
+        self.blocks[self.count] = block
+        self.lengths[self.count] = length
+        self.count++
+        self.bytes += length
+    }
+}
 
 struct HeapState {
     lock: u32
     bump: *u8
     bumpEnd: *u8
     free: [*u8; CLASS_COUNT]
+    kept: KeptBlocks
 }
 
 global heapState: HeapState
@@ -58,8 +114,24 @@ fn classBytes(c: usize) -> usize {
     return cap
 }
 
+/// The mapped length of a block of its own for `size` bytes; 0 when the sum would wrap around the address space.
+fn mappedLength(size: usize) -> usize {
+    local unit: usize = size > LARGE_SIZE ? LARGE_UNIT : PAGE
+    if size > (0 as usize) - (HEADER + LARGE_UNIT) { return 0 }
+    return ((size + HEADER + unit - 1) / unit) * unit
+}
+
+/// A block of its own for `size` bytes: a kept one when one fits, else a fresh mapping. Its contents are
+/// unspecified, as for every block of the heap.
 fn directMap(size: usize) -> *void {
-    local total: usize = ((size + HEADER + PAGE - 1) / PAGE) * PAGE
+    local total: usize = mappedLength(size)
+    if total == 0 { return nil }
+    if total > LARGE_SIZE && total <= KEPT_BYTES {
+        lockHeap()
+        local kept: *u8 = heapState.kept.take(total)
+        unlockHeap()
+        if kept != nil { return (kept as usize + HEADER) as *void }
+    }
     local base: *void = sysMap(total)
     if base == nil { return nil }
     local words: *usize = base as *usize
@@ -68,11 +140,73 @@ fn directMap(size: usize) -> *void {
     return (base as usize + HEADER) as *void
 }
 
-fn heapAlloc(size: usize, align: usize) -> *void {
-    if align > 16 || size > 8388608 {
-        if align > PAGE { return nil }
-        return directMap(size)
+/// Keeps the large block at `block` for a later request, or unmaps it: a small one, one over the byte bound, and
+/// the oldest kept ones that make no room for it.
+fn directFree(block: *u8, total: usize) {
+    if total <= LARGE_SIZE || total > KEPT_BYTES {
+        sysUnmap(block as *void, total)
+        return
     }
+    while true {
+        lockHeap()
+        local old: *u8 = heapState.kept.evictFor(total)
+        if old == nil {
+            heapState.kept.add(block, total)
+            unlockHeap()
+            return
+        }
+        unlockHeap()
+        // Outside the lock: the block left the list, so no other thread can reach it.
+        sysUnmap(old as *void, (old as *usize)[1])
+    }
+}
+
+/// Grows the large block at `p` to `size` bytes without writing its first `used` bytes through memory where the
+/// system can, and frees `p`. nil, with `p` untouched, when it is no block of its own or memory is out.
+fn heapGrowLarge(p: *void, used: usize, size: usize) -> *void {
+    local block: *u8 = ((p as usize) - HEADER) as *u8
+    local words: *usize = block as *usize
+    local total: usize = mappedLength(size)
+    if words[0] != DIRECT || size <= LARGE_SIZE || total == 0 { return nil }
+    local have: usize = words[1]
+    if total <= have { return p }
+    local moved: *void = sysRemap(block as *void, have, total)
+    if moved != nil {
+        (moved as *usize)[1] = total
+        return (moved as usize + HEADER) as *void
+    }
+    local fresh: *void = directMap(size)
+    if fresh == nil { return nil }
+    local head: *usize = ((fresh as usize) - HEADER) as *usize
+    local length: usize = head[1]
+    // Whole pages, within both blocks since `used <= size` and `used` fits the old one; the header is written again.
+    if sysCopyPages(head as *void, block as *void, mappedLength(used)) {
+        head[1] = length
+    } else {
+        memcpy(fresh, p, used)
+    }
+    directFree(block, have)
+    return fresh
+}
+
+/// A block of its own whose address is a multiple of `align`, `16 < align <= PAGE`. Pages are aligned to `PAGE`, so
+/// the address lies `align` bytes (at least 32, a power of two) into them, behind a second header that leads back.
+fn alignedMap(size: usize, align: usize) -> *void {
+    local offset: usize = 32
+    while offset < align { offset *= 2 }
+    if size > (0 as usize) - PAGE { return nil }
+    local q: *void = directMap(size + offset - HEADER)
+    if q == nil { return nil }
+    local p: usize = (q as usize) - HEADER + offset
+    local words: *usize = (p - HEADER) as *usize
+    words[0] = ALIGNED
+    words[1] = offset
+    return p as *void
+}
+
+fn heapAlloc(size: usize, align: usize) -> *void {
+    if align > 16 { return align > PAGE ? nil : alignedMap(size, align) }
+    if size > LARGE_SIZE { return directMap(size) }
     local c: usize = classOf(size)
     lockHeap()
     local head: *u8 = heapState.free[c]
@@ -107,8 +241,12 @@ fn heapFree(p: *void) {
     if p == nil { return }
     local block: *u8 = ((p as usize) - HEADER) as *u8
     local words: *usize = block as *usize
+    if words[0] == ALIGNED {
+        block = ((p as usize) - words[1]) as *u8
+        words = block as *usize
+    }
     if words[0] == DIRECT {
-        sysUnmap(block as *void, words[1])
+        directFree(block, words[1])
         return
     }
     local c: usize = words[0]
@@ -118,6 +256,260 @@ fn heapFree(p: *void) {
     heapState.free[c] = block
     unlockHeap()
 }
+
+#if test
+from "../testing/assert" import assert
+from "../thread/thread" import Thread, threadStart, threadJoin
+
+/// A block address that is only compared, never read.
+fn fakeBlock(n: usize) -> *u8 {
+    return (n * PAGE) as *u8
+}
+
+fn keep(k: *KeptBlocks, n: usize, length: usize) -> usize {
+    local evicted: usize = 0
+    while k.evictFor(length) != nil { evicted++ }
+    k.add(fakeBlock(n), length)
+    return evicted
+}
+
+global testKept: KeptBlocks
+
+@test fn aKeptBlockIsTheSmallestThatFitsWithoutAQuarterOfWaste() {
+    local k = &testKept
+    k.count = 0
+    k.bytes = 0
+    assert!(k.take(100) == nil)
+    assert!(keep(k, 1, 130) == 0 && keep(k, 2, 110) == 0 && keep(k, 3, 99) == 0)
+    // 99 is too short, 130 wastes more than a quarter of 100.
+    assert!(k.take(100) == fakeBlock(2))
+    assert!(k.take(100) == nil)
+    assert!(k.take(104) == fakeBlock(1) && k.count == 1 && k.bytes == 99)
+}
+
+@test fn theOldestKeptBlockLeavesWhenTheSlotsOrTheBytesAreFull() {
+    local k = &testKept
+    k.count = 0
+    k.bytes = 0
+    for i in 0..KEPT_SLOTS as usize { assert!(keep(k, i + 1, 1000) == 0) }
+    assert!(keep(k, 20, 1000) == 1 && k.count == KEPT_SLOTS && k.blocks[0] == fakeBlock(2))
+    // All of the byte bound: every other block has to leave.
+    assert!(keep(k, 21, KEPT_BYTES) == KEPT_SLOTS && k.count == 1 && k.bytes == KEPT_BYTES)
+    assert!(keep(k, 22, 1) == 1 && k.count == 1 && k.bytes == 1)
+}
+
+@test fn aFreedLargeBlockServesTheNextRequestOfItsSize() {
+    local n: usize = LARGE_SIZE + 1
+    local p: *u8 = heapAlloc(n, 16) as *u8
+    assert!(p != nil && (p as usize) % 16 == 0)
+    p[n - 1] = 7
+    heapFree(p as *void)
+    local q: *u8 = heapAlloc(n, 16) as *u8
+    assert!(q == p)
+    // Still in use, so the next one is another block.
+    local r: *u8 = heapAlloc(n, 16) as *u8
+    assert!(r != nil && r != q)
+    heapFree(q as *void)
+    heapFree(r as *void)
+    assert!(heapState.kept.bytes <= KEPT_BYTES)
+}
+
+@test fn blocksOverTheByteBoundAreNotKept() {
+    local before: usize = heapState.kept.bytes
+    local p: *void = heapAlloc(KEPT_BYTES, 16)
+    assert!(p != nil)
+    heapFree(p)
+    assert!(heapState.kept.bytes == before)
+    assert!(heapAlloc((0 as usize) - 1, 16) == nil)
+    assert!(heapAlloc((0 as usize) - PAGE, 16) == nil)
+}
+
+@test fn aBlockAlignedOverSixteenHasItsAlignmentAndIsFreedAsAWhole() {
+    for align in [32, 64, 4096] {
+        for size in [1, 100, 4096, 100000, LARGE_SIZE + 1] {
+            local n: usize = *size as usize
+            local p: *u8 = heapAlloc(n, *align as usize) as *u8
+            assert!(p != nil && (p as usize) % (*align as usize) == 0)
+            p[0] = 1
+            p[n - 1] = 2
+            local back: *usize = ((p as usize) - HEADER) as *usize
+            assert!(back[0] == ALIGNED)
+            local block: *u8 = ((p as usize) - back[1]) as *u8
+            local words: *usize = block as *usize
+            assert!(words[0] == DIRECT && words[1] >= back[1] + n)
+            heapFree(p as *void)
+            // A large block is kept by the start of its pages, not by the address that was handed out.
+            if n > LARGE_SIZE {
+                local listed = false
+                for i in 0..heapState.kept.count {
+                    if heapState.kept.blocks[i] == block { listed = true }
+                }
+                assert!(listed)
+            }
+        }
+    }
+    assert!(heapAlloc(8, 2 * PAGE) == nil)
+    assert!(heapAlloc((0 as usize) - 64, 64) == nil)
+}
+
+global sharedBlocks: u32 = 0
+
+// Each thread marks both ends of its blocks; a block handed to two threads at once loses a mark.
+fn churnLarge(arg: *void) {
+    local mark: u8 = arg as usize as u8
+    for round in 0..200 {
+        local n: usize = LARGE_SIZE + 1 + (round % 3) as usize * PAGE
+        local p: *u8 = heapAlloc(n, 16) as *u8
+        if p == nil {
+            __builtin_atomicAdd(&sharedBlocks, 1, MemoryOrder.relaxed)
+            return
+        }
+        p[0] = mark
+        p[n - 1] = mark
+        for spin in 0..50 {
+            if p[0] != mark || p[n - 1] != mark { __builtin_atomicAdd(&sharedBlocks, 1, MemoryOrder.relaxed) }
+        }
+        heapFree(p as *void)
+    }
+}
+
+/// Writes the index into every 512th word, so that each page holds something of its own.
+fn stamp(p: *void, bytes: usize) {
+    local w: *u64 = p as *u64
+    for i in 0..bytes / 4096 { w[i * 512] = i as u64 + 1 }
+}
+
+fn stamped(p: *void, bytes: usize) -> bool {
+    local w: *u64 = p as *u64
+    for i in 0..bytes / 4096 {
+        if w[i * 512] != i as u64 + 1 { return false }
+    }
+    return true
+}
+
+global countedAllocs: u32 = 0
+global countedFrees: u32 = 0
+
+class CountingHeap { }
+
+global countingHeap: CountingHeap
+
+impl Allocator for CountingHeap {
+    fn alloc(self, size: usize, align: usize) -> *void {
+        countedAllocs++
+        return heapAlloc(size, align)
+    }
+
+    fn free(self, p: *void) {
+        countedFrees++
+        heapFree(p)
+    }
+}
+
+#if featureDefaultAllocator
+@test fn reallocateKeepsTheUsedBytesOfBlocksOfEverySize() {
+    local used: usize = 0
+    local p: *void = nil
+    // From a small block over the large limit, several growths as a doubling container asks for them.
+    for size in [4096, 65536, 4194304, 9437184, 18874368, 37748736, 75497472] {
+        p = reallocate(p, used, *size as usize, 16)
+        assert!(p != nil && (p as usize) % 16 == 0)
+        assert!(stamped(p, used))
+        used = *size as usize
+        stamp(p, used)
+    }
+    free(p)
+}
+
+@test fn reallocateKeepsAnAlignmentOverSixteen() {
+    for align in [64, 4096] {
+        local a: usize = *align as usize
+        local used: usize = 0
+        local p: *void = nil
+        for size in [4096, 65536, 9437184, 18874368] {
+            p = reallocate(p, used, *size as usize, a)
+            assert!(p != nil && (p as usize) % a == 0)
+            assert!(stamped(p, used))
+            used = *size as usize
+            stamp(p, used)
+        }
+        free(p)
+    }
+}
+
+@test fn aBlockWithATakenNeighbourStillGrows() {
+    local n: usize = LARGE_SIZE + 4096
+    local a: *void = allocate(n, 16)
+    local b: *void = allocate(n, 16)
+    stamp(a, n)
+    stamp(b, n)
+    a = reallocate(a, n, 3 * n, 16)
+    b = reallocate(b, n, 3 * n, 16)
+    assert!(a != nil && b != nil && a != b)
+    assert!(stamped(a, n) && stamped(b, n))
+    stamp(a, 3 * n)
+    assert!(stamped(a, 3 * n) && stamped(b, n))
+    free(a)
+    free(b)
+}
+
+@test fn aFailedReallocateLeavesTheOldBlock() {
+    local n: usize = LARGE_SIZE + 4096
+    local p: *void = allocate(n, 16)
+    stamp(p, n)
+    assert!(reallocate(p, n, (0 as usize) - 4096, 16) == nil)
+    assert!(stamped(p, n))
+    free(p)
+}
+
+@test fn anAllocatorWithoutReallocGetsAllocACopyAndFree() {
+    local n: usize = LARGE_SIZE + 4096
+    local own: Allocator = currentAllocator
+    assert!(isStdHeap(&own))
+    currentAllocator = countingHeap
+    local mine: Allocator = currentAllocator
+    assert!(!isStdHeap(&mine))
+    countedAllocs = 0
+    countedFrees = 0
+    local p: *void = reallocate(nil, 0, n, 16)
+    stamp(p, n)
+    p = reallocate(p, n, 2 * n, 16)
+    assert!(p != nil && stamped(p, n))
+    assert!(countedAllocs == 2 && countedFrees == 1)
+    free(p)
+    currentAllocator = own
+}
+#endif
+
+#if os == "macos"
+@test fn copiedPagesAreSeparateAfterAWrite() {
+    local n: usize = 2 * LARGE_UNIT
+    local a: *void = sysMap(n)
+    local b: *void = sysMap(n)
+    stamp(a, n)
+    assert!(sysCopyPages(b, a, n) && stamped(b, n))
+    (a as *u64)[0] = 99
+    assert!((b as *u64)[0] == 1)
+    (b as *u64)[512] = 77
+    assert!((a as *u64)[512] == 2)
+    sysUnmap(a, n)
+    sysUnmap(b, n)
+}
+#endif
+
+@test fn threadsNeverShareAKeptBlock() {
+    local a: Thread = threadStart(churnLarge, 1 as *void)
+    local b: Thread = threadStart(churnLarge, 2 as *void)
+    local c: Thread = threadStart(churnLarge, 3 as *void)
+    local d: Thread = threadStart(churnLarge, 4 as *void)
+    threadJoin(a)
+    threadJoin(b)
+    threadJoin(c)
+    threadJoin(d)
+    assert!(sharedBlocks == 0)
+    assert!(heapState.kept.count <= KEPT_SLOTS && heapState.kept.bytes <= KEPT_BYTES)
+}
+#endif
 
 export class Heap { }
 
@@ -157,5 +549,34 @@ export fn allocate(size: usize, align: usize) -> *void {
 /// compiler at compile time): the pair of `allocate` and of `new T`.
 export fn free(p: *void) {
     stdFree(p)
+}
+
+global stdHeap: Allocator = heapObject
+staticAssert(sizeOf(Allocator) == 2 * sizeOf(usize))
+
+/// Whether `a` is the std heap as `currentAllocator` starts, so that its blocks have the heap's header. Another
+/// `Heap` value compares unequal, which only costs the copy.
+fn isStdHeap(a: *Allocator) -> bool {
+    local mine: *usize = a as *usize
+    local std: *usize = &stdHeap as *usize
+    return mine[0] == std[0] && mine[1] == std[1]
+}
+
+/// A block of `size` bytes that starts with the first `used` bytes of `p`, in place of `p`: what a growing container
+/// calls. The std heap grows a large block without copying it; every other allocator gets `alloc`, a copy and `free`.
+/// nil when memory is out, and then `p` stays valid and unchanged.
+/// @contract `p` came from `allocate` with the same `align`, or is nil with `used == 0`; `used <= size`.
+export fn reallocate(p: *void, used: usize, size: usize, align: usize) -> *void {
+    // The size test comes first: compile-time evaluation, which has no heap, then reaches no global.
+    if used > LARGE_SIZE && align <= 16 && isStdHeap(&currentAllocator) {
+        local grown: *void = heapGrowLarge(p, used, size)
+        if grown != nil { return grown }
+    }
+    local fresh: *void = allocate(size, align)
+    if fresh != nil && p != nil {
+        memcpy(fresh, p, used)
+        free(p)
+    }
+    return fresh
 }
 #endif
