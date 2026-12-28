@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.4](https://github.com/hasirciogluhq/xl-std/compare/v2.3.3...v2.3.4) (2026-12-28)
+
+
+### Performance
+
+* **collections:** Vec.sort of plain types uses small networks and a faster partition ([#49](https://github.com/hasirciogluhq/xl-std/issues/49)) ([0ca928b](https://github.com/hasirciogluhq/xl-std/commit/0ca928b54cab6623e2ee717b70873c6d1d54854e))
+
 ## [2.3.3](https://github.com/hasirciogluhq/xl-std/compare/v2.3.2...v2.3.3) (2026-12-28)
 
 
