@@ -179,8 +179,8 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hash.xl:90:/// @contract the same tag, and a different key gives an unrelated one.
 ./collections/hash.xl:203:/// @contract a fresh `SipHash13` keyed from OS entropy, so two calls (and so two tables) almost
 ./collections/hash.xl:204:/// @contract never share a key; the key is not reproducible and need not be.
-./collections/hashmap.xl:238:    /// @contract the table owns `k` and `v`; an existing key is kept and the passed `k` is dropped.
-./collections/hashmap.xl:239:    /// @contract it panics when the new size overflows or the allocator gives no memory.
+./collections/hashmap.xl:240:    /// @contract the table owns `k` and `v`; an existing key is kept and the passed `k` is dropped.
+./collections/hashmap.xl:241:    /// @contract it panics when the new size overflows or the allocator gives no memory.
 ./collections/hashset.xl:12:/// @contract every element appears at most once; two equal keys never coexist.
 ./collections/hashset.xl:36:    /// @contract the first insertion is kept, so a caller that re-adds an equal key does not
 ./collections/hashset.xl:37:    /// @contract disturb the stored one.
@@ -288,10 +288,10 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hash.xl:249:/// @ownership `s` is borrowed; nothing is copied or freed.
 ./collections/hashmap.xl:78:/// @ownership the table owns every key and value it holds; `remove` moves the value out and drops
 ./collections/hashmap.xl:79:/// @ownership the key, and `drop` releases the one allocation through the current allocator.
-./collections/hashmap.xl:267:    /// @ownership the value is borrowed: it stays in the table and is invalidated by any insert
-./collections/hashmap.xl:268:    /// @ownership that grows the table, so copy it out if it must outlive the next `put`.
-./collections/hashmap.xl:282:    /// @ownership the returned value is moved out and owned by the caller.
-./collections/hashmap.xl:308:/// @ownership the pointers borrow the table and are invalidated by the next `put` that grows it.
+./collections/hashmap.xl:269:    /// @ownership the value is borrowed: it stays in the table and is invalidated by any insert
+./collections/hashmap.xl:270:    /// @ownership that grows the table, so copy it out if it must outlive the next `put`.
+./collections/hashmap.xl:284:    /// @ownership the returned value is moved out and owned by the caller.
+./collections/hashmap.xl:310:/// @ownership the pointers borrow the table and are invalidated by the next `put` that grows it.
 ./collections/hashset.xl:38:    /// @ownership `k` is moved in; an already-present equal key is dropped.
 ./collections/hashset.xl:51:    /// @ownership the removed key is dropped.
 ./collections/hashset.xl:58:    /// @ownership the set keeps its keys: a key that needs drop is copied with its own `clone`, any other bitwise.
@@ -511,9 +511,9 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hashmap.xl:80:/// @cost a lookup is `O(1)` expected and `O(n)` only under an adversarial key stream, which the
 ./collections/hashmap.xl:81:/// @cost keyed hash prevents; the table is rebuilt when 7/8 of its slots are full or deleted, with
 ./collections/hashmap.xl:82:/// @cost twice the slots or, when most of those are deleted, as many as before.
-./collections/hashmap.xl:185:    /// @cost `O(n)` moves, amortized to `O(1)` per insert over the life of the table.
-./collections/hashmap.xl:240:    /// @cost `O(1)` expected, plus `O(n)` on a rehash.
-./collections/hashmap.xl:283:    /// @cost `O(1)` expected; no other entry moves.
+./collections/hashmap.xl:187:    /// @cost `O(n)` moves, amortized to `O(1)` per insert over the life of the table.
+./collections/hashmap.xl:242:    /// @cost `O(1)` expected, plus `O(n)` on a rehash.
+./collections/hashmap.xl:285:    /// @cost `O(1)` expected; no other entry moves.
 ./collections/hashset.xl:13:/// @cost `O(1)` expected per operation, `O(n)` on a grow.
 ./collections/hashset.xl:24:    /// @cost `O(1)`.
 ./collections/hashset.xl:30:    /// @cost `O(1)`.

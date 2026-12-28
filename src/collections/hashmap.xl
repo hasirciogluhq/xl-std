@@ -156,7 +156,9 @@ export class HashMap<K, V> {
     }
 
     /// The slot of the key equal to `k`, or `NO_SLOT`. The table must have slots and `hash` is the hash of `k`.
-    fn find(self, hash: u64, k: *K) -> usize {
+    // Inlined with `get`, so the loop of a caller keeps the table's fields in registers and makes no call per lookup.
+    // Only one of the two inlined is slower than neither.
+    @inline fn find(self, hash: u64, k: *K) -> usize {
         local ctrl: *u64 = self.ctrl
         local mask: usize = self.groups - 1
         local same: u64 = (hash >> 57) * LOW_BITS
@@ -266,7 +268,7 @@ impl<K, V> HashMap<K, V> {
     /// The value for `k` written with its key found, or `None` when no equal key is present.
     /// @ownership the value is borrowed: it stays in the table and is invalidated by any insert
     /// @ownership that grows the table, so copy it out if it must outlive the next `put`.
-    fn get(self: *HashMap<K, V>, k: K) -> Option<*V> {
+    @inline fn get(self: *HashMap<K, V>, k: K) -> Option<*V> {
         if self.count == 0 { return Option.None }
         local at: usize = self.find(k.hashKey(self.seed), &k)
         if at == NO_SLOT { return Option.None }
