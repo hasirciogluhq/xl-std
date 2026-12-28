@@ -514,7 +514,7 @@ fn radixSort<T>(p: *T, n: usize, bytes: usize) {
             counts[b * 256 + ((v >> (8 * b as u64)) & 0xff) as usize]++
         }
     }
-    local buf: *T = allocate(n * sizeOf(T), alignOf(T)) as *T
+    local buf: *T = sortBuffer<T>(n)
     local src: *T = p
     local dst: *T = buf
     for b in 0..bytes {
@@ -831,6 +831,19 @@ fn sortsWithoutMemory(shape: u32, n: usize, byOperator: bool) -> bool {
     quickOrdered<Keyed>(v.data, buf.data, 0, 1000, 1, cmpKeyed)
     currentAllocator = own
     assert!(isStablySorted(&v) && isPermutation(&v))
+}
+
+@test fn aRadixSortWithoutMemoryForItsBufferPanicsAndKeepsTheArray() {
+    local narrow: [u32; 4] = [3, 1, 4, 2]
+    local wide: [u64; 4] = [3, 1, 4, 2]
+    local own: Allocator = currentAllocator
+    local caught: u32 = 0
+    currentAllocator = noSortMemory
+    try { radixSortU32(narrow[0..4]) } catch e { caught++ }
+    try { radixSortU64(wide[0..4]) } catch e { caught++ }
+    currentAllocator = own
+    assert!(caught == 2)
+    assert!(narrow[0] == 3 && narrow[3] == 2 && wide[0] == 3 && wide[3] == 2)
 }
 #endif
 #endif
