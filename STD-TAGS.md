@@ -205,13 +205,13 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/slice.xl:79:/// @contract `cmp` must be a consistent total order.
 ./collections/slice.xl:89:/// @contract the slice must be sorted by the order `cmp` describes, or the result is meaningless.
 ./collections/slice.xl:108:/// @contract only adjacent equal elements collapse, so a full dedup needs `sortSlice` first.
-./collections/sort.xl:73:/// @contract `cmp` must be a consistent total order; otherwise the order of the result is unspecified, but it is
-./collections/sort.xl:74:/// @contract still a permutation of the input. It is one too when `cmp` panics.
-./collections/sort.xl:75:/// @contract Panics, with the elements as they were, when there is no memory for the buffer.
-./collections/sort.xl:336:/// @contract `cmp` must be a consistent total order.
-./collections/sort.xl:448:/// @contract equal elements may change their relative order.
-./collections/sort.xl:458:/// @contract the two sides are in no particular order.
-./collections/sort.xl:545:/// @contract an input that is not sorted gives a permutation in no particular order.
+./collections/sort.xl:78:/// @contract `cmp` must be a consistent total order; otherwise the order of the result is unspecified, but it is
+./collections/sort.xl:79:/// @contract still a permutation of the input. It is one too when `cmp` panics.
+./collections/sort.xl:80:/// @contract Panics, with the elements as they were, when there is no memory for the buffer.
+./collections/sort.xl:471:/// @contract `cmp` must be a consistent total order.
+./collections/sort.xl:583:/// @contract equal elements may change their relative order.
+./collections/sort.xl:593:/// @contract the two sides are in no particular order.
+./collections/sort.xl:680:/// @contract an input that is not sorted gives a permutation in no particular order.
 ./collections/unionfind.xl:7:/// @contract every element is in exactly one group, and `find` names the group by one of its elements.
 ./collections/vec.xl:242:    /// @contract the relative order of elements that compare equal is kept, so a `sort` after a
 ./collections/vec.xl:243:    /// @contract `sortBy` on another field uses that field as the tiebreak.
@@ -326,11 +326,11 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/slice.xl:80:/// @ownership elements are moved, never cloned, and nothing is dropped.
 ./collections/slice.xl:109:/// @ownership nothing is dropped: a slice does not own its elements, so the duplicates stay in it for the owner to
 ./collections/slice.xl:110:/// @ownership drop (`Vec.dedup` drops them itself).
-./collections/sort.xl:337:/// @ownership elements are moved, never cloned, and nothing is dropped.
-./collections/sort.xl:449:/// @ownership elements are moved, never cloned, and nothing is dropped.
-./collections/sort.xl:459:/// @ownership elements are moved, never cloned, and nothing is dropped.
-./collections/sort.xl:546:/// @ownership both vectors are consumed and every element moves into the result. When `cmp` panics each element is
-./collections/sort.xl:547:/// @ownership still dropped once.
+./collections/sort.xl:472:/// @ownership elements are moved, never cloned, and nothing is dropped.
+./collections/sort.xl:584:/// @ownership elements are moved, never cloned, and nothing is dropped.
+./collections/sort.xl:594:/// @ownership elements are moved, never cloned, and nothing is dropped.
+./collections/sort.xl:681:/// @ownership both vectors are consumed and every element moves into the result. When `cmp` panics each element is
+./collections/sort.xl:682:/// @ownership still dropped once.
 ./collections/vec.xl:244:    /// @ownership the elements are moved, never cloned, so a droppable `T` is dropped exactly once.
 ./collections/vec.xl:261:    /// @ownership elements are moved, never cloned; `cmp` borrows each element and must not move
 ./collections/vec.xl:262:    /// @ownership or free it.
@@ -410,7 +410,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hash.xl:92:/// @spec suite checks the output against the reference implementation's SipHash-1-3 vectors.
 ./collections/hash.xl:188:/// @spec https://www.aumasson.jp/siphash/siphash.pdf section 2 for the algorithm.
 ./collections/search.xl:138:/// @spec Knuth, The Art of Computer Programming vol. 4A, section 7.2.1.2, Algorithm L.
-./collections/sort.xl:339:/// @spec Musser, Introspective Sorting and Selection Algorithms (1997).
+./collections/sort.xl:474:/// @spec Musser, Introspective Sorting and Selection Algorithms (1997).
 ./encoding/toml.xl:19:/// @spec https://toml.io/en/v1.0.0#keys for the bare key alphabet.
 ./net/dns.xl:29:/// @spec https://man7.org/linux/man-pages/man5/hosts.5.html and https://man7.org/linux/man-pages/man5/resolv.conf.5.html
 ./net/dns.xl:68:/// @spec https://www.rfc-editor.org/rfc/rfc6761#section-6.3
@@ -551,19 +551,19 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/slice.xl:81:/// @cost `n log n` calls to `cmp` and one buffer of `n` elements; nothing is allocated up to 8 elements.
 ./collections/slice.xl:90:/// @cost `log n` calls to `cmp`.
 ./collections/slice.xl:111:/// @cost one pass, one comparison per element after the first and at most one swap per kept element.
-./collections/sort.xl:77:/// @cost `n log n` calls to `cmp` and one buffer of `n` elements; no buffer up to 8 elements, and no merge for two
-./collections/sort.xl:78:/// @cost runs that are already in order, so sorted input costs `n` comparisons per pass and is only copied.
-./collections/sort.xl:135:/// @cost `n log n` comparisons on average and at worst, one buffer of `n` elements; none up to 16 elements and for
-./collections/sort.xl:136:/// @cost input that is one run.
-./collections/sort.xl:338:/// @cost `n log n` calls to `cmp` in the worst case, and `log n` stack frames.
-./collections/sort.xl:450:/// @cost `n log k` calls to `cmp`, no allocation: cheaper than a full sort when `k` is small.
-./collections/sort.xl:460:/// @cost `O(n)` calls to `cmp` on average and `O(n log n)` at worst, no allocation.
-./collections/sort.xl:481:/// @cost up to `n - 1` calls to `cmp`, stopping at the first element out of order.
-./collections/sort.xl:492:/// @cost one counting pass, then one pass per byte in which the values differ (at most 4), and a buffer of `n`
-./collections/sort.xl:493:/// @cost words.
-./collections/sort.xl:500:/// @cost one counting pass, then one pass per byte in which the values differ (at most 8), and a buffer of `n`
-./collections/sort.xl:501:/// @cost words.
-./collections/sort.xl:548:/// @cost at most `a.length() + b.length() - 1` calls to `cmp` and one allocation.
+./collections/sort.xl:82:/// @cost `n log n` calls to `cmp` and one buffer of `n` elements; no buffer up to 8 elements, and no merge for two
+./collections/sort.xl:83:/// @cost runs that are already in order, so sorted input costs `n` comparisons per pass and is only copied.
+./collections/sort.xl:140:/// @cost `n log n` comparisons on average and at worst, one buffer of `n` elements; none up to 16 elements and for
+./collections/sort.xl:141:/// @cost input that is one run.
+./collections/sort.xl:473:/// @cost `n log n` calls to `cmp` in the worst case, and `log n` stack frames.
+./collections/sort.xl:585:/// @cost `n log k` calls to `cmp`, no allocation: cheaper than a full sort when `k` is small.
+./collections/sort.xl:595:/// @cost `O(n)` calls to `cmp` on average and `O(n log n)` at worst, no allocation.
+./collections/sort.xl:616:/// @cost up to `n - 1` calls to `cmp`, stopping at the first element out of order.
+./collections/sort.xl:627:/// @cost one counting pass, then one pass per byte in which the values differ (at most 4), and a buffer of `n`
+./collections/sort.xl:628:/// @cost words.
+./collections/sort.xl:635:/// @cost one counting pass, then one pass per byte in which the values differ (at most 8), and a buffer of `n`
+./collections/sort.xl:636:/// @cost words.
+./collections/sort.xl:683:/// @cost at most `a.length() + b.length() - 1` calls to `cmp` and one allocation.
 ./collections/unionfind.xl:8:/// @cost two words per element.
 ./collections/vec.xl:104:    /// @cost `O(1)`; `reserve` is called only when the slots are full, so the usual push is one
 ./collections/vec.xl:105:    /// @cost comparison and one write.
@@ -638,7 +638,7 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/vec.xl:248:    /// @todo declared elsewhere without such an import does not resolve here, so it uses `sortBy`.
 ```
 
-### @safety (22)
+### @safety (28)
 
 ```
 ./collections/deque.xl:42:    /// @safety `i` must be below `len`; every public method bounds it first.
@@ -646,17 +646,23 @@ which keeps the view in the same commit as the tag it came from.
 ./collections/hash.xl:46:    /// @safety lookup key of the same `K`, so the cast inside an implementation is sound.
 ./collections/hash.xl:154:/// @safety `at + 8` must not exceed the length of `data`; the only caller tests `i + 8 <= n`.
 ./collections/hash.xl:166:/// @safety `at + n` must not exceed the length of `data`.
-./collections/sort.xl:33:/// @safety `i` must be within the array `p` points to.
-./collections/sort.xl:39:/// @safety both indices must be within the array.
-./collections/sort.xl:49:/// @safety `j <= i`, within the array.
-./collections/sort.xl:62:/// @safety `lo <= hi`, and `hi` must not exceed the array.
-./collections/sort.xl:76:/// @safety `p` must point to `n` initialized elements.
-./collections/sort.xl:99:/// @safety `p` and `buf` hold `n` slots each.
-./collections/sort.xl:208:/// @safety `buf` holds as many slots as `p`, at the same indices.
-./collections/sort.xl:304:/// @safety `lo <= mid <= hi`, within both arrays.
-./collections/sort.xl:382:/// @safety `hi - lo` must be at least 3.
-./collections/sort.xl:412:/// @safety `1 <= k <= hi - lo`, within the array.
-./collections/sort.xl:557:/// @safety `out` has room for all of them, so that no push allocates.
+./collections/sort.xl:38:/// @safety `i` must be within the array `p` points to.
+./collections/sort.xl:44:/// @safety both indices must be within the array.
+./collections/sort.xl:54:/// @safety `j <= i`, within the array.
+./collections/sort.xl:67:/// @safety `lo <= hi`, and `hi` must not exceed the array.
+./collections/sort.xl:81:/// @safety `p` must point to `n` initialized elements.
+./collections/sort.xl:104:/// @safety `p` and `buf` hold `n` slots each.
+./collections/sort.xl:214:/// @safety `s` and `d` hold four slots each and do not overlap.
+./collections/sort.xl:237:/// @safety `n >= 2`; `s` and `d` hold `n` slots each and do not overlap.
+./collections/sort.xl:274:/// @safety `n >= 4`; `p` and `d` hold `n` slots, `spare` eight, and none overlaps another.
+./collections/sort.xl:299:/// @safety `n <= QUICK_SMALL`; `halves` holds `n` slots and `merged` `QUICK_SMALL`, and none overlaps another.
+./collections/sort.xl:313:/// @safety `buf` holds as many slots as `p`, at the same indices, and `spare` `QUICK_SMALL` slots outside them.
+./collections/sort.xl:372:/// @safety `p` must not be the first one.
+./collections/sort.xl:380:/// @safety the slot it picks lies in the buffer.
+./collections/sort.xl:439:/// @safety `lo <= mid <= hi`, within both arrays.
+./collections/sort.xl:517:/// @safety `hi - lo` must be at least 3.
+./collections/sort.xl:547:/// @safety `1 <= k <= hi - lo`, within the array.
+./collections/sort.xl:692:/// @safety `out` has room for all of them, so that no push allocates.
 ./str/fmt.xl:59:/// @safety `p` must point to `n` readable bytes, and a `Writer` must only read its argument (the `Writer` contract).
 ./str/fmtfloat.xl:352:/// @safety `p` must have room for every `put`; `putShortestExact` checks the whole length before the first one.
 ./str/fmtspec.xl:552:/// @safety `buf` must hold `cap` writable bytes.
@@ -665,5 +671,5 @@ which keeps the view in the same commit as the tag it came from.
 ./str/unicode.xl:70:/// @safety `at` must be at or below `s.length()`.
 ```
 
-Total: 462 tag lines.
+Total: 468 tag lines.
 <!-- END COLLECTED TAGS -->
