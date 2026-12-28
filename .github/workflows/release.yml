@@ -1,21 +1,20 @@
 name: release
 
-# Publishes a release of the standard library: release-please.yml dispatches it on the tag it made, whose GitHub release is a draft
-# until this workflow has tested the tag and uploaded the archive; a version tag pushed by hand starts it too. The stdlib is a package named by this repository and versioned
-# by git tags (`xlang-docs/compiler/packages.md`), so the tag itself is the release; this workflow tests it, then attaches a source archive
-# and its checksum to a GitHub release.
+# Publishes a release of the standard library. release-please.yml starts it on main; the GitHub release is a draft without a git tag
+# until this workflow has tested the tree and uploaded the source archive and its checksum. The stdlib is a package versioned by git
+# tags (`xlang-docs/compiler/packages.md`) and installers read the tags, so the tag is made last: publishing the draft makes it, on
+# the commit this run tested. A run that fails leaves no tag.
 #
 # Tags: vMAJOR.MINOR.PATCH is a stable release; a tag with a suffix after `-` (v1.2.0-rc.1, v1.2.0-test) is marked a pre-release.
-# Can also be re-run for an existing tag from the Actions tab.
+# After a failure re-run the failed jobs, or push the fix and start a new run:
+#
+#   gh workflow run release.yml --ref main -f tag=vX.Y.Z
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to (re)release, e.g. v0.1.0"
+        description: "The version of .release-please-manifest.json, not published yet, e.g. v2.3.4"
         required: true
         type: string
 
@@ -23,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
@@ -35,17 +34,21 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@v4
       - id: meta
         shell: bash
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
+          tag: ${{ inputs.tag }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-$REF_NAME}"
+          [ "$REF" = refs/heads/main ] || { echo "error: a release is made from main, not from $REF" >&2; exit 1; }
           # The package system accepts vMAJOR.MINOR.PATCH with an optional -suffix (packages.md, "Version tags").
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "error: tag '$tag' must look like v1.2.3 or v1.2.3-rc.1" >&2; exit 1; }
           version="${tag#v}"
+          declared="$(jq -r '.["."]' .release-please-manifest.json)"
+          [ "$declared" = "$version" ] || { echo "error: .release-please-manifest.json has '$declared' but the tag is '$tag'" >&2; exit 1; }
+          [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ] || { echo "error: $tag is released already" >&2; exit 1; }
           prerelease=false
           case "$version" in *-*) prerelease=true ;; esac
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
@@ -64,10 +67,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.meta.outputs.tag }}
       - name: Source archive
         shell: bash
         env:
@@ -81,7 +83,8 @@ jobs:
           cp -R src/. "dist/$name/"
           tar -czf "dist/$name.tar.gz" -C dist "$name"
           (cd dist && sha256sum "$name.tar.gz" >checksums.txt)
-      - name: Create the release
+      # The files go to the draft first; publishing it is the last step and makes the tag.
+      - name: Publish the release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,12 +92,17 @@ jobs:
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
           set -euo pipefail
-          flags=(--generate-notes --title "$TAG")
-          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.tar.gz dist/checksums.txt --clobber
-            # The draft of release-please becomes public only now, with its archive in place.
-            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then gh release edit "$TAG" --draft=false; fi
-          else
-            gh release create "$TAG" dist/*.tar.gz dist/checksums.txt "${flags[@]}"
+          # release-please made the draft; without one, the notes are the section of CHANGELOG.md.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            awk -v head="## [${TAG#v}]" 'index($0, "## [") == 1 { on = index($0, head) == 1 } on' CHANGELOG.md >"$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           fi
+          gh release upload "$TAG" dist/*.tar.gz dist/checksums.txt --clobber
+          flags=(--draft=false --target "$GITHUB_SHA")
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); else flags+=(--prerelease=false --latest); fi
+          gh release edit "$TAG" "${flags[@]}"
+      # It opened no pull request while this release was on its way.
+      - name: Start release-please
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release-please.yml --ref main

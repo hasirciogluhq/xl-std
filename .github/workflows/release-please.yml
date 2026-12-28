@@ -2,13 +2,14 @@ name: release-please
 
 # release-please (https://github.com/googleapis/release-please) keeps one release pull request open
 # on main. It reads the Conventional Commits pushed since the last release, picks the next version
-# and updates .release-please-manifest.json and CHANGELOG.md. Merging that pull request tags the
-# merge commit and creates the GitHub release as a draft.
+# and updates .release-please-manifest.json and CHANGELOG.md. Merging that pull request creates
+# the GitHub release as a draft, without a git tag: "force-tag-creation" must stay out of
+# release-please-config.json. Installers read the tags, and a tag without an archive breaks them.
 #
-# A tag that a workflow creates with the run's token starts no workflow run, so this job then
-# dispatches release.yml on the tag: it tests the tag, uploads the archive and publishes the draft.
-# Installers take the newest release, and a draft is invisible to them, so nobody ever gets a
-# release without its archive.
+# This job then starts release.yml on main: it tests the tree, uploads the archive and publishes the
+# draft, which makes the tag. Until then the version of .release-please-manifest.json has no tag and
+# release-please would not find where the next release begins, so it opens no pull request;
+# release.yml starts this workflow again after the release.
 #
 # The repository setting "Allow GitHub Actions to create and approve pull requests" (Settings,
 # Actions, General) must be on, or release-please cannot open its pull request.
@@ -32,9 +33,25 @@ jobs:
   release-please:
     runs-on: ubuntu-24.04
     steps:
+      - name: Look for a release on its way
+        id: last
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GH_REPO/contents/.release-please-manifest.json?ref=main" | jq -r '.["."]')"
+          tagged="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
+            | jq --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)')"
+          if [ "$tagged" = false ]; then echo "$tag is not published yet: no pull request for the next release"; fi
+          echo "tagged=$tagged" >> "$GITHUB_OUTPUT"
+
       - id: release
         uses: googleapis/release-please-action@v5.0.4
         with:
+          skip-github-pull-request: ${{ steps.last.outputs.tagged != 'true' }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
@@ -44,4 +61,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.release.outputs.tag_name }}
-        run: gh workflow run release.yml --ref "$TAG" -f tag="$TAG"
+        run: gh workflow run release.yml --ref main -f tag="$TAG"
