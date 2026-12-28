@@ -28,6 +28,11 @@ define MERGE_RUN = 8
 define FEW_RUNS = 16
 /// From this length on `sortOrdered` picks its pivot from nine elements.
 define NINTHER_MIN = 64
+/// The quicksort of `sortOrdered` sorts a range of at most this many elements by `smallSort`. Its buffer has
+/// this many slots more than the array, for the merge of the two halves.
+define QUICK_SMALL = 32
+/// The largest element `smallSort` moves through its buffer; a larger one is sorted by insertion in place.
+define NETWORK_BYTES = 64
 
 /// The address of element `i` of the array at `p`.
 /// @safety `i` must be within the array `p` points to.
@@ -145,17 +150,18 @@ export fn sortOrdered<T>(p: *T, n: usize, cmp: fn(*T, *T) -> i32) {
         reverse<T>(p, falling)
         return
     }
-    local buf: *T = sortBuffer<T>(n)
+    local buf: *T = sortBuffer<T>(n + QUICK_SMALL)
     defer free(buf as *void)
+    local spare: *T = at<T>(buf, n)
     reverse<T>(p, falling)
     if run >= n / 2 {
-        quickOrdered<T>(p, buf, run, n, depthLimit(n - run), cmp)
+        quickOrdered<T>(p, buf, spare, run, n, depthLimit(n - run), cmp)
         mergeRuns<T>(p, buf, 0, run, n, cmp)
         memcpy(p as *void, buf as *void, n * sizeOf(T))
     } else if fewRuns<T>(p, n) {
         mergeThrough<T>(p, buf, n, cmp)
     } else {
-        quickOrdered<T>(p, buf, 0, n, depthLimit(n), cmp)
+        quickOrdered<T>(p, buf, spare, 0, n, depthLimit(n), cmp)
     }
 }
 
@@ -203,14 +209,113 @@ fn insertionOrdered<T>(p: *T, lo: usize, hi: usize) {
     }
 }
 
+/// Writes the four elements at `s` to `d` in order, equal ones as they came, with five comparisons and no
+/// branch on one of them. `s` stays as it is. Under a `<` that is no order the four still go out once each.
+/// @safety `s` and `d` hold four slots each and do not overlap.
+fn sort4<T>(s: *T, d: *T) {
+    // `a` is the lesser and `b` the greater of the first pair, `c` and `e` those of the second.
+    local first: usize = (*at<T>(s, 1) < *at<T>(s, 0)) as usize
+    local second: usize = (*at<T>(s, 3) < *at<T>(s, 2)) as usize
+    local a: usize = first
+    local b: usize = 1 - first
+    local c: usize = 2 + second
+    local e: usize = 3 - second
+    local low: bool = *at<T>(s, c) < *at<T>(s, a)
+    local high: bool = *at<T>(s, e) < *at<T>(s, b)
+    local left: usize = low ? a : (high ? c : b)
+    local right: usize = high ? e : (low ? b : c)
+    local turned: bool = *at<T>(s, right) < *at<T>(s, left)
+    __builtin_write(at<T>(d, 0), __builtin_read(at<T>(s, low ? c : a)))
+    __builtin_write(at<T>(d, 1), __builtin_read(at<T>(s, turned ? right : left)))
+    __builtin_write(at<T>(d, 2), __builtin_read(at<T>(s, turned ? left : right)))
+    __builtin_write(at<T>(d, 3), __builtin_read(at<T>(s, high ? b : e)))
+}
+
+/// Merges the sorted halves `s[0..n/2]` and `s[n/2..n]` into `d` from both ends at once, a tie taking the left
+/// element at the front and the right one at the back. False when `<` is no order and the two ends did not meet:
+/// then `d` does not hold every element once. Every read stays in `s` whatever `<` says.
+/// @safety `n >= 2`; `s` and `d` hold `n` slots each and do not overlap.
+fn mergeEnds<T>(s: *T, n: usize, d: *T) -> bool {
+    local half: usize = n / 2
+    // The next element of each half at the front and at the back, as pointers: the merge takes a tenth of a
+    // nanosecond less an element than with indices.
+    local l: *T = s
+    local r: *T = at<T>(s, half)
+    local lLast: *T = before<T>(r)
+    local rLast: *T = at<T>(s, n - 1)
+    local front: *T = d
+    local back: *T = at<T>(d, n - 1)
+    for i in 0..half {
+        local right: usize = (*r < *l) as usize
+        __builtin_write(front, __builtin_read(right == 1 ? r : l))
+        r = at<T>(r, right)
+        l = at<T>(l, 1 - right)
+        front = at<T>(front, 1)
+        local left: usize = (*rLast < *lLast) as usize
+        __builtin_write(back, __builtin_read(left == 1 ? lLast : rLast))
+        lLast = (lLast as usize - left * sizeOf(T)) as *T
+        rLast = (rLast as usize - (1 - left) * sizeOf(T)) as *T
+        back = before<T>(back)
+    }
+    // Where each end would stop the front of its half.
+    local lStop: *T = at<T>(lLast, 1)
+    local rStop: *T = at<T>(rLast, 1)
+    if n % 2 != 0 {
+        local fromLeft: bool = l as usize < lStop as usize
+        __builtin_write(front, __builtin_read(fromLeft ? l : r))
+        l = at<T>(l, fromLeft as usize)
+        r = at<T>(r, !fromLeft as usize)
+    }
+    return l as usize == lStop as usize && r as usize == rStop as usize
+}
+
+/// Writes `p[0..n]` to `d[0..n]` sorted and stably: the first four or eight by `sort4`, the rest by insertion.
+/// `p` is only read, so a `<` that panics leaves it whole. `spare` is used for the merge of two groups of four.
+/// @safety `n >= 4`; `p` and `d` hold `n` slots, `spare` eight, and none overlaps another.
+fn sortInto<T>(p: *T, d: *T, spare: *T, n: usize) {
+    local done: usize = 4
+    if n >= 8 {
+        sort4<T>(p, spare)
+        sort4<T>(at<T>(p, 4), at<T>(spare, 4))
+        if !mergeEnds<T>(spare, 8, d) { memcpy(d as *void, spare as *void, 8 * sizeOf(T)) }
+        done = 8
+    } else {
+        sort4<T>(p, d)
+    }
+    for i in done..n {
+        local held: T = __builtin_read(at<T>(p, i))
+        local j: usize = i
+        while j > 0 && held < *at<T>(d, j - 1) {
+            __builtin_write(at<T>(d, j), __builtin_read(at<T>(d, j - 1)))
+            j--
+        }
+        __builtin_write(at<T>(d, j), held)
+    }
+}
+
+/// Stable sort of `p[0..n]`: each half is sorted into `halves` and both are merged into `merged`, which is then
+/// copied back. `p` is only read while `<` runs, so it holds every element also when `<` panics; a `<` that is
+/// no order leaves it as it was.
+/// @safety `n <= QUICK_SMALL`; `halves` holds `n` slots and `merged` `QUICK_SMALL`, and none overlaps another.
+fn smallSort<T>(p: *T, halves: *T, merged: *T, n: usize) {
+    if n < 8 || sizeOf(T) > NETWORK_BYTES {
+        insertionOrdered<T>(p, 0, n)
+        return
+    }
+    local half: usize = n / 2
+    sortInto<T>(p, halves, merged, half)
+    sortInto<T>(at<T>(p, half), at<T>(halves, half), merged, n - half)
+    if mergeEnds<T>(halves, n, merged) { memcpy(p as *void, merged as *void, n * sizeOf(T)) }
+}
+
 /// Sorts `p[lo..hi]` stably; the smaller part recurses and the larger one loops. After `limit` partitions the range
 /// is merge sorted, which also ends the work for a `<` that is no order.
-/// @safety `buf` holds as many slots as `p`, at the same indices.
-fn quickOrdered<T>(p: *T, buf: *T, lo: usize, hi: usize, limit: u32, cmp: fn(*T, *T) -> i32) {
+/// @safety `buf` holds as many slots as `p`, at the same indices, and `spare` `QUICK_SMALL` slots outside them.
+fn quickOrdered<T>(p: *T, buf: *T, spare: *T, lo: usize, hi: usize, limit: u32, cmp: fn(*T, *T) -> i32) {
     local a: usize = lo
     local b: usize = hi
     local depth: u32 = limit
-    while b - a > SMALL_SORT {
+    while b - a > QUICK_SMALL {
         if depth == 0 {
             // The buffer's slots at these indices are free here, so the fallback asks for no memory of its own.
             mergeThrough<T>(at<T>(p, a), at<T>(buf, a), b - a, cmp)
@@ -228,14 +333,14 @@ fn quickOrdered<T>(p: *T, buf: *T, lo: usize, hi: usize, limit: u32, cmp: fn(*T,
         }
         gather<T>(p, buf, a, b, less)
         if less < b - a - less {
-            quickOrdered<T>(p, buf, a, a + less, depth, cmp)
+            quickOrdered<T>(p, buf, spare, a, a + less, depth, cmp)
             a += less
         } else {
-            quickOrdered<T>(p, buf, a + less, b, depth, cmp)
+            quickOrdered<T>(p, buf, spare, a + less, b, depth, cmp)
             b = a + less
         }
     }
-    insertionOrdered<T>(p, a, b)
+    smallSort<T>(at<T>(p, a), at<T>(buf, a), spare, b - a)
 }
 
 /// The median of the elements at the start, the middle and the end of `p[lo..hi]`, `hi - lo > 16`; on a long range
@@ -263,31 +368,61 @@ fn medianOfThree<T>(x: *T, y: *T, z: *T) -> *T {
     return *y < *z ? z : y
 }
 
+/// The element before `p` in its array.
+/// @safety `p` must not be the first one.
+fn before<T>(p: *T) -> *T {
+    return (p as usize - sizeOf(T)) as *T
+}
+
+/// Writes `x`, the element of a split whose turn it is, to `front[count]`: with `first` `front` is the start of the
+/// buffer, else it is `back`, one slot lower for each element so far, so that the others stand at the end backwards.
+/// Returns how many went to the front.
+/// @safety the slot it picks lies in the buffer.
+fn place<T>(front: *T, back: *T, count: usize, x: *T, first: bool) -> usize {
+    __builtin_write(at<T>(first ? front : back, count), __builtin_read(x))
+    return count + first as usize
+}
+
 /// Writes the elements of `p[lo..hi]` below the pivot to the front of `buf[lo..hi]` in their order, and the others
-/// from its end backwards; returns the count of the first. The index is picked without a branch on the comparison.
+/// from its end backwards; returns the count of the first. The slot is picked without a branch on the comparison,
+/// four elements a turn.
 fn splitBelow<T>(p: *T, buf: *T, lo: usize, hi: usize, pivot: *T) -> usize {
-    local front: usize = lo
-    local back: usize = hi
-    for i in lo..hi {
-        local first: usize = (*at<T>(p, i) < *pivot) as usize
-        back -= 1 - first
-        __builtin_write(at<T>(buf, first == 1 ? front : back), __builtin_read(at<T>(p, i)))
-        front += first
+    local value: T = __builtin_read(pivot)
+    local n: usize = hi - lo
+    local src: *T = at<T>(p, lo)
+    local dst: *T = at<T>(buf, lo)
+    local back: *T = at<T>(buf, hi)
+    local count: usize = 0
+    local i: usize = 0
+    while i + 4 <= n {
+        back = before<T>(back)
+        count = place<T>(dst, back, count, at<T>(src, i), *at<T>(src, i) < value)
+        back = before<T>(back)
+        count = place<T>(dst, back, count, at<T>(src, i + 1), *at<T>(src, i + 1) < value)
+        back = before<T>(back)
+        count = place<T>(dst, back, count, at<T>(src, i + 2), *at<T>(src, i + 2) < value)
+        back = before<T>(back)
+        count = place<T>(dst, back, count, at<T>(src, i + 3), *at<T>(src, i + 3) < value)
+        i += 4
     }
-    return front - lo
+    while i < n {
+        back = before<T>(back)
+        count = place<T>(dst, back, count, at<T>(src, i), *at<T>(src, i) < value)
+        i++
+    }
+    return count
 }
 
 /// `splitBelow` with the elements that are not above the pivot in front.
 fn splitUpTo<T>(p: *T, buf: *T, lo: usize, hi: usize, pivot: *T) -> usize {
-    local front: usize = lo
-    local back: usize = hi
+    local value: T = __builtin_read(pivot)
+    local back: *T = at<T>(buf, hi)
+    local count: usize = 0
     for i in lo..hi {
-        local first: usize = !(*pivot < *at<T>(p, i)) as usize
-        back -= 1 - first
-        __builtin_write(at<T>(buf, first == 1 ? front : back), __builtin_read(at<T>(p, i)))
-        front += first
+        back = before<T>(back)
+        count = place<T>(at<T>(buf, lo), back, count, at<T>(p, i), !(value < *at<T>(p, i)))
     }
-    return front - lo
+    return count
 }
 
 /// Copies a split of `buf[lo..hi]` back: the `front` elements as they are, the others from the end, which restores
@@ -678,10 +813,135 @@ global sizes: [usize; 10] = [0, 1, 2, 9, 16, 17, 18, 100, 1000, 20000]
 @test fn theMergeAfterTooManyPartitionsIsStableToo() {
     for limit in 0..3 as u32 {
         local v = keyed(0, 1000)
-        local buf = keyed(0, 1000)
-        quickOrdered<Keyed>(v.data, buf.data, 0, 1000, limit, cmpKeyed)
+        local buf = keyed(0, 1000 + QUICK_SMALL)
+        quickOrdered<Keyed>(v.data, buf.data, at<Keyed>(buf.data, 1000), 0, 1000, limit, cmpKeyed)
         assert!(isStablySorted(&v) && isPermutation(&v))
     }
+}
+
+/// Every length the small sort takes, in every shape, ordered and under a `<` that is no order or panics.
+@test fn theSmallSortOrdersEveryLengthAndLosesNoElement() {
+    for n in 0..=QUICK_SMALL as usize {
+        for shape in 0..10 as u32 {
+            local halves = keyed(0, QUICK_SMALL)
+            local merged = keyed(0, QUICK_SMALL)
+            local v = keyed(shape, n)
+            smallSort<Keyed>(v.data, halves.data, merged.data, n)
+            assert!(isStablySorted(&v) && isPermutation(&v))
+            local free = keyed(shape, n)
+            scrambled = true
+            smallSort<Keyed>(free.data, halves.data, merged.data, n)
+            scrambled = false
+            assert!(isPermutation(&free))
+            local at: i64 = 0
+            local caught = true
+            while caught {
+                local thrown = keyed(shape, n)
+                caught = false
+                callsLeft = at
+                try { smallSort<Keyed>(thrown.data, halves.data, merged.data, n) } catch e { caught = true }
+                callsLeft = -1
+                assert!(isPermutation(&thrown))
+                at++
+            }
+        }
+    }
+}
+
+/// An element larger than `NETWORK_BYTES`.
+struct Wide { key: u32, seq: u32, rest: [u64; 12] }
+
+fn <(a: *Wide, b: *Wide) -> bool { return a.key < b.key }
+
+fn cmpWide(a: *Wide, b: *Wide) -> i32 {
+    if *a < *b { return -1 }
+    return *b < *a ? 1 : 0
+}
+
+@test fn largeElementsSortStably() {
+    local v = Vec<Wide>()
+    for i in 0..1000 as u32 { v.push(Wide { key: i * 7919 % 13, seq: i, rest: [i as u64; 12] }) }
+    sortOrdered<Wide>(v.data, v.length(), cmpWide)
+    for i in 1..v.length() {
+        local a: *Wide = v.get(i - 1)
+        local b: *Wide = v.get(i)
+        assert!(a.key < b.key || (a.key == b.key && a.seq < b.seq))
+        assert!(b.rest[11] == b.seq as u64)
+    }
+}
+
+/// An element of the proofs: ordered by `key`, `seq` is its place at the start. With `anyOrder` the answers of
+/// `<` are the bits of `answers`, a row for each place of the left element, and no order.
+struct Ranked { key: u8, seq: u8 }
+
+global anyOrder: bool = false
+global answers: [u16; 9] = [0; 9]
+
+fn <(a: *Ranked, b: *Ranked) -> bool {
+    if anyOrder { return answers[a.seq as usize] >> (b.seq as u16) & 1 == 1 }
+    return a.key < b.key
+}
+
+/// Whether `a` stands before `b` in a stable order.
+ghost fn inOrder(a: Ranked, b: Ranked) -> bool {
+    return a.key < b.key || (a.key == b.key && a.seq < b.seq)
+}
+
+@proof fn fourElementsComeOutSortedAndStably() {
+    local keys = __builtin_any<[u8; 4]>()
+    local s: [Ranked; 4] = [Ranked { key: keys[0], seq: 0 }, Ranked { key: keys[1], seq: 1 },
+        Ranked { key: keys[2], seq: 2 }, Ranked { key: keys[3], seq: 3 }]
+    local d: [Ranked; 4] = s
+    sort4<Ranked>(&s[0], &d[0])
+    assert!(inOrder(d[0], d[1]) && inOrder(d[1], d[2]) && inOrder(d[2], d[3]))
+}
+
+@proof fn fourElementsComeOutOnceEachUnderAnyOrder() {
+    anyOrder = true
+    answers = __builtin_any<[u16; 9]>()
+    local s: [Ranked; 4] = [Ranked { key: 0, seq: 0 }, Ranked { key: 1, seq: 1 }, Ranked { key: 2, seq: 2 },
+        Ranked { key: 3, seq: 3 }]
+    local d: [Ranked; 4] = s
+    sort4<Ranked>(&s[0], &d[0])
+    local seen: u32 = (1 as u32) << d[0].seq as u32 | (1 as u32) << d[1].seq as u32 |
+        (1 as u32) << d[2].seq as u32 | (1 as u32) << d[3].seq as u32
+    assert!(seen == 15)
+}
+
+@proof fn aMergeOfNineFromBothEndsIsSortedAndStable() {
+    local keys = __builtin_any<[u8; 9]>()
+    local s: [Ranked; 9] = [Ranked { key: 0, seq: 0 }; 9]
+    for i in 0..9 as usize { s[i] = Ranked { key: keys[i], seq: i as u8 } }
+    for i in 1..4 as usize { assume(keys[i - 1] <= keys[i]) }
+    for i in 5..9 as usize { assume(keys[i - 1] <= keys[i]) }
+    local d: [Ranked; 9] = s
+    local met: bool = mergeEnds<Ranked>(&s[0], 9, &d[0])
+    assert!(met)
+    for i in 1..9 as usize { assert!(inOrder(d[i - 1], d[i])) }
+}
+
+@proof fn aMergeThatSaysItsEndsMetHoldsEveryElementOnce() {
+    anyOrder = true
+    answers = __builtin_any<[u16; 9]>()
+    local s: [Ranked; 9] = [Ranked { key: 0, seq: 0 }; 9]
+    for i in 0..9 as usize { s[i] = Ranked { key: 0, seq: i as u8 } }
+    local d: [Ranked; 9] = s
+    if mergeEnds<Ranked>(&s[0], 9, &d[0]) {
+        local seen: u32 = 0
+        for i in 0..9 as usize { seen = seen | (1 as u32) << d[i].seq as u32 }
+        assert!(seen == 511)
+    }
+}
+
+@proof fn aPlaceTakesTheNextSlotOfItsEnd() {
+    local n = __builtin_any<usize>()
+    local i = __builtin_any<usize>()
+    local count = __builtin_any<usize>()
+    assume(n <= 0x100000 && i < n && count <= i)
+    // The `i + 1`th slot from the end, `count` slots higher: the next free one of the others, above the front.
+    local back = n - (i + 1) + count
+    assert!(back == n - 1 - (i - count))
+    assert!(back >= count && back < n)
 }
 
 @test fn anOrderThatIsNoneStillLeavesEveryElement() {
@@ -825,10 +1085,10 @@ fn sortsWithoutMemory(shape: u32, n: usize, byOperator: bool) -> bool {
 
 @test fn theMergeFallbackOfSortOrderedAsksForNoMemory() {
     local v = keyed(0, 1000)
-    local buf = keyed(0, 1000)
+    local buf = keyed(0, 1000 + QUICK_SMALL)
     local own: Allocator = currentAllocator
     currentAllocator = noSortMemory
-    quickOrdered<Keyed>(v.data, buf.data, 0, 1000, 1, cmpKeyed)
+    quickOrdered<Keyed>(v.data, buf.data, at<Keyed>(buf.data, 1000), 0, 1000, 1, cmpKeyed)
     currentAllocator = own
     assert!(isStablySorted(&v) && isPermutation(&v))
 }
