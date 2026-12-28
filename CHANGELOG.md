@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.3](https://github.com/hasirciogluhq/xl-std/compare/v2.3.2...v2.3.3) (2026-12-28)
+
+
+### Performance
+
+* **str:** String grows through reallocate, out of line ([#47](https://github.com/hasirciogluhq/xl-std/issues/47)) ([57f4ddb](https://github.com/hasirciogluhq/xl-std/commit/57f4ddb523cae9c89427c5b997e9026b00e89b7f))
+
 ## [2.3.2](https://github.com/hasirciogluhq/xl-std/compare/v2.3.1...v2.3.2) (2026-12-28)
 
 
