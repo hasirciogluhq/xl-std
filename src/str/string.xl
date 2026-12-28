@@ -1,7 +1,7 @@
 // std/str/string: an owned, growable byte string on the registered allocator, and the functions that return
 // text as a `String`. The bytes are not NUL-free: `ptr[len] == 0` whenever `cap > 0`, so `cstr()` is a C string.
 // Embedded NUL bytes are kept. No small-string optimization: a non-empty String always allocates.
-from "../mem/mem" import allocate, free
+from "../mem/mem" import free, reallocate
 from "../mem/memory" import memcpy
 from "../collections/vec" import Vec
 from "str" import fromParts, view, eq, find, findLast, contains, startsWith, endsWith
@@ -17,6 +17,34 @@ define LARGEST = 0x7fffffffffffffff
 #else
 define LARGEST = 0x7fffffff
 #endif
+
+struct Buffer { ptr: *u8, cap: usize }
+
+/// A buffer for at least `n > cap` bytes and a NUL, max(n, 2 * cap, 15) of them, that holds the first `len` bytes of
+/// `ptr`, which is freed when `cap > 0`. `ptr` is nil, with the old buffer untouched, when there is none.
+///
+/// It takes the fields by value and `tryReserve` only stores what comes back, so that method stays small enough to be
+/// inlined: then no address of the String leaves a loop that appends to it, and its fields can stay in registers.
+@noinline fn movedBuffer(ptr: *u8, len: usize, cap: usize, n: usize) -> Buffer {
+    local none = Buffer { ptr: nil, cap: 0 }
+    if n >= LARGEST {
+        return none
+    }
+    local want: usize = n
+    if cap * 2 > want {
+        want = cap * 2
+    }
+    if want < 15 {
+        want = 15
+    }
+    // `ptr` is nil and `len` 0 while nothing is allocated, which `reallocate` takes as a first allocation.
+    local fresh: *u8 = reallocate(cap > 0 ? ptr as *void : nil, len, want + 1, 1) as *u8
+    if fresh == nil {
+        return none
+    }
+    fresh[len] = 0
+    return Buffer { ptr: fresh, cap: want }
+}
 
 export class String {
     ptr: *u8     // nil when cap == 0
@@ -100,29 +128,12 @@ export class String {
         if n <= self.cap {
             return true
         }
-        if n >= LARGEST {
+        local fresh = movedBuffer(self.ptr, self.len, self.cap, n)
+        if fresh.ptr == nil {
             return false
         }
-        local want: usize = n
-        if self.cap * 2 > want {
-            want = self.cap * 2
-        }
-        if want < 15 {
-            want = 15
-        }
-        local fresh: *u8 = allocate(want + 1, 1) as *u8
-        if fresh == nil {
-            return false
-        }
-        if self.len > 0 {
-            memcpy(fresh as *void, self.ptr as *void, self.len)
-        }
-        fresh[self.len] = 0
-        if self.cap > 0 {
-            free(self.ptr as *void)
-        }
-        self.ptr = fresh
-        self.cap = want
+        self.ptr = fresh.ptr
+        self.cap = fresh.cap
         return true
     }
 
