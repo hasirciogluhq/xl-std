@@ -14,16 +14,66 @@
 // is added to the module that uses the attribute, so the names it needs from std are imported there under names
 // made from the type's (`deriveFmtPoint`), which never clash with the module's own.
 //
-// Only a struct or a class is derived; on another declaration the functions return nothing. The description names no
-// base class, so on a derived class the three leave the fields of the base out. `clone` and `defaultValue` are in
-// build.xl and take a struct only.
-from "../meta/decl" import parseDecl
+// Only a struct or a class is derived; on another declaration the functions return nothing. `clone` and
+// `defaultValue` are in build.xl.
+//
+// A derived class covers its base class first. The description holds no field of the base, so the generated code
+// converts `self` to the base and asks it. Every method is inherited, so a base that lacks one would be answered by
+// its own base, without the fields in between. Each call therefore passes a pointer of the base's exact type, which
+// does not convert: the compiler refuses the call. For `equality` that is the `other` of the base's `==`; `display`
+// and `hashKey` add `deriveDisplayFields`, `deriveHashFields` and `deriveEqualsKeyFields` to each class, with the
+// fields of the whole chain up to it.
+from "../meta/decl" import Decl, parseDecl
 from "../meta/source" import Source
 from "../str/string" import String
 from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER, kindOf, isGeneric, derivable, implHead
 
+/// `local NAME = VALUE as *Base`.
+fn writeUpcast(src: *Source, d: *Decl, name: str, value: str) {
+    src.indent()
+    src.put("local ")
+    src.put(name)
+    src.put(" = ")
+    src.put(value)
+    src.put(" as *")
+    src.putString(&d.base)
+    src.put("\n")
+}
+
+/// Ends a line that asks the base: the compiler shows the line when the base cannot answer, so the comment says what
+/// the base needs.
+fn writeBaseNeed(src: *Source, d: *Decl, derive: str, need: str) {
+    src.put("  // derive(")
+    src.put(derive)
+    src.put("): the base class `")
+    src.putString(&d.base)
+    src.put("` needs ")
+    src.put(need)
+    src.put("\n")
+}
+
+/// `fn NAME(self: *T, `: the head of a method of a class in an inherent `impl`, where a plain `self` is by value.
+fn writeMethodHead(src: *Source, d: *Decl, name: str) {
+    src.indent()
+    src.put("fn ")
+    src.put(name)
+    src.put("(self: *")
+    src.putString(&d.typeName())
+    src.put(", ")
+}
+
+/// `local NAME: *T = self`, the pointer a method of a class passes on to prove its type.
+fn writeSelfPointer(src: *Source, d: *Decl) {
+    src.indent()
+    src.put("local deriveSelf: *")
+    src.putString(&d.typeName())
+    src.put(" = self\n")
+}
+
 /// `@equality`: `fn ==(self, other: *T) -> bool`, true when every field not marked `@skip` is equal. A `String`
-/// field compares its text; any other field compares with `==`, so its type needs one.
+/// field compares its text; any other field compares with `==`, so its type needs one. The base of a class is
+/// compared with its own `==(self, other: *Base)`, from `@equality` or written by hand in an `impl` (xlc 1.0.0-rc.27
+/// prefers an operator in the body of a base to the one of the derived class, so `a == b` does not compile then).
 @attribute export fn equality(decl: str) -> str {
     local d = parseDecl(decl)
     local src = Source()
@@ -36,6 +86,13 @@ from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER
     src.putString(&d.typeName())
     src.put(") -> bool {\n")
     src.depth++
+    if d.base.length() > 0 {
+        writeUpcast(&src, &d, "deriveBase", "self")
+        writeUpcast(&src, &d, "deriveOther", "other")
+        src.indent()
+        src.put("if !(*deriveBase == *deriveOther) { return false }")
+        writeBaseNeed(&src, &d, "equality", "`@equality` or an `==` of its own")
+    }
     src.indent()
     src.put("return true")
     for f in d.fields {
@@ -60,40 +117,17 @@ from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER
     return src.finish()
 }
 
-/// `@display`: `impl Display`, the text `Name { x: 1, y: 2 }`. Numbers, `bool`, `str`, `String` and pointers (as
-/// an address) are written directly; any other field calls its own `display`, so its type needs `impl Display`.
-/// `@rename("label")` on a field changes the name written for it.
-@attribute export fn display(decl: str) -> str {
-    local d = parseDecl(decl)
-    local src = Source()
-    if !derivable(&d) { return src.finish() }
-    local fmt = String("deriveFmt")
-    fmt.append(&d.name)
-    local iface = String("deriveDisplay")
-    iface.append(&d.name)
-    src.put("from \"std/str/fmtspec\" import format as ")
-    src.putString(&fmt)
-    src.put("\nfrom \"std/str/fmt\" import Display as ")
-    src.putString(&iface)
-    src.put("\nfrom \"std/str/string\" import String as deriveString")
-    src.putString(&d.name)
-    src.put("\n")
-    implHead(&src, &d, iface.asStr())
-    src.indent()
-    src.put("fn display(self, out: *deriveString")
-    src.putString(&d.name)
-    src.put(") {\n")
-    src.depth++
-    src.indent()
-    src.put("out.append(")
-    local head = d.name.clone()
-    head.append(" {")
-    src.quoted(&head)
-    src.put(")\n")
+/// The statements that append each field not marked `@skip` as `label: value`, separated by commas. After a base
+/// (`d.base`) the separator of the first one depends on `deriveAny`, whether the base has written a field. Returns
+/// true when there is a field to write.
+fn writeShownFields(src: *Source, d: *Decl, fmt: *String) -> bool {
     local first = true
     for f in d.fields {
         if f.has("skip") { continue }
-        local label = String(first ? " " : ", ")
+        if first && d.base.length() > 0 {
+            src.line("out.append(deriveAny ? \", \" : \" \")")
+        }
+        local label = String(!first ? ", " : d.base.length() > 0 ? "" : " ")
         label.append(&f.attrArg("rename", &f.name))
         label.append(": ")
         first = false
@@ -105,16 +139,16 @@ from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER
         local k = kindOf(&f.ty)
         local field = String("self.")
         field.append(&f.name)
-        if isGeneric(&d, &f.ty) {
+        if isGeneric(d, &f.ty) {
             // A type parameter: `format` takes whatever its instances are (numbers, `bool`, `str`, `String`).
             src.put("out.append(")
-            src.putString(&fmt)
+            src.putString(fmt)
             src.put("(\"{}\", ")
             src.putString(&field)
             src.put("))\n")
         } else if k == SIGNED || k == UNSIGNED || k == FLOAT || k == BOOL || k == POINTER {
             src.put("out.append(")
-            src.putString(&fmt)
+            src.putString(fmt)
             src.put("(\"{}\", ")
             src.putString(&field)
             src.put(k == SIGNED ? " as i64" : k == UNSIGNED ? " as u64" : k == FLOAT ? " as f64" :
@@ -133,38 +167,81 @@ from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER
             src.put(".display(out)\n")
         }
     }
-    src.line(first ? "out.append(\"}\")" : "out.append(\" }\")")
+    return !first
+}
+
+/// `deriveDisplayFields` of a class: writes the fields of its whole chain and returns whether there was one.
+fn writeDisplayFields(src: *Source, d: *Decl, fmt: *String) {
+    implHead(src, d, "")
+    writeMethodHead(src, d, "deriveDisplayFields")
+    src.put("out: *deriveString")
+    src.putString(&d.name)
+    src.put(", exact: **")
+    src.putString(&d.typeName())
+    src.put(") -> bool {\n")
+    src.depth++
+    if d.base.length() > 0 {
+        writeUpcast(src, d, "deriveBase", "self")
+        src.indent()
+        src.put("local deriveAny = deriveBase.deriveDisplayFields(out, &deriveBase)")
+        writeBaseNeed(src, d, "display", "`@display`")
+    }
+    if writeShownFields(src, d, fmt) {
+        src.line("return true")
+    } else {
+        src.line(d.base.length() > 0 ? "return deriveAny" : "return false")
+    }
+    src.close()
+    src.close()
+}
+
+/// `@display`: `impl Display`, the text `Name { x: 1, y: 2 }`. Numbers, `bool`, `str`, `String` and pointers (as
+/// an address) are written directly; any other field calls its own `display`, so its type needs `impl Display`.
+/// `@rename("label")` on a field changes the name written for it. The fields of a base class come first, so the base
+/// needs `@display`.
+@attribute export fn display(decl: str) -> str {
+    local d = parseDecl(decl)
+    local src = Source()
+    if !derivable(&d) { return src.finish() }
+    local fmt = String("deriveFmt")
+    fmt.append(&d.name)
+    local iface = String("deriveDisplay")
+    iface.append(&d.name)
+    src.put("from \"std/str/fmtspec\" import format as ")
+    src.putString(&fmt)
+    src.put("\nfrom \"std/str/fmt\" import Display as ")
+    src.putString(&iface)
+    src.put("\nfrom \"std/str/string\" import String as deriveString")
+    src.putString(&d.name)
+    src.put("\n")
+    local isClass = d.kind.asStr() == "class"
+    if isClass { writeDisplayFields(&src, &d, &fmt) }
+    implHead(&src, &d, iface.asStr())
+    src.indent()
+    src.put("fn display(self, out: *deriveString")
+    src.putString(&d.name)
+    src.put(") {\n")
+    src.depth++
+    src.indent()
+    src.put("out.append(")
+    local head = d.name.clone()
+    head.append(" {")
+    src.quoted(&head)
+    src.put(")\n")
+    if isClass {
+        writeSelfPointer(&src, &d)
+        src.line("out.append(self.deriveDisplayFields(out, &deriveSelf) ? \" }\" : \"}\")")
+    } else {
+        local any = writeShownFields(&src, &d, &fmt)
+        src.line(any ? "out.append(\" }\")" : "out.append(\"}\")")
+    }
     src.close()
     src.close()
     return src.finish()
 }
 
-/// `@hashKey`: `impl HashKey`, so the type can key a `HashMap`. `hashKey` folds the fields not marked `@skip` into
-/// the seed with std's hash functions; `equalsKey` compares the same fields. A field of another type uses its own
-/// `hashKey` and `equalsKey`, so its type needs `impl HashKey`; that includes the arguments of a generic type,
-/// so `Pair<i32, i32>` cannot be a key. Floats are hashed by their integer part.
-@attribute export fn hashKey(decl: str) -> str {
-    local d = parseDecl(decl)
-    local src = Source()
-    if !derivable(&d) { return src.finish() }
-    local p = String("derive")
-    p.append(&d.name)
-    src.put("from \"std/collections/hash\" import HashKey as ")
-    src.putString(&p)
-    src.put("HashKey, hashU64 as ")
-    src.putString(&p)
-    src.put("HashU64, hashBool as ")
-    src.putString(&p)
-    src.put("HashBool, hashStr as ")
-    src.putString(&p)
-    src.put("HashStr, hashString as ")
-    src.putString(&p)
-    src.put("HashString\n")
-    local iface = p.clone()
-    iface.append("HashKey")
-    implHead(&src, &d, iface.asStr())
-    src.open("fn hashKey(self, seed: u64) -> u64 {")
-    src.line("local h = seed")
+/// The statements that fold each field not marked `@skip` into `h`. `p` is the prefix of the imported hash functions.
+fn writeHashedFields(src: *Source, d: *Decl, p: *String) {
     for f in d.fields {
         if f.has("skip") { continue }
         local k = kindOf(&f.ty)
@@ -176,7 +253,7 @@ from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER
             src.put(".hashKey(h)\n")
             continue
         }
-        src.putString(&p)
+        src.putString(p)
         src.put(k == BOOL ? "HashBool(" : k == TEXT ? "HashStr(" : k == STRING ? "HashString(&" : "HashU64(")
         src.put("self.")
         src.putString(&f.name)
@@ -184,13 +261,10 @@ from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER
             k == POINTER ? " as usize as u64" : "")
         src.put(", h)\n")
     }
-    src.line("return h")
-    src.close()
-    src.open("fn equalsKey(self, other: *void) -> bool {")
-    src.indent()
-    src.put("local o = other as *")
-    src.putString(&d.typeName())
-    src.put("\n")
+}
+
+/// `return true && ...`: whether each field not marked `@skip` equals the one of `o`.
+fn writeComparedKeys(src: *Source, d: *Decl) {
     src.indent()
     src.put("return true")
     for f in d.fields {
@@ -217,6 +291,90 @@ from "fields" import SIGNED, UNSIGNED, FLOAT, BOOL, TEXT, STRING, POINTER, OTHER
         }
     }
     src.put("\n")
+}
+
+/// `deriveHashFields` and `deriveEqualsKeyFields` of a class: the fields of its whole chain.
+fn writeKeyFields(src: *Source, d: *Decl, p: *String) {
+    implHead(src, d, "")
+    writeMethodHead(src, d, "deriveHashFields")
+    src.put("seed: u64, exact: **")
+    src.putString(&d.typeName())
+    src.put(") -> u64 {\n")
+    src.depth++
+    src.line("local h = seed")
+    if d.base.length() > 0 {
+        writeUpcast(src, d, "deriveBase", "self")
+        src.indent()
+        src.put("h = deriveBase.deriveHashFields(h, &deriveBase)")
+        writeBaseNeed(src, d, "hashKey", "`@hashKey`")
+    }
+    writeHashedFields(src, d, p)
+    src.line("return h")
+    src.close()
+    writeMethodHead(src, d, "deriveEqualsKeyFields")
+    src.put("o: *")
+    src.putString(&d.typeName())
+    src.put(") -> bool {\n")
+    src.depth++
+    if d.base.length() > 0 {
+        writeUpcast(src, d, "deriveBase", "self")
+        writeUpcast(src, d, "deriveOther", "o")
+        src.indent()
+        src.put("if !deriveBase.deriveEqualsKeyFields(deriveOther) { return false }")
+        writeBaseNeed(src, d, "hashKey", "`@hashKey`")
+    }
+    writeComparedKeys(src, d)
+    src.close()
+    src.close()
+}
+
+/// `@hashKey`: `impl HashKey`, so the type can key a `HashMap`. `hashKey` folds the fields not marked `@skip` into
+/// the seed with std's hash functions; `equalsKey` compares the same fields. A field of another type uses its own
+/// `hashKey` and `equalsKey`, so its type needs `impl HashKey`; that includes the arguments of a generic type,
+/// so `Pair<i32, i32>` cannot be a key. Floats are hashed by their integer part. The fields of a base class are
+/// part of the key, so the base needs `@hashKey`.
+@attribute export fn hashKey(decl: str) -> str {
+    local d = parseDecl(decl)
+    local src = Source()
+    if !derivable(&d) { return src.finish() }
+    local p = String("derive")
+    p.append(&d.name)
+    src.put("from \"std/collections/hash\" import HashKey as ")
+    src.putString(&p)
+    src.put("HashKey, hashU64 as ")
+    src.putString(&p)
+    src.put("HashU64, hashBool as ")
+    src.putString(&p)
+    src.put("HashBool, hashStr as ")
+    src.putString(&p)
+    src.put("HashStr, hashString as ")
+    src.putString(&p)
+    src.put("HashString\n")
+    local iface = p.clone()
+    iface.append("HashKey")
+    local isClass = d.kind.asStr() == "class"
+    if isClass { writeKeyFields(&src, &d, &p) }
+    implHead(&src, &d, iface.asStr())
+    src.open("fn hashKey(self, seed: u64) -> u64 {")
+    if isClass {
+        writeSelfPointer(&src, &d)
+        src.line("return self.deriveHashFields(seed, &deriveSelf)")
+    } else {
+        src.line("local h = seed")
+        writeHashedFields(&src, &d, &p)
+        src.line("return h")
+    }
+    src.close()
+    src.open("fn equalsKey(self, other: *void) -> bool {")
+    src.indent()
+    src.put("local o = other as *")
+    src.putString(&d.typeName())
+    src.put("\n")
+    if isClass {
+        src.line("return self.deriveEqualsKeyFields(o)")
+    } else {
+        writeComparedKeys(&src, &d)
+    }
     src.close()
     src.close()
     return src.finish()

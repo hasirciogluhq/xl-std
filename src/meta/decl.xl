@@ -6,7 +6,8 @@
 //   struct Point           the kind (`struct`, `class`, `enum`, `fn`) and the name
 //   attr repr c            an attribute of the declaration, or of the field above it
 //   generic T              a type parameter
-//   field x i32            a field of a struct or class, the type as written
+//   base Root              the base class of a class, the path as written (xlc 1.0.0-rc.27)
+//   field x i32           a field of a struct or class, the type as written
 //   member Red             a member of an enum
 //   value i32              a payload type of the member above
 //   method get             a method of a class
@@ -86,6 +87,9 @@ export class Decl {
     name: String
     attrs: Vec<DeclAttr>
     generics: Vec<String>
+    /// The base class of a class as written (`Root`, `lib.Root`), empty when there is none. The fields of the base
+    /// are not in `fields`.
+    base: String
     fields: Vec<DeclField>
     members: Vec<DeclMember>
     methods: Vec<String>
@@ -98,6 +102,7 @@ export class Decl {
         self.name = String()
         self.attrs = Vec<DeclAttr>()
         self.generics = Vec<String>()
+        self.base = String()
         self.fields = Vec<DeclField>()
         self.members = Vec<DeclMember>()
         self.methods = Vec<String>()
@@ -208,6 +213,8 @@ export fn parseDecl(text: str) -> Decl {
             }
         } else if w == "generic" {
             d.generics.push(rest)
+        } else if w == "base" {
+            d.base = rest
         } else if w == "field" {
             local s2 = rest.find(" ")
             if s2 < 0 { continue }

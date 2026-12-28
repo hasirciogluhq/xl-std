@@ -1,0 +1,13 @@
+// A base without `==` cannot be compared, so @equality of the derived class does not compile.
+from "std/derive" import equality
+
+class Base {
+    a: i32
+}
+
+@equality
+class Sub : Base {
+    b: i32
+}
+
+@entry fn main() -> i32 { return 0 }

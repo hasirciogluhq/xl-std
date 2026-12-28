@@ -1,4 +1,4 @@
-// @clone refuses a class: its declaration does not tell whether it has a base class.
+// @clone refuses a class with a base class: the fields of the base are not described.
 from "std/derive" import clone
 
 class Base {

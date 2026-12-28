@@ -2,9 +2,10 @@
 // from nothing. Both first fill one local per field and then put the locals together, so a `clone` that panics
 // half way leaves every value with one owner.
 //
-// Only a struct is derived, and it is built with a literal. Both refuse a class: the description of a class does not
-// name its base class, so the fields of a base would be left zero without a word. A class writes its own `clone`
-// and `defaultValue`.
+// The value is built with a literal of its fields, so both take a struct, and a class only when a literal is all
+// there is to it: no base class (its fields are not described), no `init` (a literal would skip it) and no `drop`
+// (two values with the same fields may release one thing twice). Any other class writes its own `clone` and
+// `defaultValue`.
 from "../collections/vec" import Vec
 from "../meta/decl" import Decl, parseDecl
 from "../meta/source" import Source
@@ -141,17 +142,42 @@ fn refuse(src: *Source, text: *String) {
     src.put("\n")
 }
 
-/// The refusal of a class by the attribute function `derive`.
-fn refuseClass(src: *Source, derive: str, d: *Decl) {
+fn declaresMethod(d: *Decl, name: str) -> bool {
+    for m in d.methods {
+        if m.asStr() == name { return true }
+    }
+    return false
+}
+
+/// True when `derive` can build a value of `d` with a literal of its fields: a struct, or a class without a base
+/// class, `init` and `drop`. Else false, after the refusal of such a class.
+fn literalBuilt(src: *Source, derive: str, d: *Decl) -> bool {
+    if d.kind.asStr() == "struct" { return true }
+    if d.kind.asStr() != "class" { return false }
+    local why = String()
+    if d.base.length() > 0 {
+        // A value of the base cannot fill the base part: it carries the base's vtable.
+        why.append("has the base class `")
+        why.append(&d.base)
+        why.append("`, whose fields its declaration does not hold")
+    } else if declaresMethod(d, "init") {
+        why.append("has an `init`, which a literal of its fields would skip")
+    } else if declaresMethod(d, "drop") {
+        why.append("has a `drop`, so its fields may name something that only one value may release")
+    } else {
+        return true
+    }
     local text = String("derive(")
     text.append(derive)
     text.append("): `")
     text.append(&d.name)
-    text.append("` is a class, and its declaration does not tell whether it has a base class, whose fields would be ")
-    text.append("left out; write `")
+    text.append("` ")
+    text.append(&why)
+    text.append("; write `")
     text.append(derive)
     text.append("` by hand")
     refuse(src, &text)
+    return false
 }
 
 /// `local NAME: TY` and the end of the line, `= VALUE` when `value` is not empty.
@@ -363,13 +389,12 @@ fn writeHelperImport(src: *Source, d: *Decl, derive: str, onlySkipped: bool) -> 
 
 /// `@clone`: `fn clone(self) -> T`, a deep copy. A field whose type owns memory is copied with its own `clone`, any
 /// other value as it is (a `str`, a slice and a `fn` stay views of the same thing). A field marked `@skip` gets its
-/// default. Refused: a class (see above) and a raw pointer field, which a copy would share. A field whose type owns
-/// memory and has no `clone` is the compiler's error.
+/// default. Refused: a class with a base class, `init` or `drop` (see above) and a raw pointer field, which a copy
+/// would share. A field whose type owns memory and has no `clone` is the compiler's error.
 @attribute export fn clone(decl: str) -> str {
     local d = parseDecl(decl)
     local src = Source()
-    if d.kind.asStr() == "class" { refuseClass(&src, "clone", &d) }
-    if d.kind.asStr() != "struct" { return src.finish() }
+    if !literalBuilt(&src, "clone", &d) { return src.finish() }
     for f in d.fields {
         if f.has("skip") {
             if holdsFunction(&f.ty) {
@@ -412,14 +437,13 @@ fn writeHelperImport(src: *Source, d: *Decl, derive: str, onlySkipped: bool) -> 
 
 /// `@defaultValue`: `static fn defaultValue() -> T`, each field at its default: zero, `false`, `""`, `nil`, an empty
 /// `String`, `Vec`, `HashMap`, `HashSet` or `Deque`, `None`, a tuple or array of defaults, and for any other type its
-/// own `defaultValue()`, which `@defaultValue` or an `impl` gives it. Refused: a class (see above) and a `fn`
-/// field. A type without `defaultValue` is the compiler's error. (`default` is a keyword of the language, so it
-/// cannot name a function.)
+/// own `defaultValue()`, which `@defaultValue` or an `impl` gives it. Refused: a class with a base class, `init` or
+/// `drop` (see above) and a `fn` field. A type without `defaultValue` is the compiler's error. (`default` is a
+/// keyword of the language, so it cannot name a function.)
 @attribute export fn defaultValue(decl: str) -> str {
     local d = parseDecl(decl)
     local src = Source()
-    if d.kind.asStr() == "class" { refuseClass(&src, "defaultValue", &d) }
-    if d.kind.asStr() != "struct" { return src.finish() }
+    if !literalBuilt(&src, "defaultValue", &d) { return src.finish() }
     for f in d.fields {
         if holdsFunction(&f.ty) {
             refuseField(&src, "defaultValue", &d, &f.name, &f.ty, "which has no default")

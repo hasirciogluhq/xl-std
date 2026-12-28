@@ -1,10 +1,13 @@
 // std/meta and std/derive: the description of a declaration parsed into records, and the code `equality`,
-// `display` and `hashKey` write for a struct, a class and a generic struct, and `clone` and `defaultValue` for a struct.
+// `display` and `hashKey` write for a struct, a class, a derived class and a generic struct, and `clone` and
+// `defaultValue` for a struct and a class without a base.
 from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq, expectTrue, expectFalse
 from "std" import String, Vec, Option, HashMap, HashSet
 from "std/collections/deque" import Deque
 from "std/meta" import Decl, parseDecl, Source
 from "std/derive" import equality, display, hashKey, clone, defaultValue
+from "std/collections/hash" import I32Key
+from "derivebase" import Parity, Shape
 
 @equality @display @hashKey
 struct Point {
@@ -58,6 +61,205 @@ fn parsed(t: *T) {
     expectTrue(t, rename.args.get(1).asStr() == "short=2")
     expectTrue(t, d.fields.get(1).attrArg("rename", &d.fields.get(1).name).asStr() == "the \"b\"")
     expectTrue(t, d.methods.get(0).asStr() == "get")
+}
+
+fn parsedBase(t: *T) {
+    local d = parseDecl("class C\nattr a\ngeneric T\nbase lib.Root\nfield b T\n")
+    expectTrue(t, d.base.asStr() == "lib.Root")
+    expectEq(t, d.fields.length() as i64, 1)
+    expectEq(t, parseDecl("class C\n").base.length() as i64, 0)
+}
+
+@equality @display @hashKey
+class Root {
+    id: i32
+    name: String
+}
+
+@derive(equality, display, hashKey)
+class Middle : Root {
+    size: u16
+}
+
+@derive(equality, display, hashKey)
+class Leaf : Middle {
+    @rename("on")
+    live: bool
+}
+
+/// No field of its own to write.
+@derive(equality, display, hashKey)
+class Hollow : Leaf {
+    @skip
+    cache: u64
+}
+
+/// A base without a field to write.
+@derive(equality, display, hashKey)
+class Blank {
+    @skip
+    seen: i32
+}
+
+@derive(equality, display, hashKey)
+class Filled : Blank {
+    n: i32
+}
+
+@derive(equality, display)
+class Cell<V> {
+    v: V
+}
+
+@derive(equality, hashKey)
+class Slot<V> {
+    v: V
+}
+
+// A generic base is named through an alias. The derived classes add no field: xlc 1.0.0-rc.27 lays such a field
+// over the one of the generic base.
+type IntCell = Cell<i32>
+type KeySlot = Slot<I32Key>
+
+@derive(equality, display)
+class Celled : IntCell { }
+
+@derive(equality, hashKey)
+class Slotted : KeySlot { }
+
+@derive(equality, display)
+class Tagged<V> : Root {
+    tag: V
+}
+
+// The base is imported by name: xlc 1.0.0-rc.27 lays a class over a base written `module.Shape` out wrong.
+@derive(equality, display, hashKey)
+class Square : Shape {
+    side: i32
+}
+
+@equality
+class Numbered : Parity {
+    k: i32
+}
+
+fn shownText(out: *String, want: str) -> bool { return out.asStr() == want }
+
+fn leaf(id: i32, name: str, size: u16) -> Leaf {
+    return Leaf { id: id, name: String(name), size: size, live: true }
+}
+
+fn baseFieldsEqual(t: *T) {
+    local a = leaf(1, "a", 2)
+    local b = leaf(1, "a", 2)
+    local byId = leaf(9, "a", 2)
+    local byName = leaf(1, "z", 2)
+    local bySize = leaf(1, "a", 3)
+    expectTrue(t, a == b)
+    expectFalse(t, a == byId)
+    expectFalse(t, a == byName)
+    expectFalse(t, a == bySize)
+
+    local h = Hollow { id: 1, name: String("a"), size: 2, live: true, cache: 1 }
+    local i = Hollow { id: 1, name: String("a"), size: 2, live: true, cache: 2 }
+    local j = Hollow { id: 2, name: String("a"), size: 2, live: true, cache: 1 }
+    expectTrue(t, h == i)
+    expectFalse(t, h == j)
+
+    local c = Celled { v: 1 }
+    local d = Celled { v: 8 }
+    expectFalse(t, c == d)
+    local e = Square { sides: 4, side: 2 }
+    local f = Square { sides: 3, side: 2 }
+    expectFalse(t, e == f)
+    local g = Tagged<i32> { id: 1, name: String("a"), tag: 2 }
+    local k = Tagged<i32> { id: 3, name: String("a"), tag: 2 }
+    expectFalse(t, g == k)
+
+    local one = Numbered { n: 1, k: 5 }
+    local three = Numbered { n: 3, k: 5 }
+    local two = Numbered { n: 2, k: 5 }
+    expectTrue(t, one == three)
+    expectFalse(t, one == two)
+}
+
+fn baseFieldsShown(t: *T) {
+    local out = String()
+    leaf(1, "a", 2).display(&out)
+    expectTrue(t, shownText(&out, "Leaf { id: 1, name: a, size: 2, on: true }"))
+    out.clear()
+    local h = Hollow { id: 1, name: String("a"), size: 2, live: false, cache: 1 }
+    h.display(&out)
+    expectTrue(t, shownText(&out, "Hollow { id: 1, name: a, size: 2, on: false }"))
+    out.clear()
+    local f = Filled { seen: 1, n: 4 }
+    f.display(&out)
+    expectTrue(t, shownText(&out, "Filled { n: 4 }"))
+    out.clear()
+    local b = Blank { seen: 1 }
+    b.display(&out)
+    expectTrue(t, shownText(&out, "Blank {}"))
+    out.clear()
+    local c = Celled { v: 7 }
+    c.display(&out)
+    expectTrue(t, shownText(&out, "Celled { v: 7 }"))
+    out.clear()
+    local e = Square { sides: 4, side: 2 }
+    e.display(&out)
+    expectTrue(t, shownText(&out, "Square { sides: 4, side: 2 }"))
+    out.clear()
+    local g = Tagged<i32> { id: 1, name: String("a"), tag: 5 }
+    g.display(&out)
+    expectTrue(t, shownText(&out, "Tagged { id: 1, name: a, tag: 5 }"))
+}
+
+fn baseFieldsKeyed(t: *T) {
+    local a = leaf(1, "a", 2)
+    local b = leaf(1, "a", 2)
+    local c = leaf(9, "a", 2)
+    expectTrue(t, a.hashKey(5) == b.hashKey(5))
+    expectTrue(t, a.hashKey(5) != c.hashKey(5))
+    expectTrue(t, a.equalsKey(&b as *void))
+    expectFalse(t, a.equalsKey(&c as *void))
+
+    local d = Slotted { v: I32Key { v: 1 } }
+    local e = Slotted { v: I32Key { v: 8 } }
+    expectTrue(t, d.hashKey(5) != e.hashKey(5))
+    expectFalse(t, d.equalsKey(&e as *void))
+    local f = Square { sides: 4, side: 2 }
+    local g = Square { sides: 3, side: 2 }
+    expectTrue(t, f.hashKey(5) != g.hashKey(5))
+    expectFalse(t, f.equalsKey(&g as *void))
+
+    local map = HashMap<Leaf, i32>()
+    map.put(leaf(1, "a", 2), 10)
+    map.put(leaf(9, "a", 2), 20)
+    map.put(leaf(1, "a", 2), 30)
+    expectEq(t, map.length() as i64, 2)
+}
+
+/// A class that a literal of its fields is all there is to.
+@derive(clone, defaultValue, equality)
+class Plain {
+    label: String
+    count: u32
+
+    virtual fn code(self) -> i32 { return self.count as i32 + 40 }
+}
+
+fn codeOf(p: *Plain) -> i32 { return p.code() }
+
+fn plainClassBuilt(t: *T) {
+    local a = Plain { label: String("x"), count: 2 }
+    local b = a.clone()
+    expectTrue(t, a == b)
+    a.label.append("!")
+    expectTrue(t, b.label.asStr() == "x")
+    // The copy has its vtable: a virtual call through a pointer reaches the method.
+    expectEq(t, codeOf(&b) as i64, 42)
+    local d = Plain.defaultValue()
+    expectEq(t, d.label.length() as i64, 0)
+    expectEq(t, codeOf(&d) as i64, 40)
 }
 
 fn parsedFunction(t: *T) {
@@ -169,7 +371,7 @@ struct Record {
     seen: String
 }
 
-/// A class is not derived: it writes its own `clone` and `defaultValue`.
+/// A class with an `init` is not derived: it writes its own `clone` and `defaultValue`.
 class Folder {
     title: String
 
@@ -416,6 +618,11 @@ fn panicking(t: *T) {
     suiteInit(&s)
     test(&s, "parseDecl reads a struct", parsed)
     test(&s, "parseDecl reads a function", parsedFunction)
+    test(&s, "parseDecl reads the base class", parsedBase)
+    test(&s, "@equality compares the fields of the bases", baseFieldsEqual)
+    test(&s, "@display writes the fields of the bases", baseFieldsShown)
+    test(&s, "@hashKey keys by the fields of the bases", baseFieldsKeyed)
+    test(&s, "@clone and @defaultValue of a class without a base", plainClassBuilt)
     test(&s, "Source builds indented text", built)
     test(&s, "@equality compares the fields", equal)
     test(&s, "@display writes the fields", shown)

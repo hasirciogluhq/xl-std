@@ -34,8 +34,12 @@ diag|diag_shared_args|--emit=shared|E0755
 diag|diag_slice_readonly||E0716
 diag|diag_assert_messages||E0709
 diag|diag_derive_pointer||a raw pointer that a copy would share
-diag|diag_derive_class_clone||is a class, and its declaration does not tell
-diag|diag_derive_class_default||write `defaultValue` by hand
+diag|diag_derive_class_clone||has the base class `Base`, whose fields
+diag|diag_derive_class_default||has an `init`, which a literal of its fields would skip
+diag|diag_derive_class_drop||has a `drop`, so its fields
+diag|diag_derive_base_equality||derive(equality): the base class `Base` needs
+diag|diag_derive_base_display||derive(display): the base class `Middle` needs
+diag|diag_derive_base_hashkey||derive(hashKey): the base class `Middle` needs
 diag|diag_derive_fn||which has no default
 diag|diag_derive_noclone||self.names.clone()
 diag|diag_derive_nodefault||Color.defaultValue()
