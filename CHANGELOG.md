@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.1](https://github.com/hasirciogluhq/xl-std/compare/v2.3.0...v2.3.1) (2026-12-28)
+
+
+### Performance
+
+* **collections:** a HashMap lookup is inlined into the loop of its caller ([a5bbd6b](https://github.com/hasirciogluhq/xl-std/commit/a5bbd6b41ceb969956ad8d1a84f5d5a865f5bee3))
+
 ## [2.3.0](https://github.com/hasirciogluhq/xl-std/compare/v2.2.0...v2.3.0) (2026-12-27)
 
 
