@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.2](https://github.com/hasirciogluhq/xl-std/compare/v2.3.1...v2.3.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **collections:** radix sort panics when its buffer cannot be allocated ([4e2a002](https://github.com/hasirciogluhq/xl-std/commit/4e2a002b4c9ee204a2e52cb9a6d8d0f3e9fadc87))
+* **derive:** cover the fields of base classes, derive classes without a base ([d3e3a42](https://github.com/hasirciogluhq/xl-std/commit/d3e3a42bf298690d62ee34a8651561c37bd689d6))
+
 ## [2.3.1](https://github.com/hasirciogluhq/xl-std/compare/v2.3.0...v2.3.1) (2026-12-28)
 
 
