@@ -1,4 +1,4 @@
-// @defaultValue refuses a class, also one without a base: its declaration does not tell the two apart.
+// @defaultValue refuses a class with an `init`, which a literal of its fields would skip.
 from "std/derive" import defaultValue
 
 @defaultValue

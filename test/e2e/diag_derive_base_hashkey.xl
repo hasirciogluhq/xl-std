@@ -1,0 +1,18 @@
+// `Middle` is not derived: the key of `Leaf` must not be the one it inherits from `Root`, without the field of `Middle`.
+from "std/derive" import hashKey
+
+@hashKey
+class Root {
+    a: i32
+}
+
+class Middle : Root {
+    b: i32
+}
+
+@hashKey
+class Leaf : Middle {
+    c: i32
+}
+
+@entry fn main() -> i32 { return 0 }

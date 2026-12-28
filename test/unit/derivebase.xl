@@ -1,0 +1,17 @@
+// Base classes of derive.test.xl that live in another module.
+from "std/derive" import equality, display, hashKey
+
+@equality @display @hashKey
+export class Shape {
+    sides: i32
+}
+
+/// Its `==` is written by hand: the parity of `n` is all that counts.
+export class Parity {
+    n: i32
+}
+
+// In an `impl`: xlc 1.0.0-rc.27 prefers an operator in the body of a base class to the one of the derived class.
+impl Parity {
+    fn ==(self: *Parity, other: *Parity) -> bool { return self.n % 2 == other.n % 2 }
+}

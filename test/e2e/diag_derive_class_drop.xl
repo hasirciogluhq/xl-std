@@ -1,0 +1,11 @@
+// @clone refuses a class with a `drop`: the copy of its fields would close the same file twice.
+from "std/derive" import clone
+
+@clone
+class File {
+    fd: i32
+
+    fn drop(self) { self.fd = 0 }
+}
+
+@entry fn main() -> i32 { return 0 }
