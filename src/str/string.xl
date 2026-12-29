@@ -383,10 +383,8 @@ export fn split(s: str, sep: str) -> Vec<String> {
     return parts
 }
 
-/// The lines of `s`: every piece between `\n` bytes, with a `\r` directly before the `\n` dropped. A piece of its own
-/// is returned for a trailing `\n` or an empty line, so `"a\n\nb"` gives `[a, \n, b]` and `"a\n"` gives `[a, \n]`
-/// (`len` 2, the last piece empty), matching the way a text file's line terminators read. An empty input gives one
-/// empty line. The bytes are copied, so every line is an owned `String`.
+/// The lines of `s` without their ends, `\n` or `\r\n`. An empty line gives an empty piece, a line end at the end of `s`
+/// gives none: `"a\n\nb"` has three lines, `"a\n"` has one and an empty text has none. The bytes are copied, so every line is an owned `String`.
 export fn lines(s: str) -> Vec<String> {
     local out: Vec<String> = Vec<String>()
     local start: usize = 0
