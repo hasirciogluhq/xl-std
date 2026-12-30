@@ -1,0 +1,23 @@
+// std/sys/wasi/types: the data and the numbers of WASI preview 1, which every host of std/sys/wasi/host speaks.
+
+/// `iovec` and `ciovec`: bytes to fill or to write.
+@repr(c) export struct IoPart {
+    ptr: *u8
+    len: usize
+}
+
+export define ERR_BADF = 8
+export define ERR_INTR = 27
+export define ERR_LOOP = 32
+export define ERR_NOENT = 44
+export define ERR_NOTDIR = 54
+export define ERR_NOTSUP = 58
+
+/// What a descriptor or a path is: byte 0 of a `fdstat`, byte 16 of a `filestat`, byte 20 of a `dirent`.
+export define TYPE_CHARACTER_DEVICE = 2
+export define TYPE_DIRECTORY = 3
+export define TYPE_REGULAR_FILE = 4
+export define TYPE_SYMBOLIC_LINK = 7
+
+/// `lookupflags`: a link at the end of the path is followed.
+export define LOOKUP_FOLLOW = 1

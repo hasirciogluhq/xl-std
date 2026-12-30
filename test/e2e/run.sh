@@ -273,6 +273,26 @@ else
   wantName wasi && failLine wasi "the stdlib does not type-check" "$(cat "$work/wasi.err")"
 fi
 
+# WebAssembly without WASI, for a page, which page/page.mjs plays in Node. A compiler without the target skips it.
+page_triple=wasm32-unknown-unknown
+pageLeg() {  # level
+  local label="page/page$1" module="$work/page$1.wasm" out
+  if ! "$xlang" build "$here/page/page.xl" --target "$page_triple" "$1" -o "$module" 2>"$module.err"; then
+    failLine "$label" "build" "$(cat "$module.err")"; return
+  fi
+  command -v node >/dev/null 2>&1 || { skipLine "$label" "no node: built, not run"; return; }
+  if out=$(node "$here/page/page.mjs" "$module" 2>&1); then okLine "$label"; else failLine "$label" "a check failed" "$out"; fi
+}
+if wantName page; then
+  if "$xlc" "$root/index.xl" --check -DfeatureDefaultAllocator=true --target "$page_triple" 2>"$work/page.err"; then
+    for level in -O0 -O3; do poolRun pageLeg "$level"; done
+  elif grep -qi "target" "$work/page.err" && ! grep -qE 'E07[0-9][0-9]' "$work/page.err"; then
+    skipLine page "the compiler has no target $page_triple"
+  else
+    failLine page "the stdlib does not type-check" "$(cat "$work/page.err")"
+  fi
+fi
+
 for t in "${tests[@]}"; do
   IFS='|' read -r name want text threads win <<<"$t"
   wantName "$name" || continue

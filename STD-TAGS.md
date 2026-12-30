@@ -246,7 +246,7 @@ which keeps the view in the same commit as the tag it came from.
 ./str/num.xl:86:/// @contract `text` as the nearest `f64`, ties to even. Returns false, and leaves `out` alone, when `text` is not a
 ./str/num.xl:87:/// @contract number in the grammar the file header states, or when it rounds past DBL_MAX; a value under half the
 ./str/num.xl:88:/// @contract smallest subnormal gives a signed zero.
-./sys/bare.xl:25:/// @contract the bytes are from a cryptographic source (RDSEED, RNDRRS, a hardware generator, a seeded DRBG), never from a timer.
+./sys/given.xl:12:/// @contract the bytes are from a cryptographic source (RDSEED, RNDRRS, a hardware generator, a seeded DRBG, `crypto.getRandomValues` of a page), never from a timer.
 ./sys/poll.xl:169:    /// @contract `unwatch` both directions of a watched descriptor before closing it.
 ./sys/poll.xl:238:    /// @contract call it from the thread that waits on this poller.
 ./sys/poll.xl:239:    /// @contract do not register a descriptor that has a watch waiting; `unwatch` it first.

@@ -1,5 +1,5 @@
 // std/sys/wasi: the raw layer of a WebAssembly program that a WASI preview 1 host runs (`wasm32-wasip1`): Node, Bun, Wasmtime.
-//   host     the functions the host gives
+//   host     the functions the host gives, or `page` in a module without WASI (`wasm32-unknown-unknown`)
 //   paths    which open directory a path is below
 //   files    files and directories
 //   ranges   the free parts of the memory

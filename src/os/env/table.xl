@@ -8,7 +8,7 @@ from "../../str/string" import String
 from "../../collections/vec" import Vec
 from "../../collections/option" import Option
 from "environment" import Environment
-#if os == "wasi"
+#if arch == "wasm32"
 from "wasi" import startEntries
 #else
 from "linux" import startEntries

@@ -4,7 +4,7 @@
 // What is left for this file is who catches, and the message. The snapshot buffer of a `try` holds its record: word 0 = the next
 // record, word 1 = the message buffer. A record is there while its `try` runs; the compiler calls the role also where the `catch`
 // begins. The program has one thread.
-#if os == "wasi"
+#if arch == "wasm32"
 define WORD_NEXT = 0
 define WORD_MESSAGE = 1
 define MESSAGE_MAX = 256

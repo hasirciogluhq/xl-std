@@ -1,0 +1,31 @@
+// std/sys/wasi/preview1: the functions of WASI preview 1 as the host gives them (std/sys/wasi/host says how they work).
+from "types" import IoPart
+
+@library("wasi_snapshot_preview1") export declare fn args_get(argv: **u8, bytes: *u8) -> i32
+@library("wasi_snapshot_preview1") export declare fn args_sizes_get(count: *usize, size: *usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn environ_get(entries: **u8, bytes: *u8) -> i32
+@library("wasi_snapshot_preview1") export declare fn environ_sizes_get(count: *usize, size: *usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn clock_time_get(clock: i32, precision: i64, nanos: *i64) -> i32
+@library("wasi_snapshot_preview1") export declare fn random_get(buf: *u8, n: usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn sched_yield() -> i32
+@library("wasi_snapshot_preview1") export declare fn poll_oneoff(wanted: *u64, events: *u64, n: usize, count: *usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn proc_exit(code: i32) -> never
+
+@library("wasi_snapshot_preview1") export declare fn fd_close(fd: i32) -> i32
+@library("wasi_snapshot_preview1") export declare fn fd_fdstat_get(fd: i32, stat: *u64) -> i32
+@library("wasi_snapshot_preview1") export declare fn fd_filestat_get(fd: i32, stat: *u64) -> i32
+@library("wasi_snapshot_preview1") export declare fn fd_prestat_get(fd: i32, prestat: *u32) -> i32
+@library("wasi_snapshot_preview1") export declare fn fd_prestat_dir_name(fd: i32, name: *u8, n: usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn fd_read(fd: i32, parts: *IoPart, n: usize, done: *usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn fd_write(fd: i32, parts: *IoPart, n: usize, done: *usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn fd_readdir(fd: i32, buf: *u8, n: usize, cookie: u64, used: *usize) -> i32
+
+@library("wasi_snapshot_preview1") export declare fn path_create_directory(dir: i32, path: *u8, n: usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_filestat_get(dir: i32, lookup: i32, path: *u8, n: usize, stat: *u64) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_filestat_set_times(dir: i32, lookup: i32, path: *u8, n: usize, access: i64, modify: i64, which: i32) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_open(dir: i32, lookup: i32, path: *u8, n: usize, how: i32, rights: u64, inherited: u64, flags: i32, fd: *i32) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_readlink(dir: i32, path: *u8, n: usize, buf: *u8, cap: usize, used: *usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_remove_directory(dir: i32, path: *u8, n: usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_rename(dir: i32, path: *u8, n: usize, toDir: i32, to: *u8, toN: usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_symlink(target: *u8, targetN: usize, dir: i32, path: *u8, n: usize) -> i32
+@library("wasi_snapshot_preview1") export declare fn path_unlink_file(dir: i32, path: *u8, n: usize) -> i32

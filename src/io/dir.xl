@@ -184,7 +184,7 @@ export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
     return count
 }
 
-#elif os == "wasi"
+#elif arch == "wasm32"
 
 from "../sys/wasi" import sysOpenRead, sysClose
 from "../sys/wasi/host" import TYPE_DIRECTORY, TYPE_REGULAR_FILE, TYPE_SYMBOLIC_LINK

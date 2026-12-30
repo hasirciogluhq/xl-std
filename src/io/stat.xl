@@ -52,7 +52,7 @@ export fn fsStat(path: *u8) -> FileStat {
     return FileStat { mode: ((b[0] >> 32) & 0xffff) as u32, size: b[12] as i64, mtimeSec: b[6] as i64, ok: true }
 }
 
-#elif os == "wasi"
+#elif arch == "wasm32"
 
 from "../sys/wasi" import sysFileInfo
 from "../sys/wasi/host" import TYPE_CHARACTER_DEVICE, TYPE_DIRECTORY, TYPE_REGULAR_FILE

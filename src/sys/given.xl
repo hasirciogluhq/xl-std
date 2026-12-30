@@ -1,0 +1,42 @@
+// std/sys/given: what a program without an OS (`os == "none"`) gives the stdlib in its place: entropy, a clock and a console, each through
+// one function here. Set them once at the start, before the first use.
+//
+// What is not given fails and is never replaced by something weaker: without entropy `sysRandom` is false (and `randomBytes` panics),
+// without a clock the time is -1, which a certificate check refuses.
+
+global fillRandom: fn(*u8, usize) -> bool = nil
+global clockNanos: fn() -> i64 = nil
+global console: fn(*u8, usize) = nil
+
+/// Where random bytes come from: `fill(out, n)` writes `n` bytes fit for keys and says whether it did.
+/// @contract the bytes are from a cryptographic source (RDSEED, RNDRRS, a hardware generator, a seeded DRBG, `crypto.getRandomValues` of a page), never from a timer.
+export fn bareSetEntropy(fill: fn(*u8, usize) -> bool) {
+    fillRandom = fill
+}
+
+/// What time it is: `now()` gives the nanoseconds since 1970-01-01 UTC, negative while that is not known.
+export fn bareSetClock(now: fn() -> i64) {
+    clockNanos = now
+}
+
+/// Where a panic message and `print` go (a serial port, the console of a page): `write(data, n)` sends all of it.
+export fn bareSetConsole(write: fn(*u8, usize)) {
+    console = write
+}
+
+export fn givenRandom(buf: *u8, n: usize) -> bool {
+    return fillRandom != nil && fillRandom(buf, n)
+}
+
+/// Nanoseconds since 1970-01-01 UTC, -1 when the program gave no clock or does not know the time.
+export fn givenNanos() -> i64 {
+    local now: i64 = clockNanos == nil ? -1 : clockNanos()
+    return now < 0 ? -1 : now
+}
+
+/// Descriptors 1 and 2 are the console; there are no others.
+export fn givenWrite(fd: i32, buf: *u8, n: usize) -> isize {
+    if console == nil || fd < 1 || fd > 2 { return -1 }
+    console(buf, n)
+    return n as isize
+}

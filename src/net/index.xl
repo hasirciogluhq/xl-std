@@ -1,10 +1,10 @@
 // std/net: network primitives. IPv4 and IPv6 addresses (`addr`), the blocking resolver (`dns`), sockets (`TcpStream`, `TcpListener`,
 // `UdpSocket`; their OS handle is behind `std/net/raw`), and the wire formats of `proto` (NTP, syslog, SOCKS5).
-// WASI preview 1 opens no socket, so there only the addresses and the formats are there.
+// WebAssembly (WASI preview 1, a page) opens no socket, so there only the addresses and the formats are there.
 export * from "addr"
-#if os != "wasi" export * from "dns"
+#if arch != "wasm32" export * from "dns"
 export * from "proto"
-#if os != "none" && os != "wasi"
+#if os != "none" && arch != "wasm32"
 export * from "sockaddr"
 export { NetError } from "error"
 export * from "tcp"

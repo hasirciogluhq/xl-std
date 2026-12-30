@@ -1,0 +1,79 @@
+// The stdlib in a module for a page (`wasm32-unknown-unknown`): page.mjs calls the exports and gives the console, the clock and entropy.
+// Texts cross the border as bytes and a length: the page asks `take` for memory, writes there and calls with the address.
+from "std" import String, Vec, HashMap, println, format, fsReadAllString, fsExists, randomU64, sysClockSeconds
+from "std/sys" import bareSetConsole, bareSetClock, bareSetEntropy, sysSleep
+from "std/str" import fromParts
+from "std/os" import env
+
+@library("page") declare fn write(text: *u8, length: usize)
+@library("page") declare fn now() -> f64
+@library("page") declare fn random(out: *u8, n: usize)
+
+global counts: *HashMap<String, i32> = nil
+global text: *String = nil
+
+fn toConsole(data: *u8, n: usize) { write(data, n) }
+fn milliseconds() -> i64 { return now() as i64 * 1000000 }
+fn fill(out: *u8, n: usize) -> bool {
+    random(out, n)
+    return true
+}
+
+@init fn setUp() {
+    bareSetConsole(toConsole)
+    bareSetClock(milliseconds)
+    bareSetEntropy(fill)
+    counts = new HashMap<String, i32>()
+    text = new String()
+}
+
+/// Memory for a text of `length` bytes, until the next call.
+export(c) fn take(length: usize) -> *u8 {
+    text.clear()
+    text.reserve(length)
+    return text.ptr
+}
+
+/// Counts the words of the text and returns how often the most frequent one came so far.
+export(c) fn count(at: *u8, length: usize) -> i32 {
+    local most: i32 = 0
+    local words: Vec<String> = String(fromParts(at, length)).split(" ")
+    for word in words {
+        local old = counts.get(word.clone())
+        local next: i32 = old.isSome() ? *old.unwrap() + 1 : 1
+        counts.put(word.clone(), next)
+        if next > most { most = next }
+    }
+    println("{} words, {} different", words.length(), counts.length())
+    return most
+}
+
+export(c) fn caught(index: i32) -> i32 {
+    local three: [i32; 3] = [1, 2, 3]
+    try { return three[index as usize] } catch message { println("caught") }
+    return -1
+}
+
+export(c) fn uncaught(index: i32) -> i32 {
+    local three: [i32; 3] = [1, 2, 3]
+    return three[index as usize]
+}
+
+/// 0, or the number of the check that failed.
+export(c) fn system() -> i32 {
+    if sysClockSeconds() < 1700000000 { return 1 }
+    if randomU64() == randomU64() { return 2 }
+    if fsExists("/a") || fsReadAllString("/a").length() != 0 { return 3 }
+    local name = String("HOME")
+    if env.get(&name).isSome() { return 4 }
+    local before = now()
+    sysSleep(20)
+    if now() - before < 19.0 { return 5 }
+    // Memory that is given back is used again: 400 MiB in all, and the module stays small.
+    for i in 0..100 {
+        local block: Vec<u8> = Vec<u8>()
+        block.reserve(4 << 20)
+        block.push(1)
+    }
+    return 0
+}

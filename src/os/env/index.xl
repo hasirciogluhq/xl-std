@@ -27,7 +27,7 @@ from "expand" import expand as expandWith, ExpandError
 from "paths" import searchExecutable
 from "dirs" import homeFrom, tempFrom, configFrom, cacheFrom, dataFrom
 
-#if os == "linux" || os == "wasi"
+#if os == "linux" || arch == "wasm32"
 import * as backend from "table"
 #elif os == "macos"
 import * as backend from "macos"

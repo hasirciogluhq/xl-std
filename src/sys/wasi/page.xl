@@ -1,0 +1,68 @@
+// std/sys/wasi/page: the host functions of a WebAssembly module without WASI (`wasm32-unknown-unknown`), which a page or another program
+// embeds. The module imports nothing for the stdlib. What the program gives through std/sys/given is there: a console, a clock and
+// entropy. There are no files, no arguments and no environment: what asks for them gets the error of a host that opened nothing.
+from "types" import IoPart, ERR_BADF, ERR_NOTSUP
+from "../given" import givenWrite, givenRandom, givenNanos
+
+export fn args_get(argv: **u8, bytes: *u8) -> i32 { return ERR_NOTSUP }
+export fn args_sizes_get(count: *usize, size: *usize) -> i32 { return ERR_NOTSUP }
+export fn environ_get(entries: **u8, bytes: *u8) -> i32 { return ERR_NOTSUP }
+export fn environ_sizes_get(count: *usize, size: *usize) -> i32 { return ERR_NOTSUP }
+
+/// Every clock is the one the program gave.
+export fn clock_time_get(clock: i32, precision: i64, nanos: *i64) -> i32 {
+    local now: i64 = givenNanos()
+    if now < 0 { return ERR_NOTSUP }
+    *nanos = now
+    return 0
+}
+
+export fn random_get(buf: *u8, n: usize) -> i32 {
+    return givenRandom(buf, n) ? 0 : ERR_NOTSUP
+}
+
+export fn sched_yield() -> i32 { return 0 }
+
+/// Waits for the one clock subscription `sysSleep` makes. A module cannot rest, so the page stands still until the time is over;
+/// without a clock it returns at once with an error.
+export fn poll_oneoff(wanted: *u64, events: *u64, n: usize, count: *usize) -> i32 {
+    local start: i64 = givenNanos()
+    if start < 0 { return ERR_NOTSUP }
+    while givenNanos() - start < wanted[3] as i64 { }
+    return 0
+}
+
+/// Ends the call of the page with a `RuntimeError`. The module stays as it is and can be called again.
+export fn proc_exit(code: i32) -> never {
+    __builtin_asm("unreachable")
+    while true { }
+}
+
+export fn fd_close(fd: i32) -> i32 { return ERR_BADF }
+export fn fd_fdstat_get(fd: i32, stat: *u64) -> i32 { return ERR_BADF }
+export fn fd_filestat_get(fd: i32, stat: *u64) -> i32 { return ERR_BADF }
+export fn fd_prestat_get(fd: i32, prestat: *u32) -> i32 { return ERR_BADF }
+export fn fd_prestat_dir_name(fd: i32, name: *u8, n: usize) -> i32 { return ERR_BADF }
+export fn fd_read(fd: i32, parts: *IoPart, n: usize, done: *usize) -> i32 { return ERR_BADF }
+export fn fd_readdir(fd: i32, buf: *u8, n: usize, cookie: u64, used: *usize) -> i32 { return ERR_BADF }
+
+/// Descriptors 1 and 2 are the console.
+export fn fd_write(fd: i32, parts: *IoPart, n: usize, done: *usize) -> i32 {
+    local all: usize = 0
+    for i in 0..n {
+        if givenWrite(fd, parts[i].ptr, parts[i].len) < 0 { return ERR_BADF }
+        all += parts[i].len
+    }
+    *done = all
+    return 0
+}
+
+export fn path_create_directory(dir: i32, path: *u8, n: usize) -> i32 { return ERR_BADF }
+export fn path_filestat_get(dir: i32, lookup: i32, path: *u8, n: usize, stat: *u64) -> i32 { return ERR_BADF }
+export fn path_filestat_set_times(dir: i32, lookup: i32, path: *u8, n: usize, access: i64, modify: i64, which: i32) -> i32 { return ERR_BADF }
+export fn path_open(dir: i32, lookup: i32, path: *u8, n: usize, how: i32, rights: u64, inherited: u64, flags: i32, fd: *i32) -> i32 { return ERR_BADF }
+export fn path_readlink(dir: i32, path: *u8, n: usize, buf: *u8, cap: usize, used: *usize) -> i32 { return ERR_BADF }
+export fn path_remove_directory(dir: i32, path: *u8, n: usize) -> i32 { return ERR_BADF }
+export fn path_rename(dir: i32, path: *u8, n: usize, toDir: i32, to: *u8, toN: usize) -> i32 { return ERR_BADF }
+export fn path_symlink(target: *u8, targetN: usize, dir: i32, path: *u8, n: usize) -> i32 { return ERR_BADF }
+export fn path_unlink_file(dir: i32, path: *u8, n: usize) -> i32 { return ERR_BADF }

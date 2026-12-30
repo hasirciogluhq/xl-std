@@ -2,12 +2,15 @@
 // and structure below is xl. Native parts are chosen per OS with `#if os`; sockets are one file
 // (`sock`) that routes its own bodies, so only the OS-specific pieces differ between modules.
 // Without an OS (`none`) there is `bare` alone, whose functions the program supplies. WebAssembly has `wasi`, without sockets
-// and processes.
-#if os == "none"
-export * from "bare"
-#elif os == "wasi"
+// and processes; in a module without WASI the program gives the console, the clock and entropy as on `bare`.
+#if arch == "wasm32"
 export * from "wasi"
 export * from "entry"
+#if os == "none"
+export { bareSetEntropy, bareSetClock, bareSetConsole } from "given"
+#endif
+#elif os == "none"
+export * from "bare"
 #else
 #if os == "linux" export * from "linux"
 #if os == "macos" export * from "macos"
