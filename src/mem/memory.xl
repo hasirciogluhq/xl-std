@@ -1,8 +1,21 @@
 // std/mem/memory: the C memory routines, written in xl (no libc). They are exported with their C
 // names because LLVM emits implicit calls to them (aggregate copies, zero fills).
+//
+// WebAssembly copies and fills any number of bytes with one instruction, which the engine makes as fast as the
+// CPU can. It is a call inside of the engine, so fewer than `BULK_BYTES` go through the loops.
 from "../sys" import sysMap, sysUnmap
 
+#if arch == "wasm32"
+const BULK_BYTES: usize = 16
+#endif
+
 export(c) fn memcpy(dst: *void, src: *void, n: usize) -> *void {
+#if arch == "wasm32"
+    if n >= BULK_BYTES {
+        __builtin_asm("memory.copy {0} {1} {2}", in(reg) dst, in(reg) src, in(reg) n)
+        return dst
+    }
+#endif
     local d: *u8 = dst as *u8
     local s: *u8 = src as *u8
     local i: usize = 0
@@ -25,6 +38,12 @@ export(c) fn memcpy(dst: *void, src: *void, n: usize) -> *void {
 }
 
 export(c) fn memmove(dst: *void, src: *void, n: usize) -> *void {
+#if arch == "wasm32"
+    if n >= BULK_BYTES {
+        __builtin_asm("memory.copy {0} {1} {2}", in(reg) dst, in(reg) src, in(reg) n)
+        return dst
+    }
+#endif
     local d: *u8 = dst as *u8
     local s: *u8 = src as *u8
     if (d as usize) <= (s as usize) {
@@ -44,6 +63,12 @@ export(c) fn memmove(dst: *void, src: *void, n: usize) -> *void {
 }
 
 export(c) fn memset(dst: *void, value: i32, n: usize) -> *void {
+#if arch == "wasm32"
+    if n >= BULK_BYTES {
+        __builtin_asm("memory.fill {0} {1} {2}", in(reg) dst, in(reg) value, in(reg) n)
+        return dst
+    }
+#endif
     local d: *u8 = dst as *u8
     local b: u8 = (value as u32) as u8
     local i: usize = 0
