@@ -3,6 +3,7 @@
 // macOS: opendir/readdir/closedir from libSystem (struct dirent, sys/dirent.h).
 // Windows: FindFirstFileW/FindNextFileW/FindClose from kernel32 (minwinbase.h and fileapi.h); the paths are UTF-16, so
 // the UTF-8 `path` is converted with std/encoding/utf8 and the 16-bit cFileName is converted back the same way.
+// WASI: fd_readdir (std/sys/entry/wasi).
 // Names "." and ".." are skipped on every OS. `kind` uses the Linux d_type codes everywhere (4 = directory,
 // 8 = regular file, 10 = symlink, 0 = unknown), so a caller never needs an OS check.
 #if os == "linux"
@@ -180,6 +181,41 @@ export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
         more = FindNextFileW(h, &data[0]) != 0
     }
     FindClose(h)
+    return count
+}
+
+#elif os == "wasi"
+
+from "../sys/wasi" import sysOpenRead, sysClose
+from "../sys/wasi/host" import TYPE_DIRECTORY, TYPE_REGULAR_FILE, TYPE_SYMBOLIC_LINK
+from "../sys/entry/wasi" import eachEntry
+
+export struct DirEntry {
+    name: [u8; 256]
+    kind: u8
+}
+
+/// The d_type code of a WASI file type.
+fn kindOf(type_: u8) -> u8 {
+    return type_ == TYPE_DIRECTORY ? 4 : type_ == TYPE_REGULAR_FILE ? 8 : type_ == TYPE_SYMBOLIC_LINK ? 10 : 0
+}
+
+export fn fsListDir(path: *u8, out: *DirEntry, max: usize) -> usize {
+    local fd: i32 = sysOpenRead(path)
+    if fd < 0 { return 0 }
+    defer sysClose(fd)
+    local count: usize = 0
+    eachEntry(fd, |name: str, kind: u8| {
+        if count == max { return false }
+        local e: DirEntry = DirEntry { }
+        for i in 0..name.len {
+            if i + 1 < 256 { e.name[i] = name[i] }
+        }
+        e.kind = kindOf(kind)
+        out[count] = e
+        count++
+        return true
+    })
     return count
 }
 

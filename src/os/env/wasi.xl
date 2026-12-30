@@ -1,0 +1,20 @@
+// std/os/env on WASI: the environment the host started the program with.
+from "../../sys" import sysEnvSize, sysEnvAll
+from "../../str/string" import String
+from "../../str/str" import fromC
+from "../../collections/vec" import Vec
+
+/// The `NAME=value` entries; none when the host gives none.
+export fn startEntries() -> Vec<String> {
+    local entries: Vec<String> = Vec<String>()
+    local count: usize = 0
+    local bytes: usize = 0
+    if !sysEnvSize(&count, &bytes) || count == 0 { return entries }
+    local addresses: Vec<*u8> = Vec<*u8>()
+    addresses.reserve(count)
+    local text: String = String()
+    text.reserve(bytes)
+    if !sysEnvAll(addresses.data, text.ptr) { return entries }
+    for i in 0..count { entries.push(String(fromC(addresses.data[i]))) }
+    return entries
+}

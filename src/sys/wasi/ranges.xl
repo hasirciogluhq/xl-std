@@ -1,0 +1,98 @@
+// std/sys/wasi/ranges: the free address ranges of the memory. WebAssembly has no `munmap`: what was mapped stays, so a range
+// that is given back is kept here for the next request. A free range holds its own record in its first bytes.
+
+export define RANGE_UNIT = 4096        // every range starts and ends at a multiple of this
+
+struct FreeRange {
+    size: usize
+    next: *FreeRange
+}
+
+/// The free ranges by address. No two of them touch, so memory that was given back in parts is whole again.
+export struct Ranges {
+    first: *FreeRange
+}
+
+impl Ranges {
+    /// Adds the `size` bytes at `start`, both multiples of RANGE_UNIT, which are in no range yet.
+    fn give(self: *Ranges, start: usize, size: usize) {
+        if size == 0 { return }
+        local before: *FreeRange = nil
+        local after: *FreeRange = self.first
+        while after != nil && (after as usize) < start {
+            before = after
+            after = after.next
+        }
+        local range = start as *FreeRange
+        range.size = size
+        range.next = after
+        if after != nil && start + size == after as usize {
+            range.size += after.size
+            range.next = after.next
+        }
+        if before == nil {
+            self.first = range
+        } else if before as usize + before.size == start {
+            before.size += range.size
+            before.next = range.next
+        } else {
+            before.next = range
+        }
+    }
+
+    /// Takes `size` bytes, a multiple of RANGE_UNIT over 0, from the first range that has them; 0 when none has. They hold old bytes.
+    fn take(self: *Ranges, size: usize) -> usize {
+        local link: **FreeRange = &self.first
+        while *link != nil {
+            local range: *FreeRange = *link
+            if range.size >= size {
+                if range.size == size {
+                    *link = range.next
+                } else {
+                    local rest = (range as usize + size) as *FreeRange
+                    rest.size = range.size - size
+                    rest.next = range.next
+                    *link = rest
+                }
+                return range as usize
+            }
+            link = &range.next
+        }
+        return 0
+    }
+}
+
+#if test
+from "../../testing/assert" import assert
+from "../../sys" import sysMap, sysUnmap
+
+@test fn rangesThatTouchBecomeOne() {
+    local unit: usize = RANGE_UNIT
+    local all: usize = sysMap(5 * unit) as usize
+    local free: Ranges = Ranges { first: nil }
+    assert!(free.take(unit) == 0)
+    free.give(all + 3 * unit, unit)
+    free.give(all, unit)
+    free.give(all + unit, 0)
+    // Between the two, touching neither.
+    assert!(free.take(2 * unit) == 0)
+    free.give(all + unit, unit)
+    assert!(free.first as usize == all && free.first.size == 2 * unit)
+    free.give(all + 2 * unit, unit)
+    assert!(free.first.size == 4 * unit && free.first.next == nil)
+    free.give(all + 4 * unit, unit)
+    assert!(free.take(5 * unit) == all && free.first == nil)
+    sysUnmap(all as *void, 5 * unit)
+}
+
+@test fn theFirstRangeThatIsLargeEnoughIsCut() {
+    local unit: usize = RANGE_UNIT
+    local all: usize = sysMap(6 * unit) as usize
+    local free: Ranges = Ranges { first: nil }
+    free.give(all, unit)
+    free.give(all + 2 * unit, 4 * unit)
+    assert!(free.take(3 * unit) == all + 2 * unit)
+    assert!(free.take(unit) == all && free.take(unit) == all + 5 * unit && free.take(unit) == 0)
+    sysUnmap(all as *void, 6 * unit)
+}
+#endif

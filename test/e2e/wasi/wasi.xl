@@ -1,0 +1,144 @@
+// What the stdlib gives a WebAssembly program, on the host of host.mjs: text, containers, memory, files, time, entropy, arguments and
+// the environment. The exit status is 0, or 1 after a line that names the check that failed.
+from "std" import String, Vec, HashMap, println, format, sysClockNanos, sysMonotonicNanos, randomU64
+from "std" import fsWrite, fsAppend, fsReadAllString, fsSize, fsExists, fsRemove, fsStat, FILE_MODE_TYPE, FILE_MODE_DIR
+from "std/io/files" import makeDir, makeDirAll, removeAll, removeDir, rename, listDir, symlink, readLink, setTimes, currentDir,
+    absolute, isDir, exists, isTerminal
+from "std/os" import env, args
+from "std/sys" import sysMap, sysUnmap, sysSleep
+from "std/thread" import Mutex, mutexLock, mutexUnlock, threadStart, threadValid
+
+global failures: i32 = 0
+
+fn check(ok: bool, what: str) {
+    if ok { return }
+    println("FAIL {}", what)
+    failures++
+}
+
+fn containers() {
+    local names: Vec<String> = Vec<String>()
+    for i in 0..5000 { names.push(format("name {}", i)) }
+    local sum: usize = 0
+    for name in names { sum += name.length() }
+    check(names.length() == 5000 && sum == 43890 && names.get(4999).equals("name 4999"), "Vec")
+
+    local ages: HashMap<String, i32> = HashMap<String, i32>()
+    for i in 0..20000 { ages.put(format("k{}", i), i) }
+    for i in 0..20000 {
+        if i % 3 == 0 { ages.remove(format("k{}", i)) }
+    }
+    local found: i64 = 0
+    for i in 0..20000 {
+        local value = ages.get(format("k{}", i))
+        if value.isSome() { found += *value.unwrap() as i64 }
+    }
+    check(ages.length() == 13333 && found == 133326667, "HashMap")
+}
+
+fn memory() {
+    // What was given back is used again, and is zero again.
+    local size: usize = 40 * 65536
+    local first: *u8 = sysMap(size) as *u8
+    for i in 0..size { first[i] = 7 }
+    sysUnmap(first as *void, size)
+    local again: *u8 = sysMap(size) as *u8
+    local dirty: usize = 0
+    for i in 0..size { dirty += again[i] as usize }
+    check(again == first && dirty == 0 && again as usize % 4096 == 0, "sysMap after sysUnmap")
+    sysUnmap(again as *void, size)
+    check(sysMap(0xffff0000) == nil, "sysMap of more than there is")
+
+    // Megabytes come and go without the memory growing each time: 200 rounds of them would pass the 4 GiB there can be.
+    for round in 0..200 {
+        local big: Vec<u64> = Vec<u64>()
+        big.reserve(4000000)
+        big.push(round as u64)
+        check(*big.get(0) == round as u64, "a large Vec")
+    }
+}
+
+fn text(path: str) -> String {
+    local p = String(path)
+    return fsReadAllString(p.cstr())
+}
+
+fn filesBelow() {
+    local root = String("work")
+    removeAll(&root)
+    check(makeDirAll(&String("work/a/b")) && isDir(&String("./work/a")) && isDir(&String("/work/a/b")), "makeDirAll")
+    check(!makeDir(&root), "makeDir of what is there")
+    check(fsWrite("work/one.txt", "hello") && fsAppend("work/one.txt", " again\n"), "fsWrite, fsAppend")
+    check(text("/work/one.txt").equals("hello again\n") && fsSize("work/one.txt") == 12, "fsReadAllString, fsSize")
+    check(fsWrite("work/one.txt", "x") && text("work/one.txt").equals("x"), "fsWrite cuts the file")
+    local large = String(300000, b'z')
+    check(fsWrite("work/large", large.asStr()) && text("work/large").equals(&large), "a large file")
+
+    check(!fsExists("work/none") && text("work/none").length() == 0 && fsSize("work/none") < 0, "a missing file")
+    check(text("work/a").length() == 0 && text("").length() == 0, "a directory is no file")
+    check(!fsWrite("work/none/file", "x"), "a file in a missing directory")
+    check(!fsExists("../outside") && !fsExists("work/../../outside"), "nothing outside of the directory")
+
+    local st = fsStat("work/one.txt")
+    check(st.ok && st.size == 1 && st.mtimeSec > 1700000000 && st.mode & FILE_MODE_TYPE == 32768, "fsStat of a file")
+    check(fsStat("work").mode & FILE_MODE_TYPE == FILE_MODE_DIR && fsStat("/").ok && !fsStat("work/none").ok, "fsStat")
+    check(setTimes(&String("work/one.txt"), 1000000000, 1234567890) && fsStat("work/one.txt").mtimeSec == 1234567890, "setTimes")
+    check(!setTimes(&String("work/one.txt"), -1, 0), "setTimes before 1970")
+
+    check(rename(&String("work/one.txt"), &String("/work/a/two.txt")) && !fsExists("work/one.txt"), "rename")
+    check(text("work/a/two.txt").equals("x"), "the renamed file")
+    check(rename(&String("work/a/two.txt"), &String("/tmp/three.txt")) || fsExists("work/a/two.txt"), "rename to another directory")
+    check(fsWrite("/tmp/four.txt", "4") && text("/tmp/four.txt").equals("4") && !fsExists("four.txt"), "the second directory")
+
+    for i in 0..300 { fsWrite(format("work/a/b/a file with a rather long name {}", i).cstr(), "") }
+    local names = listDir(&String("work/a/b"))
+    names.sort()
+    local same: usize = 0
+    for i in 1..names.length() {
+        if names.get(i).equals(names.get(i - 1)) { same++ }
+    }
+    check(names.length() == 300 && same == 0, "listDir of 300 files")
+    check(listDir(&String("work/none")).length() == 0, "listDir of nothing")
+
+    check(symlink(&String("a"), &String("work/link")) && readLink(&String("work/link")).equals("a"), "symlink, readLink")
+    check(isDir(&String("work/link/b")) && readLink(&String("work/a")).length() == 0, "a path through a link")
+    check(!removeDir(&String("work/a")), "removeDir of a full directory")
+    check(removeAll(&String("work/link")) && listDir(&String("work/a/b")).length() == 300, "removeAll takes a link itself")
+    check(makeDir(&String("work/c")) && symlink(&String("../a"), &String("work/c/link")) && removeAll(&String("work/c")) &&
+          !exists(&String("work/c")) && listDir(&String("work/a/b")).length() == 300, "removeAll does not follow a link inside")
+    check(removeAll(&root) && !exists(&root) && removeAll(&root), "removeAll")
+    check(fsRemove("/tmp/four.txt") && !fsRemove("/tmp/four.txt"), "fsRemove")
+    check(currentDir().equals("/") && absolute(&String("a/../b")).equals("/b"), "currentDir, absolute")
+    check(!isTerminal(99), "isTerminal")
+}
+
+fn system(argc: i32, argv: **u8) {
+    local given = args.fromArgv(argc, argv)
+    check(given.length() == 4 && given.get(0).equals("program") && given.get(2).equals("") && given.get(3).equals("c d"), "the arguments")
+
+    local name = String("XL_SET")
+    check(env.get(&name).unwrapOr(String()).equals("a=b") && env.has(&String("XL_EMPTY")) && !env.has(&String("XL_NONE")), "the environment")
+    check(env.set(&name, &String("new")).isOk() && env.getOr(&name, String()).equals("new"), "a changed environment")
+    check(env.homeDir().unwrapOr(String()).equals("/home"), "homeDir")
+
+    check(sysClockNanos() > 1700000000000000000, "the clock")
+    local start = sysMonotonicNanos()
+    sysSleep(20)
+    local slept = sysMonotonicNanos() - start
+    check(slept >= 19000000 && slept < 5000000000, "sysSleep")
+    check(randomU64() != randomU64(), "entropy")
+
+    local lock: Mutex = Mutex { }
+    mutexLock(&lock)
+    mutexUnlock(&lock)
+    check(!threadValid(threadStart(|p: *void| { }, nil)), "a thread does not start")
+}
+
+@entry fn main(argc: i32, argv: **u8) -> i32 {
+    containers()
+    memory()
+    filesBelow()
+    system(argc, argv)
+    println(failures == 0 ? "wasi ok" : "wasi failed")
+    return failures == 0 ? 0 : 1
+}

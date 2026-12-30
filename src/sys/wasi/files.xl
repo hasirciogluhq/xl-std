@@ -1,0 +1,209 @@
+// std/sys/wasi/files: files and directories. A failure is a negative error number of WASI (host.xl), or what the function says.
+from "host" import fd_close, fd_fdstat_get, fd_filestat_get, fd_read, fd_readdir, fd_write, path_create_directory, path_filestat_get,
+    path_filestat_set_times, path_open, path_readlink, path_remove_directory, path_rename, path_symlink, path_unlink_file, IoPart,
+    ERR_INTR, ERR_LOOP, ERR_NOTDIR, ERR_NOTSUP, TYPE_CHARACTER_DEVICE, TYPE_DIRECTORY, TYPE_REGULAR_FILE, LOOKUP_FOLLOW
+from "paths" import Location, locate
+from "../../str/str" import fromC
+
+// `oflags`
+define OPEN_CREATE = 1
+define OPEN_DIRECTORY = 2
+define OPEN_TRUNCATE = 8
+// `fdflags`
+define FLAG_APPEND = 1
+define FLAG_NONBLOCK = 4
+// `rights`
+define RIGHT_READ = 0x2
+define RIGHT_SEEK = 0x4
+define RIGHT_TELL = 0x20
+define READ_ONLY = 0x4002               // read, readdir
+define WRITE_ONLY = 0x400141            // datasync, write, allocate, filestat_set_size
+// `fstflags`
+define SET_ACCESS = 1
+define SET_MODIFY = 4
+define NANOS = 1000000000
+
+/// Opens `at` with the rights that its directory passes on, without those in `without`: a host refuses to give more.
+fn openAt(at: Location, lookup: i32, how: i32, without: u64, flags: i32) -> i32 {
+    if at.dir < 0 { return at.dir }
+    local stat: [u64; 3] = [0; 3]               // `fdstat`: type and flags, the rights, the rights that are passed on
+    local bad: i32 = fd_fdstat_get(at.dir, &stat[0])
+    if bad != 0 { return -bad }
+    local fd: i32 = -1
+    bad = path_open(at.dir, lookup, at.path.ptr, at.path.len, how, stat[2] & ~without, stat[2], flags, &fd)
+    return bad == 0 ? fd : -bad
+}
+
+/// Opens for reading; a directory can be listed then.
+export fn sysOpenRead(path: *u8) -> i32 {
+    return openAt(locate(path), LOOKUP_FOLLOW, 0, WRITE_ONLY, 0)
+}
+
+/// Opens `path` to read a whole file of an unknown kind, without waiting for the writer of a FIFO; ask `sysRegularSize` what was opened.
+export fn sysOpenFileRead(path: *u8) -> i32 {
+    return openAt(locate(path), LOOKUP_FOLLOW, 0, WRITE_ONLY, FLAG_NONBLOCK)
+}
+
+/// Opens for writing, creating the file; truncates unless `append`.
+export fn sysOpenWrite(path: *u8, append: bool) -> i32 {
+    return openAt(locate(path), LOOKUP_FOLLOW, append ? OPEN_CREATE : OPEN_CREATE | OPEN_TRUNCATE, READ_ONLY, append ? FLAG_APPEND : 0)
+}
+
+/// Opens the directory `path` below the open directory `dir`, or where `path` is when `dir` is negative; a link is not followed.
+export fn sysOpenDirectory(dir: i32, path: *u8) -> i32 {
+    local at: Location = dir < 0 ? locate(path) : Location { dir: dir, path: fromC(path) }
+    if at.dir < 0 { return at.dir }
+    // Node follows a link at the end of the path although LOOKUP_FOLLOW is not given (uvwasi, Node 26). So the entry is looked at
+    // first, and what was opened must be that entry, also when another process put a link there in between.
+    local entry: [u64; 8] = [0; 8]
+    local bad: i32 = path_filestat_get(at.dir, 0, at.path.ptr, at.path.len, &entry[0])
+    if bad != 0 { return -bad }
+    if entry[2] & 0xff != TYPE_DIRECTORY { return -ERR_NOTDIR }
+    local fd: i32 = openAt(at, 0, OPEN_DIRECTORY, WRITE_ONLY, 0)
+    if fd < 0 { return fd }
+    local opened: [u64; 8] = [0; 8]
+    bad = fd_filestat_get(fd, &opened[0])
+    if bad == 0 && (opened[0] != entry[0] || opened[1] != entry[1]) { bad = ERR_LOOP }      // the device and the inode
+    if bad == 0 { return fd }
+    fd_close(fd)
+    return -bad
+}
+
+export fn sysClose(fd: i32) -> i32 {
+    return -fd_close(fd)
+}
+
+export fn sysRead(fd: i32, buf: *u8, n: usize) -> isize {
+    local part: IoPart = IoPart { ptr: buf, len: n }
+    local done: usize = 0
+    while true {
+        local bad: i32 = fd_read(fd, &part, 1, &done)
+        if bad == 0 { return done as isize }
+        if bad != ERR_INTR { return -bad as isize }
+    }
+}
+
+export fn sysWriteFile(fd: i32, buf: *u8, n: usize) -> isize {
+    local part: IoPart = IoPart { ptr: buf, len: n }
+    local done: usize = 0
+    while true {
+        local bad: i32 = fd_write(fd, &part, 1, &done)
+        if bad == 0 { return done as isize }
+        if bad != ERR_INTR { return -bad as isize }
+    }
+}
+
+export fn sysWrite(fd: i32, buf: *u8, n: usize) -> isize {
+    return sysWriteFile(fd, buf, n)
+}
+
+/// Size of an open file in bytes; negative on failure.
+export fn sysFileSize(fd: i32) -> i64 {
+    local stat: [u64; 8] = [0; 8]
+    local bad: i32 = fd_filestat_get(fd, &stat[0])
+    return bad == 0 ? stat[4] as i64 : -bad as i64
+}
+
+/// The size of the open file `fd`, or -1 when it is not a regular file.
+export fn sysRegularSize(fd: i32) -> i64 {
+    local stat: [u64; 8] = [0; 8]
+    if fd_filestat_get(fd, &stat[0]) != 0 || stat[2] & 0xff != TYPE_REGULAR_FILE { return -1 }
+    return stat[4] as i64
+}
+
+/// Writes what `path` is (host.xl TYPE_*), its size and its modification time in nanoseconds since 1970 into `info`; links are followed.
+export fn sysFileInfo(path: *u8, info: *i64) -> bool {
+    local at: Location = locate(path)
+    local stat: [u64; 8] = [0; 8]               // `filestat`: device, inode, type, links, size, access, modify and change time
+    if at.dir < 0 || path_filestat_get(at.dir, LOOKUP_FOLLOW, at.path.ptr, at.path.len, &stat[0]) != 0 { return false }
+    info[0] = (stat[2] & 0xff) as i64
+    info[1] = stat[4] as i64
+    info[2] = stat[6] as i64
+    return true
+}
+
+/// Reads entries of the open directory `fd` from `cookie` on, 0 for the first, into `buf`. Returns the bytes written, less than `n` at
+/// the end of the directory, or negative. Each is a `dirent` of 24 bytes (the cookie of the next one u64 at 0, the length of the
+/// name u32 at 16, the type u8 at 20) and its name; the last one may be cut off.
+export fn sysReadDirectory(fd: i32, buf: *u8, n: usize, cookie: u64) -> isize {
+    local used: usize = 0
+    local bad: i32 = fd_readdir(fd, buf, n, cookie, &used)
+    return bad == 0 ? used as isize : -bad as isize
+}
+
+/// Removes the entry `path` below the open directory `dir`, or where `path` is when `dir` is negative.
+export fn sysRemoveEntry(dir: i32, path: *u8, directory: bool) -> i32 {
+    local at: Location = dir < 0 ? locate(path) : Location { dir: dir, path: fromC(path) }
+    if at.dir < 0 { return at.dir }
+    if directory { return -path_remove_directory(at.dir, at.path.ptr, at.path.len) }
+    return -path_unlink_file(at.dir, at.path.ptr, at.path.len)
+}
+
+export fn sysUnlink(path: *u8) -> i32 {
+    return sysRemoveEntry(-1, path, false)
+}
+
+/// Removes an empty directory; 0 on success.
+export fn sysRmdir(path: *u8) -> i32 {
+    return sysRemoveEntry(-1, path, true)
+}
+
+/// Creates a directory; 0 on success.
+export fn sysMkdir(path: *u8) -> i32 {
+    local at: Location = locate(path)
+    return at.dir < 0 ? at.dir : -path_create_directory(at.dir, at.path.ptr, at.path.len)
+}
+
+/// Renames `src` to `dst`, replacing an existing file or empty directory; 0 on success.
+export fn sysRename(src: *u8, dst: *u8) -> i32 {
+    local old: Location = locate(src)
+    if old.dir < 0 { return old.dir }
+    local new_: Location = locate(dst)
+    if new_.dir < 0 { return new_.dir }
+    return -path_rename(old.dir, old.path.ptr, old.path.len, new_.dir, new_.path.ptr, new_.path.len)
+}
+
+/// Always fails: WASI has no permission bits.
+export fn sysChmod(path: *u8, mode: u32) -> i32 {
+    return -ERR_NOTSUP
+}
+
+/// Sets the access and modification times of `path` in whole seconds since 1970, following links; 0 on success.
+export fn sysSetTimes(path: *u8, accessSec: i64, modifySec: i64) -> i32 {
+    // A `timestamp` is an unsigned number of nanoseconds: nothing before 1970, and up to 2554.
+    local last: i64 = 18446744073
+    if accessSec < 0 || modifySec < 0 || accessSec > last || modifySec > last { return -ERR_NOTSUP }
+    local at: Location = locate(path)
+    if at.dir < 0 { return at.dir }
+    return -path_filestat_set_times(at.dir, LOOKUP_FOLLOW, at.path.ptr, at.path.len, accessSec * NANOS, modifySec * NANOS, SET_ACCESS | SET_MODIFY)
+}
+
+/// Creates the symbolic link `linkPath` holding the text `target`; 0 on success. A host refuses a target outside of its directory.
+export fn sysSymlink(target: *u8, linkPath: *u8) -> i32 {
+    local at: Location = locate(linkPath)
+    if at.dir < 0 { return at.dir }
+    local text: str = fromC(target)
+    return -path_symlink(text.ptr, text.len, at.dir, at.path.ptr, at.path.len)
+}
+
+/// Writes the target of the symbolic link `path` into `buf` and returns its length; -1 when `path` is no link or the text does not fit.
+export fn sysReadlink(path: *u8, buf: *u8, cap: usize) -> i64 {
+    local at: Location = locate(path)
+    local used: usize = 0
+    if at.dir < 0 || path_readlink(at.dir, at.path.ptr, at.path.len, buf, cap, &used) != 0 || used >= cap { return -1 }
+    return used as i64
+}
+
+/// The current directory is `/` and never changes (paths.xl).
+export fn sysGetcwd(buf: *u8, cap: usize) -> i64 {
+    if cap < 2 { return -1 }
+    buf[0] = b'/'
+    buf[1] = 0
+    return 1
+}
+
+/// True when `fd` is a terminal: a character device that cannot be positioned, the test of wasi-libc.
+export fn sysIsTerminal(fd: i32) -> bool {
+    local stat: [u64; 3] = [0; 3]
+    return fd_fdstat_get(fd, &stat[0]) == 0 && stat[0] & 0xff == TYPE_CHARACTER_DEVICE && stat[1] & (RIGHT_SEEK | RIGHT_TELL) == 0
+}

@@ -8,8 +8,8 @@
 // Changes are seen by later reads and by child processes started afterwards (std/os/process). Every function here is safe to
 // call from several threads at once, and every returned value is a copy the caller owns. The lock is this module's own: a C
 // library that reads or changes the environment on another thread does not take it, so change the environment before such
-// threads start. macOS and Windows: the changes go to the system, where C libraries see them. Linux: the process keeps its
-// own table (see linux.xl); a linked libc does not see the changes.
+// threads start. macOS and Windows: the changes go to the system, where C libraries see them. Linux and WASI: the process
+// keeps its own table (see table.xl); a linked libc does not see the changes.
 //
 // Text: names and values are bytes. Linux and macOS give them as they are; Windows converts from UTF-16. `get` returns them
 // unchanged, and `Variable.text` and the typed reads report `NotUtf8`.
@@ -27,8 +27,8 @@ from "expand" import expand as expandWith, ExpandError
 from "paths" import searchExecutable
 from "dirs" import homeFrom, tempFrom, configFrom, cacheFrom, dataFrom
 
-#if os == "linux"
-import * as backend from "linux"
+#if os == "linux" || os == "wasi"
+import * as backend from "table"
 #elif os == "macos"
 import * as backend from "macos"
 #elif os == "windows"

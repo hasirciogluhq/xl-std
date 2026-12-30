@@ -1,0 +1,87 @@
+// std/sys/wasi/paths: which open directory a path is below. A WASI program has no file system of its own: the host opens
+// directories for it before the start, each under a name, and every path is looked up below one of them. The rules are those of
+// wasi-libc, so a program finds the same files as one written in C or Rust:
+//   - the current directory is `/`, so `a/b`, `./a/b` and `/a/b` are the same path;
+//   - the directory with the longest name that leads to the path is taken. One opened as `.` or `/` leads to every path.
+// https://github.com/WebAssembly/wasi-libc/blob/main/libc-bottom-half/sources/preopens.c
+from "host" import fd_prestat_get, fd_prestat_dir_name, ERR_NOENT
+from "../../str/str" import fromC, fromParts
+
+define FIRST_OPENED = 3                 // the descriptors before it are the standard streams
+define NAME_MAX = 4096
+
+/// A path below the open directory `dir`, which is a negative error number when no directory leads to it.
+export struct Location {
+    dir: i32
+    path: str
+}
+
+/// `path` without what says that it starts at the root or at the current directory.
+fn fromRoot(path: str) -> str {
+    local i: usize = 0
+    while i < path.len {
+        if path[i] == b'/' {
+            i++
+        } else if path[i] == b'.' && (i + 1 == path.len || path[i + 1] == b'/') {
+            i++
+        } else {
+            break
+        }
+    }
+    return path[i..]
+}
+
+/// The bytes of `path` that the directory `name` stands for, or -1 when it does not lead there. Both are from the root.
+fn covered(name: str, path: str) -> isize {
+    local n: usize = name.len
+    while n > 0 && name[n - 1] == b'/' { n-- }
+    if n > path.len || (n > 0 && n < path.len && path[n] != b'/') { return -1 }
+    for i in 0..n {
+        if name[i] != path[i] { return -1 }
+    }
+    return n as isize
+}
+
+/// Where `path` is. The text of the result is a part of `path`.
+export fn locate(path: *u8) -> Location {
+    local full: str = fromC(path)
+    local found: Location = Location { dir: -ERR_NOENT, path: full }
+    if full.len == 0 { return found }
+    local wanted: str = fromRoot(full)
+    local longest: isize = -1
+    local name: [u8; NAME_MAX] = [0; NAME_MAX]
+    local fd: i32 = FIRST_OPENED
+    while true {
+        local entry: [u32; 2] = [0; 2]          // `prestat`: its kind, 0 for a directory, and the length of the name
+        if fd_prestat_get(fd, &entry[0]) != 0 { break }
+        local n: usize = entry[1] as usize
+        if entry[0] == 0 && n <= NAME_MAX && fd_prestat_dir_name(fd, &name[0], n) == 0 {
+            local depth: isize = covered(fromRoot(fromParts(&name[0], n)), wanted)
+            if depth > longest {
+                longest = depth
+                found.dir = fd
+            }
+        }
+        fd++
+    }
+    if longest < 0 { return found }
+    found.path = fromRoot(wanted[longest as usize..])
+    if found.path.len == 0 { found.path = "." }
+    return found
+}
+
+#if test
+from "../../testing/assert" import assert
+
+@test fn aPathStartsAtTheRoot() {
+    assert!(fromRoot("a/b") == "a/b" && fromRoot("./a") == "a" && fromRoot("//./a/./b") == "a/./b")
+    assert!(fromRoot("") == "" && fromRoot("/") == "" && fromRoot(".") == "")
+    assert!(fromRoot(".hidden") == ".hidden" && fromRoot("../a") == "../a")
+}
+
+@test fn aDirectoryLeadsToWhatIsBelowIt() {
+    assert!(covered("", "a/b") == 0 && covered("", "") == 0)
+    assert!(covered("a", "a/b") == 1 && covered("a/", "a/b") == 1 && covered("a/b", "a/b") == 3)
+    assert!(covered("a", "ab") == -1 && covered("a/b", "a") == -1 && covered("b", "a") == -1)
+}
+#endif

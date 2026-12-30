@@ -11,3 +11,4 @@
 #if os == "linux" export * from "linux"
 #if os == "macos" export * from "macos"
 #if os == "windows" export * from "windows"
+#if os == "wasi" export * from "wasi"

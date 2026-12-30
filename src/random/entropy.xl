@@ -3,6 +3,7 @@
 //   Linux:   getrandom(2), https://man7.org/linux/man-pages/man2/getrandom.2.html
 //   macOS:   getentropy(2), https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/getentropy.2.html
 //   Windows: BCryptGenRandom with the system-preferred RNG, https://learn.microsoft.com/windows/win32/api/bcrypt/nf-bcrypt-bcryptgenrandom
+//   WASI:    random_get, https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md
 // No user-space fallback exists: when the OS refuses, the program panics instead of emitting weak bytes.
 from "../sys" import sysRandom
 

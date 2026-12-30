@@ -117,7 +117,7 @@ export fn fsReadAllString(path: *u8) -> String {
 from "../testdir" import TestDir
 from "../../testing/assert" import assert
 
-#if os != "windows"
+#if os == "macos" || os == "linux"
 // mkfifo(3), https://man7.org/linux/man-pages/man3/mkfifo.3.html; Linux has no libc to take it from, so there it is mknodat(2).
 #if os == "macos"
 @library("System") declare fn mkfifo(path: *u8, mode: i32) -> i32
@@ -149,7 +149,7 @@ define SYS_MKNODAT = 324
     assert!(fsReadAllString(missing.cstr()).length() == 0)
 }
 
-#if os != "windows"
+#if os == "macos" || os == "linux"
 @test fn aFifoOrADeviceReadsAsEmptyWithoutWaiting() {
     local dir = TestDir()
     local pipe = dir.file("pipe")

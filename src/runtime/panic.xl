@@ -8,6 +8,8 @@ from "fatal" import fatalPanic
 export { setPanicHook } from "fatal"
 #if os == "windows" && (arch == "x86_64" || arch == "aarch64")
 from "seh" import unwindPanic
+#elif os == "wasi"
+from "nounwind" import unwindPanic
 #else
 from "unwind" import unwindPanic
 #endif

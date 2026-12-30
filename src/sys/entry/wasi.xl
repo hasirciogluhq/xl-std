@@ -1,0 +1,65 @@
+// The WASI backend of std/sys/entry: a handle is the descriptor of an open directory, and a path is looked up below it.
+from "../wasi" import sysOpenDirectory, sysReadDirectory, sysRemoveEntry, sysClose
+from "../wasi/host" import ERR_LOOP, ERR_NOENT, ERR_NOTDIR
+from "../../str/string" import String
+from "../../str/str" import fromParts
+from "../../collections/vec" import Vec
+
+export define ENTRY_ROOT = -100
+export define ENTRY_FAILED = -1
+export define ENTRY_OTHER = -2
+export define ENTRY_GONE = -3
+
+define BUFFER = 4096
+define DIRENT = 24                      // the bytes before the name
+
+export fn sysEntryOpen(parent: i64, name: *String) -> i64 {
+    local fd: i32 = sysOpenDirectory(parent as i32, name.cstr())
+    if fd >= 0 { return fd as i64 }
+    if fd == -ERR_NOENT { return ENTRY_GONE }
+    if fd == -ERR_NOTDIR || fd == -ERR_LOOP { return ENTRY_OTHER }
+    return ENTRY_FAILED
+}
+
+/// Calls `on(name, type)` for every entry of the open directory `fd` but `.` and `..`, until it returns false. False when a read fails.
+export fn eachEntry<F: fn(str, u8) -> bool>(fd: i32, on: F) -> bool {
+    local buf: [u8; BUFFER] = [0; BUFFER]
+    local cookie: u64 = 0
+    while true {
+        local got: isize = sysReadDirectory(fd, &buf[0], BUFFER, cookie)
+        if got < 0 { return false }
+        local at: usize = 0
+        local whole: usize = 0          // entries that are not cut off
+        while at + DIRENT <= got as usize {
+            local head: *u8 = &buf[at]
+            local length: usize = 0
+            local next: u64 = 0
+            for i in 0..4 { length |= (head[16 + i] as usize) << (i * 8) as usize }
+            for i in 0..8 { next |= (head[i] as u64) << (i * 8) as u64 }
+            if length > got as usize - at - DIRENT { break }
+            local name: str = fromParts(&head[DIRENT], length)
+            if name != "." && name != ".." && !on(name, head[20]) { return true }
+            cookie = next
+            at += DIRENT + length
+            whole++
+        }
+        if got as usize < BUFFER { return true }
+        if whole == 0 { return false }          // a name longer than the buffer
+    }
+}
+
+export fn sysEntryList(handle: i64, names: *Vec<String>) -> bool {
+    return eachEntry(handle as i32, |name: str, kind: u8| {
+        names.push(String(name))
+        return true
+    })
+}
+
+export fn sysEntryRemove(parent: i64, name: *String, directory: bool) -> bool {
+    local bad: i32 = sysRemoveEntry(parent as i32, name.cstr(), directory)
+    return bad == 0 || bad == -ERR_NOENT || (!directory && bad == -ERR_NOTDIR)
+}
+
+export fn sysEntryClose(handle: i64) {
+    sysClose(handle as i32)
+}

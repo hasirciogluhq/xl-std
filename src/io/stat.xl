@@ -3,6 +3,7 @@
 // 112; the call follows symbolic links (AT_SYMLINK_NOFOLLOW is not set). macOS: stat from libSystem, 64-bit layout (sys/stat.h):
 // st_mode u16 at 4, st_mtimespec.tv_sec i64 at 48, st_size i64 at 96. Windows: NtQueryInformationFile through `sysFileInfo`
 // (std/sys/windows.xl; layouts in xlang-docs/std/system.md); the mode is synthesized from the file attributes.
+// WASI: path_filestat_get through `sysFileInfo` (std/sys/wasi).
 
 /// The file kind bits of st_mode (S_IFMT, mode 0170000) and the directory value (S_IFDIR, 0040000).
 export define FILE_MODE_TYPE = 61440
@@ -49,6 +50,30 @@ export fn fsStat(path: *u8) -> FileStat {
     local b: [u64; 32] = [0; 32]
     if stat(path, &b[0] as *void) != 0 { return FileStat { ok: false } }
     return FileStat { mode: ((b[0] >> 32) & 0xffff) as u32, size: b[12] as i64, mtimeSec: b[6] as i64, ok: true }
+}
+
+#elif os == "wasi"
+
+from "../sys/wasi" import sysFileInfo
+from "../sys/wasi/host" import TYPE_CHARACTER_DEVICE, TYPE_DIRECTORY, TYPE_REGULAR_FILE
+
+define STAT_REGULAR = 33188                             // S_IFREG | 0644
+define STAT_DIRECTORY = 16877                           // S_IFDIR | 0755
+define STAT_CHARACTER_DEVICE = 8630                     // S_IFCHR | 0666
+define STAT_NANOS = 1000000000
+
+/// WASI has no permission bits, so the mode holds the usual ones; the kind is 0 for what is no file, directory or character device.
+export fn fsStat(path: *u8) -> FileStat {
+    local info: [i64; 3] = [0; 3]
+    if !sysFileInfo(path, &info[0]) { return FileStat { ok: false } }
+    local mode: u32 = 0
+    switch info[0] {
+        case TYPE_REGULAR_FILE { mode = STAT_REGULAR }
+        case TYPE_DIRECTORY { mode = STAT_DIRECTORY }
+        case TYPE_CHARACTER_DEVICE { mode = STAT_CHARACTER_DEVICE }
+        default { }
+    }
+    return FileStat { mode: mode, size: info[1], mtimeSec: info[2] / STAT_NANOS, ok: true }
 }
 
 #else

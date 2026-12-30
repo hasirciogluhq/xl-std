@@ -242,6 +242,37 @@ if wantName bare; then
   for level in -O0 -O2; do poolRun bareLeg "$level"; done
 fi
 
+# WebAssembly with WASI preview 1, in Node (wasi/host.mjs): what `std/sys/wasi` gives, and the programs that need no more than that.
+# A compiler without the target skips them.
+wasi_triple=wasm32-wasip1
+wasi=("wasi/wasi|0|wasi ok" "stdlib|0|499500" "fsjson|0|" "files|0|files ok" "panics|134|before" "vecpanic|134|before"
+      "clock|0|clock ok" "random|0|random ok" "stat|0|stat ok" "print|0|print ok" "printalloc|0|printalloc ok"
+      "entry_order|3|initA initB entry finiB finiA")
+wasiLeg() {  # name want text level
+  local name=$1 want=$2 text=$3 level=$4 out code
+  local label="wasi/${1##*/}$4" module="$work/wasi.${1##*/}$4.wasm"
+  if ! "$xlang" build "$here/$name.xl" --target "$wasi_triple" "$level" -o "$module" 2>"$module.err"; then
+    failLine "$label" "build" "$(cat "$module.err")"; return
+  fi
+  command -v node >/dev/null 2>&1 || { skipLine "$label" "no node: built, not run"; return; }
+  out=$(node --no-warnings "$here/wasi/host.mjs" "$module" "$module.root" a "" "c d" 2>&1); code=$?
+  if [ "$code" != "$want" ] || { [ -n "$text" ] && ! grep -qF "$text" <<<"$out"; }; then
+    failLine "$label" "exit $code (want $want)" "$out"; return
+  fi
+  okLine "$label"
+}
+if "$xlc" "$root/index.xl" --check -DfeatureDefaultAllocator=true --target "$wasi_triple" 2>"$work/wasi.err"; then
+  for t in "${wasi[@]}"; do
+    IFS='|' read -r name want text <<<"$t"
+    wantName "wasi/${name##*/}" || continue
+    for level in -O0 -O3; do poolRun wasiLeg "$name" "$want" "$text" "$level"; done
+  done
+elif grep -qi "target" "$work/wasi.err" && ! grep -qE 'E07[0-9][0-9]' "$work/wasi.err"; then
+  wantName wasi && skipLine wasi "the compiler has no target $wasi_triple"
+else
+  wantName wasi && failLine wasi "the stdlib does not type-check" "$(cat "$work/wasi.err")"
+fi
+
 for t in "${tests[@]}"; do
   IFS='|' read -r name want text threads win <<<"$t"
   wantName "$name" || continue
