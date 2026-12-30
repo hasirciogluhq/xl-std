@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.0.0](https://github.com/hasirciogluhq/xl-std/compare/v2.3.4...v3.0.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* std/crypto, std/auth/jwt and std/auth/jws are gone; import github.com/hasirciogluhq/xl-crypto.
+
+### Features
+
+* crypto, jwt and jws leave the library ([09672b1](https://github.com/hasirciogluhq/xl-std/commit/09672b1e5781ac1725e2521131dd82bbdb1d821d))
+* **runtime:** try and catch on WebAssembly ([e652a09](https://github.com/hasirciogluhq/xl-std/commit/e652a09eb78975b2f98ce938a469e340161b4dcb))
+* **sys:** a WASI layer, so that the library runs as WebAssembly ([5aa20f0](https://github.com/hasirciogluhq/xl-std/commit/5aa20f054e97ea4b7dc827d6d23fc48f47f96fa6))
+* **sys:** the library in a WebAssembly module for a page ([c36f399](https://github.com/hasirciogluhq/xl-std/commit/c36f3993d5f1189786fcba04314e0238743a866b))
+
+
+### Performance
+
+* **encoding:** base64 decodes with a table, and unpadded text may have any length ([977e69b](https://github.com/hasirciogluhq/xl-std/commit/977e69b68811127ab9487bc10fedeac21f002c4a))
+* **mem:** memcpy, memmove and memset are one instruction on wasm32 ([f0063d8](https://github.com/hasirciogluhq/xl-std/commit/f0063d82744ac62c8e6cbc345dbee41d57e8c131))
+
 ## [2.3.4](https://github.com/hasirciogluhq/xl-std/compare/v2.3.3...v2.3.4) (2026-12-28)
 
 
