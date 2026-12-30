@@ -1,6 +1,6 @@
 // SHA-256 known-answer tests (FIPS 180-4 / NIST vectors).
 from "std/testing" import Suite, T, suiteInit, test, suiteRun, expectEq
-from "std/crypto/hash/sha256" import sha256
+from "std/digest/sha256" import sha256
 from "std" import print, strlen
 
 fn hexDigit(v: u8) -> u8 {

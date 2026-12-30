@@ -7,7 +7,7 @@
 //   trig, float, math, integer: scalar functions.
 //   bits: bit counts, scans, rotations and powers of two on a u64.
 //   primes: a sieve and the factorization of a u64.
-//   bignum, bigdiv, bigint: fixed-capacity multi-limb arithmetic for the crypto modules.
+//   bignum, bigdiv, bigint: fixed-capacity multi-limb arithmetic, the base of `BigInt`.
 //   big: the owning `BigInt` class on top of those.
 export * from "math"
 export * from "scalar"

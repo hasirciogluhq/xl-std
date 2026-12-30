@@ -8,7 +8,7 @@ The standard library of the [xlang](https://github.com/hasirciogluhq/xlang) lang
 xlang.toml        the package: name, and `root = "src"` (the import root; a package user imports "github.com/hasirciogluhq/xl-std")
 src/
   index.xl        re-exports every area (`import "std"` gives all of it)
-  <area>/         one folder per area, each with its own index.xl: runtime, mem, str, collections, io, os, sys, net, crypto, encoding, ...
+  <area>/         one folder per area, each with its own index.xl: runtime, mem, str, collections, io, os, sys, net, digest, encoding, ...
     index.xl      what the area exports
     <file>.xl     the code; siblings import as "name", parents as "../name"
   sys/            the only place with OS calls (syscalls, libSystem, kernel32/ntdll), one file per area, routed with `#if os`
@@ -28,6 +28,15 @@ TLS, HTTP, S3, compression and archives are not part of the standard library; th
 | `std/cloud`, `std/auth/sigv4` | [xl-s3](https://github.com/hasirciogluhq/xl-s3) | S3 and SigV4 |
 | `std/compress` | [xl-compress](https://github.com/hasirciogluhq/xl-compress) | DEFLATE, zlib, gzip |
 | `std/archive` | [xl-archive](https://github.com/hasirciogluhq/xl-archive) | tar, zip |
+
+std 3.0.0 removed these:
+
+| Removed module | Package | Content |
+|---|---|---|
+| `std/crypto` | [xl-crypto](https://github.com/hasirciogluhq/xl-crypto) | Hashes, MACs, ciphers, key exchange, signatures, X.509 |
+| `std/auth/jwt`, `std/auth/jws` | [xl-jwt](https://github.com/hasirciogluhq/xl-jwt) | JSON Web Tokens |
+
+`std/digest` holds the few primitives that `std/random` and `std/auth/oauth` are built on. It is not part of `import "std"`.
 
 `src/` is the root of the library because `xlang.toml` names it as `[package] root`; a release archive flattens `src/` to the archive root, because the module root is what the compiler is given. Tests, CI files and this README are not part of a release archive.
 

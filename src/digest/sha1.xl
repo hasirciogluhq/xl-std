@@ -1,4 +1,4 @@
-// std/crypto/hash/sha1: SHA-1 (RFC 3174, https://www.rfc-editor.org/rfc/rfc3174). One-shot `sha1(data, n, out)` with a
+// std/digest/sha1: SHA-1 (RFC 3174, https://www.rfc-editor.org/rfc/rfc3174). One-shot `sha1(data, n, out)` with a
 // 20-byte digest and a streaming `Sha1` state (init / update / final; copy the struct to snapshot a running hash).
 // SHA-1 has practical collisions (SHAttered, 2017): it is kept for protocols that still require it (UUID version 5,
 // legacy fingerprints), never for new signatures or integrity against an attacker.

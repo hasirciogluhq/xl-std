@@ -13,8 +13,8 @@
 // Time is always the caller's: the clock helpers in std/sys give seconds only, so v1, v6 and v7 take the time.
 from "entropy" import randomBytes
 from "../encoding/hex" import hexEncode, hexDecode
-from "../crypto/hash/md5" import Md5, md5Init, md5Update, md5Final
-from "../crypto/hash/sha1" import Sha1, sha1Init, sha1Update, sha1Final
+from "../digest/md5" import Md5, md5Init, md5Update, md5Final
+from "../digest/sha1" import Sha1, sha1Init, sha1Update, sha1Final
 
 /// 100-ns ticks from 1582-10-15T00:00:00Z (the Gregorian reform date, RFC 9562 section 5.1) to the Unix epoch.
 define GREGORIAN_OFFSET_100NS = 122192928000000000

@@ -1,0 +1,74 @@
+// std/digest/chacha20: the ChaCha20 block function (RFC 8439 section 2.3, https://www.rfc-editor.org/rfc/rfc8439), the keystream
+// of `std/random/csprng`. The ciphers built on it are in the package xl-crypto.
+
+fn load32(p: *u8) -> u32 {
+    return (p[0] as u32) | ((p[1] as u32) << 8) | ((p[2] as u32) << 16) | ((p[3] as u32) << 24)
+}
+
+fn store32(p: *u8, v: u32) {
+    p[0] = (v & 0xff) as u8
+    p[1] = ((v >> 8) & 0xff) as u8
+    p[2] = ((v >> 16) & 0xff) as u8
+    p[3] = ((v >> 24) & 0xff) as u8
+}
+
+fn rotl(x: u32, n: u32) -> u32 {
+    return (x << n) | (x >> (32 - n))
+}
+
+fn quarter(s: *u32, a: usize, b: usize, c: usize, d: usize) {
+    s[a] = s[a] + s[b]
+    s[d] = rotl(s[d] ^ s[a], 16)
+    s[c] = s[c] + s[d]
+    s[b] = rotl(s[b] ^ s[c], 12)
+    s[a] = s[a] + s[b]
+    s[d] = rotl(s[d] ^ s[a], 8)
+    s[c] = s[c] + s[d]
+    s[b] = rotl(s[b] ^ s[c], 7)
+}
+
+/// One 64-byte keystream block for (key, counter, nonce).
+fn chachaBlock(key: *u8, counter: u32, nonce: *u8, out: *u8) {
+    local s: [u32; 16] = [0; 16]
+    local w: [u32; 16] = [0; 16]
+    s[0] = 0x61707865
+    s[1] = 0x3320646e
+    s[2] = 0x79622d32
+    s[3] = 0x6b206574
+    local i: usize = 0
+    while i < 8 {
+        s[4 + i] = load32(&key[i * 4])
+        i = i + 1
+    }
+    s[12] = counter
+    s[13] = load32(&nonce[0])
+    s[14] = load32(&nonce[4])
+    s[15] = load32(&nonce[8])
+    i = 0
+    while i < 16 {
+        w[i] = s[i]
+        i = i + 1
+    }
+    i = 0
+    while i < 10 {
+        quarter(&w[0], 0, 4, 8, 12)
+        quarter(&w[0], 1, 5, 9, 13)
+        quarter(&w[0], 2, 6, 10, 14)
+        quarter(&w[0], 3, 7, 11, 15)
+        quarter(&w[0], 0, 5, 10, 15)
+        quarter(&w[0], 1, 6, 11, 12)
+        quarter(&w[0], 2, 7, 8, 13)
+        quarter(&w[0], 3, 4, 9, 14)
+        i = i + 1
+    }
+    i = 0
+    while i < 16 {
+        store32(&out[i * 4], w[i] + s[i])
+        i = i + 1
+    }
+}
+
+/// The public form of one ChaCha20 block (RFC 8439 section 2.3): `out` gets 64 keystream bytes.
+export fn chacha20Block(key: *u8, counter: u32, nonce: *u8, out: *u8) {
+    chachaBlock(key, counter, nonce, out)
+}

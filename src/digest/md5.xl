@@ -1,4 +1,4 @@
-// std/crypto/hash/md5: MD5 (RFC 1321, https://www.rfc-editor.org/rfc/rfc1321). One-shot `md5(data, n, out)` with a
+// std/digest/md5: MD5 (RFC 1321, https://www.rfc-editor.org/rfc/rfc1321). One-shot `md5(data, n, out)` with a
 // 16-byte digest and a streaming `Md5` state (init / update / final; copy the struct to snapshot a running hash).
 // MD5 is broken for collisions: use it only where the format demands it (UUID version 3, legacy checksums).
 // Layout: the message is little-endian throughout. Padding appends 0x80, zero bytes up to 56 mod 64, then the

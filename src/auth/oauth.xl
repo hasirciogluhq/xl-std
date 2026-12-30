@@ -4,7 +4,7 @@
 // the verifier 43 to 128 characters of unreserved characters, section 4.1 and 4.2), and the authorization request URL
 // (RFC 6749 section 4.1.1). Sending the requests and receiving the responses is done by an HTTP client package.
 from "../encoding/base64" import base64UrlEncodeRaw
-from "../crypto/hash/digest" import digest, DIGEST_SHA256
+from "../digest/sha256" import sha256
 from "../str/string" import String
 from "../str/str" import fromParts
 from "../mem/mem" import currentAllocator
@@ -59,7 +59,7 @@ export fn pkceChallengeS256(verifier: str) -> String {
         i = i + 1
     }
     local h: [u8; 32] = [0; 32]
-    if !digest(DIGEST_SHA256, verifier.ptr, verifier.len, &h[0]) { return String() }
+    sha256(verifier.ptr, verifier.len, &h[0])
     local enc: [u8; 64] = [0; 64]
     local n: usize = base64UrlEncodeRaw(&h[0], 32, &enc[0])
     local out: String = String()

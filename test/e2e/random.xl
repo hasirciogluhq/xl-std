@@ -2,7 +2,7 @@
 // distribution sanity for the generators, and RFC 9562 UUID layout. No Python: every expected value is from
 // a specification or computed by hand from the algorithm in its documentation.
 from "std/random" import randomBytes, randomU64, Csprng, Xoshiro256, splitMix64, mulHigh, shuffle, uuidV4, uuidV7, uuidString
-from "std/crypto/cipher/chacha20poly1305" import chacha20Block
+from "std/digest/chacha20" import chacha20Block
 from "std" import print
 
 global failures: i32 = 0

@@ -1,6 +1,6 @@
 // std/checksum/xxhash: XXH64, a fast non-cryptographic 64-bit hash for fingerprints of large data (cache keys, change
 // detection, file comparison). It reads 32 bytes per step in four independent lanes. It is no defence against chosen
-// input: use `std/crypto/hash` for integrity against an attacker and SipHash (`std/collections/hash`) for table keys.
+// input: use the package xl-crypto for integrity against an attacker and SipHash (`std/collections/hash`) for table keys.
 // Specification and test values: https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md
 from "../math/bits" import rotateLeft
 

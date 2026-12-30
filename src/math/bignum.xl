@@ -1,5 +1,5 @@
 // std/math/bignum: fixed-capacity unsigned big integers (little-endian u32 limbs, up to 4160 bits) and
-// Montgomery modular arithmetic for odd moduli. Built for RSA and the elliptic curves of `std/crypto`.
+// Montgomery modular arithmetic for odd moduli. Built for RSA and the elliptic curves of the package xl-crypto, now for `bigint`.
 // Constant time: the work depends on the number of limbs, never on their values, so there is no branch on a limb and no index taken
 // from one. The exception is `montPowPublic`, for exponents that are no secret. What `bnIsZero` and `bnCmp` answer is for the caller
 // to keep out of a branch when it is secret.

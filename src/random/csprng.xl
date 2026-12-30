@@ -1,5 +1,5 @@
 // std/random/csprng: the cryptographically secure generator. The keystream is ChaCha20 (RFC 8439 section 2.3;
-// the block function `chacha20Block` lives in std/crypto/cipher). The construction is the fast-key-erasure
+// the block function `chacha20Block` lives in std/digest). The construction is the fast-key-erasure
 // design of D. J. Bernstein ("Fast-key-erasure random-number generators", https://blog.cr.yp.to/20170723-random.html):
 // after every fill the key is replaced by a keystream block that is never handed out, so a later memory
 // disclosure does not reveal bytes returned earlier. The key is seeded from OS entropy and mixed with fresh
@@ -7,7 +7,7 @@
 // fill only, so (key, counter) pairs never repeat.
 // Known limitation: no fork detection. A forked child shares the parent's state until it is reseeded by
 // its own construction; see xlang-docs/known-limitations.md.
-from "../crypto/cipher/chacha20poly1305" import chacha20Block
+from "../digest/chacha20" import chacha20Block
 from "entropy" import randomBytes
 
 /// Output bytes between two OS reseeds. Bounds how long one key mixes before fresh entropy is added.

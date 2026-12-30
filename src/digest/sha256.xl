@@ -1,4 +1,4 @@
-// std/crypto/hash/sha256: SHA-256 (FIPS 180-4). One-shot `sha256(data, n, out)` with a 32-byte digest, and a
+// std/digest/sha256: SHA-256 (FIPS 180-4). One-shot `sha256(data, n, out)` with a 32-byte digest, and a
 // streaming `Sha256` state (init / update / final; copy the struct to snapshot a running hash).
 // Pure xl, no tables outside `K`, no allocation.
 

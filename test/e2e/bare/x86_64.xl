@@ -1,15 +1,11 @@
 // The stdlib in a kernel for x86-64: no OS, so the program supplies pages, entropy, a clock and a console (std/sys/bare) and the
-// allocator, `String` and std/crypto work on them. QEMU loads the image through its PVH note; the boot code is that of the xlc
+// allocator, `String` and std/digest work on them. QEMU loads the image through its PVH note; the boot code is that of the xlc
 // repository, test/e2e/bare/x86_64.xl. run.sh builds it with `--target x86_64-unknown-none` and boots it with
 //   qemu-system-x86_64 -cpu max -m 256 -kernel kernel -display none -serial stdio -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=4
 // The exit code is 33 (16 * 2 + 1) when every check passed.
 from "std/sys" import bareSetPages, bareSetEntropy, bareSetClock, bareSetConsole, sysRandom, sysClockSeconds, sysWriteFile
 from "std/str/string" import String
-from "std/crypto/hash/sha256" import sha256
-from "std/crypto/kex/x25519" import x25519, x25519Base
-from "std/crypto/cipher/aesgcm" import aesGcmSeal, aesGcmOpen
-from "std/crypto/cipher/chacha20poly1305" import aeadSeal, aeadOpen
-from "std/crypto/sig/ecdsa" import ecdsaKeypair, ecdsaSign, ecdsaVerify, ECDSA_P256
+from "std/digest/sha256" import sha256
 from "std/encoding/hex" import hexEncode
 
 /// @spec https://xenbits.xen.org/docs/unstable/misc/pvh.html
@@ -152,34 +148,6 @@ fn kernelMain() {
     local a: [u8; 32] = [0; 32]
     local b: [u8; 32] = [0; 32]
     check("entropy", sysRandom(&a[0], 32) && sysRandom(&b[0], 32) && !hexOf(&a[0], 32).equals(&hexOf(&b[0], 32)))
-    local pa: [u8; 32] = [0; 32]
-    local pb: [u8; 32] = [0; 32]
-    local sa: [u8; 32] = [0; 32]
-    local sb: [u8; 32] = [0; 32]
-    x25519Base(&pa[0], &a[0])
-    x25519Base(&pb[0], &b[0])
-    check("x25519", x25519(&sa[0], &a[0], &pb[0]) && x25519(&sb[0], &b[0], &pa[0]) && hexOf(&sa[0], 32).equals(&hexOf(&sb[0], 32)))
-
-    local key: [u8; 48] = [0; 48]
-    local x: [u8; 48] = [0; 48]
-    local y: [u8; 48] = [0; 48]
-    local r: [u8; 48] = [0; 48]
-    local s: [u8; 48] = [0; 48]
-    check("keypair", ecdsaKeypair(ECDSA_P256, &key[0], &x[0], &y[0]))
-    check("sign", ecdsaSign(ECDSA_P256, &key[0], &buf[0], 32, &a[0], &r[0], &s[0]))
-    check("verify", ecdsaVerify(ECDSA_P256, &x[0], &y[0], &buf[0], 32, &r[0], &s[0]))
-    buf[0] ^= 1
-    check("verify a changed hash", !ecdsaVerify(ECDSA_P256, &x[0], &y[0], &buf[0], 32, &r[0], &s[0]))
-
-    local text: [u8; 64] = [7; 64]
-    local tag: [u8; 16] = [0; 16]
-    // The key is random, so one byte of the sealed text is the plain one in 1 of 256 runs: all of it is compared.
-    local plain = hexOf(&text[0], 64)
-    aesGcmSeal(&sa[0], 32, &pa[0], &pb[0], 5, &text[0], 64, &text[0], &tag[0])
-    check("aes-gcm", !hexOf(&text[0], 64).equals(&plain) && aesGcmOpen(&sa[0], 32, &pa[0], &pb[0], 5, &text[0], 64, &tag[0], &text[0]) && text[63] == 7)
-    aeadSeal(&sa[0], &pa[0], &pb[0], 5, &text[0], 64, &text[0], &tag[0])
-    tag[0] ^= 1
-    check("chacha20-poly1305", !aeadOpen(&sa[0], &pa[0], &pb[0], 5, &text[0], 64, &tag[0], &text[0]))
 
     local done = String("stdlib without an OS ok\n")
     sysWriteFile(1, done.ptr, done.length())
