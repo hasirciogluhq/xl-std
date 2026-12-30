@@ -246,7 +246,7 @@ fi
 # A compiler without the target skips them.
 wasi_triple=wasm32-wasip1
 wasi=("wasi/wasi|0|wasi ok" "stdlib|0|499500" "fsjson|0|" "files|0|files ok" "panics|134|before" "vecpanic|134|before"
-      "clock|0|clock ok" "random|0|random ok" "stat|0|stat ok" "print|0|print ok" "printalloc|0|printalloc ok"
+      "try|0|try ok" "panichook|134|outer" "clock|0|clock ok" "random|0|random ok" "stat|0|stat ok" "print|0|print ok" "printalloc|0|printalloc ok"
       "entry_order|3|initA initB entry finiB finiA")
 wasiLeg() {  # name want text level
   local name=$1 want=$2 text=$3 level=$4 out code

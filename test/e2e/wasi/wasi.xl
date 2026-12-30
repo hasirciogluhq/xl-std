@@ -1,5 +1,5 @@
-// What the stdlib gives a WebAssembly program, on the host of host.mjs: text, containers, memory, files, time, entropy, arguments and
-// the environment. The exit status is 0, or 1 after a line that names the check that failed.
+// What the stdlib gives a WebAssembly program, on the host of host.mjs: text, containers, memory, files, time, entropy, arguments,
+// the environment and `try`. The exit status is 0, or 1 after a line that names the check that failed.
 from "std" import String, Vec, HashMap, println, format, sysClockNanos, sysMonotonicNanos, randomU64
 from "std" import fsWrite, fsAppend, fsReadAllString, fsSize, fsExists, fsRemove, fsStat, FILE_MODE_TYPE, FILE_MODE_DIR
 from "std/io/files" import makeDir, makeDirAll, removeAll, removeDir, rename, listDir, symlink, readLink, setTimes, currentDir,
@@ -134,8 +134,38 @@ fn system(argc: i32, argv: **u8) {
     check(!threadValid(threadStart(|p: *void| { }, nil)), "a thread does not start")
 }
 
+global dropped: i32 = 0
+
+class Counted {
+    held: bool
+    fn init(self) { self.held = true }
+    fn drop(self) { if self.held { dropped++ } }
+}
+
+fn fails(depth: i32) -> i32 {
+    local c = Counted()
+    if depth == 0 { panic("deep down") }
+    return fails(depth - 1) + 1
+}
+
+fn panics() {
+    local caught = 0
+    try { fails(9) } catch message { caught += format("{}", message).equals("deep down") ? 1 : 0 }
+    check(caught == 1 && dropped == 10, "try, and the drops on the way")
+
+    local numbers = Vec<i32>()
+    numbers.push(1)
+    try {
+        try { numbers.get(5) } catch message { caught++ }
+        defer dropped = 0
+        panic(format("text {}", 7).cstr())
+    } catch message { caught += format("{}", message).equals("text 7") ? 1 : 0 }
+    check(caught == 3 && dropped == 0, "a try in a try")
+}
+
 @entry fn main(argc: i32, argv: **u8) -> i32 {
     containers()
+    panics()
     memory()
     filesBelow()
     system(argc, argv)

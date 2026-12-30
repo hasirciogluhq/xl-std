@@ -1,0 +1,57 @@
+// std/runtime/throw: `try` / `catch` and panic unwinding on WebAssembly, whose stack a program cannot walk. The engine does it: a panic
+// throws an exception, the compiler catches it at every call that has cleanups or a `catch` waiting.
+//
+// What is left for this file is who catches, and the message. The snapshot buffer of a `try` holds its record: word 0 = the next
+// record, word 1 = the message buffer. A record is there while its `try` runs; the compiler calls the role also where the `catch`
+// begins. The program has one thread.
+#if os == "wasi"
+define WORD_NEXT = 0
+define WORD_MESSAGE = 1
+define MESSAGE_MAX = 256
+
+global tryHead: *usize        // the newest active `try`, nil = none
+
+fn tryLeave(record: *usize) {
+    local link = &tryHead as *usize
+    while *link != 0 && *link != record as usize { link = *link as *usize }     // word 0 of a record is its link
+    if *link != 0 { *link = record[WORD_NEXT] }
+}
+
+/// Called by `panic`: when a `try` is active, copies the message into its buffer and unwinds to it (does not return). Returns when
+/// there is none.
+export fn unwindPanic(msg: *u8) {
+    if tryHead == nil { return }
+    local out = tryHead[WORD_MESSAGE] as *u8
+    local i: usize = 0
+    while i < MESSAGE_MAX - 1 && msg[i] != 0 {
+        out[i] = msg[i]
+        i += 1
+    }
+    out[i] = 0
+    __builtin_asm("throw")
+}
+
+/// Forgets every active `try` whose record is on the stack between `low` and `high` (see std/runtime/unwind).
+export fn forgetTries(low: usize, high: usize) {
+    local link = &tryHead as *usize
+    while *link != 0 {
+        local record = *link
+        if record >= low && record < high { *link = *(record as *usize) } else { link = record as *usize }
+    }
+}
+
+/// The `unwind` role. 1 = a `try` was entered, 0 = it ended, by its body or a panic, 2 = a landing pad finished its cleanups and
+/// the unwinding goes on.
+register(unwind) fn unwindHook(op: i32, snapshot: *usize, message: *u8) {
+    if op == 1 {
+        message[0] = 0
+        snapshot[WORD_NEXT] = tryHead as usize
+        snapshot[WORD_MESSAGE] = message as usize
+        tryHead = snapshot
+    } else if op == 0 {
+        tryLeave(snapshot)
+    } else {
+        __builtin_asm("throw")
+    }
+}
+#endif
