@@ -1,185 +1,209 @@
-// std/encoding/base64: base64 (RFC 4648 section 4) and base64url (section 5), both padded with `=`.
+// std/encoding/base64: base64 (RFC 4648 section 4) and base64url (section 5), padded with `=`, and base64url without padding
+// (RFC 7515 section 2, JOSE).
 // Each 3-byte group becomes 4 characters; a final group of 1 or 2 bytes is padded to 4 characters.
-// Decoding is strict: the length must be a multiple of 4, `=` may appear only as the last one or two
+// Decoding is strict: the padded length must be a multiple of 4, `=` may appear only as the last one or two
 // characters, and the unused low bits of the final group must be zero (RFC 4648 section 3.5 allows
 // rejecting them; this decoder does). Whitespace and line breaks are errors; strip them first.
-// Decoders return the bytes written, or -1 on invalid input. Nothing allocates.
+// Decoders return the bytes written, or -1 on invalid input; `out` may hold bytes of the valid part then. Nothing allocates.
+// The tables are indexed by the text, so the time may tell a watcher of the cache about it: do not decode secrets with it.
 // https://www.rfc-editor.org/rfc/rfc4648#section-4
+#if test
+from "../testing/assert" import assert
+#endif
+
+/// The value of a byte that is not in the alphabet. Every value of the alphabet is below 64.
+const NONE: u8 = 255
+const PAD: u8 = b'='
+
+/// The alphabet with the two characters that RFC 4648 sections 4 and 5 choose differently.
+fn alphabet(c62: u8, c63: u8) -> [u8; 64] {
+    local out: [u8; 64] = [0; 64]
+    for i in 0..26 as usize {
+        out[i] = b'A' + i as u8
+        out[26 + i] = b'a' + i as u8
+    }
+    for i in 0..10 as usize { out[52 + i] = b'0' + i as u8 }
+    out[62] = c62
+    out[63] = c63
+    return out
+}
+
+/// The value of each byte in the alphabet, `NONE` for the others.
+fn valuesOf(alpha: [u8; 64]) -> [u8; 256] {
+    local out: [u8; 256] = [NONE; 256]
+    for i in 0..64 as usize { out[alpha[i] as usize] = i as u8 }
+    return out
+}
+
+const STD_ALPHA: [u8; 64] = alphabet(b'+', b'/')
+const URL_ALPHA: [u8; 64] = alphabet(b'-', b'_')
+const STD_VALUES: [u8; 256] = valuesOf(STD_ALPHA)
+const URL_VALUES: [u8; 256] = valuesOf(URL_ALPHA)
 
 /// Characters written by `base64Encode` / `base64UrlEncode` for `n` bytes: `4 * ceil(n / 3)`.
 export fn base64EncodedLen(n: usize) -> usize {
     return (n + 2) / 3 * 4
 }
 
-/// Encodes `data[0..n]` with the 64-character `alpha` table into `out`. Returns the characters written.
-fn encodeWith(alpha: *u8, data: *u8, n: usize, out: *u8) -> usize {
-    local i: usize = 0
+/// Encodes `data[0..n]` without padding: `ceil(4n / 3)` characters, which it returns.
+fn encodeRaw(alpha: *[u8; 64], data: *u8, n: usize, out: *u8) -> usize {
     local o: usize = 0
-    while i < n {
-        local rem: usize = n - i
-        local b1: u32 = 0
-        local b2: u32 = 0
-        if rem > 1 {
-            b1 = data[i + 1] as u32
-        }
-        if rem > 2 {
-            b2 = data[i + 2] as u32
-        }
-        local v: u32 = ((data[i] as u32) << 16) | (b1 << 8) | b2
+    local i: usize = 0
+    while n - i >= 3 {
+        local v: u32 = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | (data[i + 2] as u32)
         out[o] = alpha[((v >> 18) & 63) as usize]
         out[o + 1] = alpha[((v >> 12) & 63) as usize]
-        out[o + 2] = 61
-        out[o + 3] = 61
-        if rem > 1 {
-            out[o + 2] = alpha[((v >> 6) & 63) as usize]
-        }
-        if rem > 2 {
-            out[o + 3] = alpha[(v & 63) as usize]
-        }
-        o = o + 4
-        if rem > 3 {
-            i = i + 3
-        } else {
-            i = n
-        }
+        out[o + 2] = alpha[((v >> 6) & 63) as usize]
+        out[o + 3] = alpha[(v & 63) as usize]
+        i += 3
+        o += 4
+    }
+    if i == n { return o }
+    local v: u32 = (data[i] as u32) << 16
+    if n - i == 2 { v |= (data[i + 1] as u32) << 8 }
+    out[o] = alpha[((v >> 18) & 63) as usize]
+    out[o + 1] = alpha[((v >> 12) & 63) as usize]
+    if n - i == 1 { return o + 2 }
+    out[o + 2] = alpha[((v >> 6) & 63) as usize]
+    return o + 3
+}
+
+fn encodePadded(alpha: *[u8; 64], data: *u8, n: usize, out: *u8) -> usize {
+    local o = encodeRaw(alpha, data, n, out)
+    while o % 4 != 0 {
+        out[o] = PAD
+        o += 1
     }
     return o
 }
 
-/// Value 0..63 of `c` in `alpha`, -1 when `c` is not in the table (padding included).
-fn alphaValue(alpha: *u8, c: u8) -> i32 {
-    local k: usize = 0
-    while k < 64 {
-        if alpha[k] == c {
-            return k as i32
-        }
-        k = k + 1
-    }
-    return -1
-}
-
-fn decodeWith(alpha: *u8, text: *u8, n: usize, out: *u8) -> isize {
-    if n % 4 != 0 {
-        return -1
-    }
-    local i: usize = 0
+/// Decodes `n` characters without padding. A length of 1 modulo 4 is invalid.
+fn decodeRaw(values: *[u8; 256], text: *u8, n: usize, out: *u8) -> isize {
+    if n % 4 == 1 { return -1 }
     local o: usize = 0
-    while i < n {
-        local last: bool = i + 4 == n
-        local pads: usize = 0
-        // "xx==" leaves one byte, "xxx=" two bytes; a `=` anywhere else is invalid.
-        if text[i + 2] == 61 {
-            if !last || text[i + 3] != 61 {
-                return -1
-            }
-            pads = 2
-        } else if text[i + 3] == 61 {
-            if !last {
-                return -1
-            }
-            pads = 1
-        }
-        local v0: i32 = alphaValue(alpha, text[i])
-        local v1: i32 = alphaValue(alpha, text[i + 1])
-        local v2: i32 = 0
-        local v3: i32 = 0
-        if pads < 2 {
-            v2 = alphaValue(alpha, text[i + 2])
-        }
-        if pads == 0 {
-            v3 = alphaValue(alpha, text[i + 3])
-        }
-        if v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0 {
-            return -1
-        }
-        // Unused trailing bits must be zero: 4 bits after `xx==`, 2 bits after `xxx=`.
-        if pads == 2 && (v1 & 15) != 0 {
-            return -1
-        }
-        if pads == 1 && (v2 & 3) != 0 {
-            return -1
-        }
-        local v: u32 = ((v0 as u32) << 18) | ((v1 as u32) << 12) | ((v2 as u32) << 6) | (v3 as u32)
-        out[o] = ((v >> 16) & 255) as u8
-        o = o + 1
-        if pads < 2 {
-            out[o] = ((v >> 8) & 255) as u8
-            o = o + 1
-        }
-        if pads < 1 {
-            out[o] = (v & 255) as u8
-            o = o + 1
-        }
-        i = i + 4
+    local i: usize = 0
+    while n - i >= 4 {
+        local a = values[text[i] as usize]
+        local b = values[text[i + 1] as usize]
+        local c = values[text[i + 2] as usize]
+        local d = values[text[i + 3] as usize]
+        if (a | b | c | d) == NONE { return -1 }
+        local v: u32 = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32)
+        out[o] = (v >> 16) as u8
+        out[o + 1] = (v >> 8) as u8
+        out[o + 2] = v as u8
+        i += 4
+        o += 3
     }
-    return o as isize
+    if i == n { return o as isize }
+    // Two characters hold one byte and 4 unused bits, three hold two bytes and 2 unused bits.
+    local a = values[text[i] as usize]
+    local b = values[text[i + 1] as usize]
+    if (a | b) == NONE { return -1 }
+    if n - i == 2 {
+        if (b & 15) != 0 { return -1 }
+        out[o] = (a << 2) | (b >> 4)
+        return (o + 1) as isize
+    }
+    local c = values[text[i + 2] as usize]
+    if c == NONE || (c & 3) != 0 { return -1 }
+    out[o] = (a << 2) | (b >> 4)
+    out[o + 1] = (b << 4) | (c >> 2)
+    return (o + 2) as isize
 }
 
-/// RFC 4648 table: `A-Z`, `a-z`, `0-9`, `+`, `/`.
-global STD_ALPHA: [u8; 64] = [
-    65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
-    81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102,
-    103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
-    119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 43, 47
-]
-
-/// RFC 4648 section 5 table: `-` and `_` replace `+` and `/`.
-global URL_ALPHA: [u8; 64] = [
-    65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
-    81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102,
-    103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
-    119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 45, 95
-]
+/// A `=` that is left after the last two were taken off is not in the alphabet, so `decodeRaw` refuses it.
+fn decodePadded(values: *[u8; 256], text: *u8, n: usize, out: *u8) -> isize {
+    if n % 4 != 0 { return -1 }
+    local len = n
+    if len > 0 && text[len - 1] == PAD { len -= 1 }
+    if len < n && text[len - 1] == PAD { len -= 1 }
+    return decodeRaw(values, text, len, out)
+}
 
 /// Standard base64 of `data[0..n]` into `out` (`base64EncodedLen(n)` bytes). Returns the characters written.
 export fn base64Encode(data: *u8, n: usize, out: *u8) -> usize {
-    return encodeWith(&STD_ALPHA[0], data, n, out)
+    return encodePadded(&STD_ALPHA, data, n, out)
 }
 
 /// Standard base64 decode of `n` characters into `out`. Returns the bytes written, or -1.
 export fn base64Decode(text: *u8, n: usize, out: *u8) -> isize {
-    return decodeWith(&STD_ALPHA[0], text, n, out)
+    return decodePadded(&STD_VALUES, text, n, out)
 }
 
 /// base64url (`-`, `_`, padded) of `data[0..n]` into `out` (`base64EncodedLen(n)` bytes).
 export fn base64UrlEncode(data: *u8, n: usize, out: *u8) -> usize {
-    return encodeWith(&URL_ALPHA[0], data, n, out)
+    return encodePadded(&URL_ALPHA, data, n, out)
 }
 
-/// base64url decode of `n` characters into `out`. Returns the bytes written, or -1.
+/// base64url decode of `n` padded characters into `out`. Returns the bytes written, or -1.
 export fn base64UrlDecode(text: *u8, n: usize, out: *u8) -> isize {
-    return decodeWith(&URL_ALPHA[0], text, n, out)
+    return decodePadded(&URL_VALUES, text, n, out)
 }
 
-/// base64url without padding (RFC 7515 section 2, JOSE): the text of `data[0..n)` with the trailing '=' removed. Writes
-/// (4n + 2) / 3 bytes to `out` and returns that length.
+/// base64url without padding: writes `(4n + 2) / 3` characters to `out` and returns that length.
 export fn base64UrlEncodeRaw(data: *u8, n: usize, out: *u8) -> usize {
-    local len: usize = encodeWith(&URL_ALPHA[0], data, n, out)
-    while len > 0 && out[len - 1] == 61 {
-        len = len - 1
-    }
-    return len
+    return encodeRaw(&URL_ALPHA, data, n, out)
 }
 
-/// base64url decode of unpadded text (RFC 7515 section 2): `n` characters, padded with '=' to a multiple of 4 before the
-/// padded decoder runs. A length of 1 modulo 4 is invalid. Returns the bytes written, or -1.
+/// base64url decode of `n` characters without padding, of any length. Returns the bytes written, or -1.
 export fn base64UrlDecodeRaw(text: *u8, n: usize, out: *u8) -> isize {
-    if n % 4 == 1 {
-        return -1
-    }
-    local padded: usize = n + (4 - n % 4) % 4
-    local tmp: [u8; 4096] = [0; 4096]
-    if padded > 4096 {
-        return -1
-    }
-    local i: usize = 0
-    while i < n {
-        tmp[i] = text[i]
-        i = i + 1
-    }
-    while i < padded {
-        tmp[i] = 61
-        i = i + 1
-    }
-    return decodeWith(&URL_ALPHA[0], &tmp[0], padded, out)
+    return decodeRaw(&URL_VALUES, text, n, out)
 }
+
+#if test
+
+/// Every length up to 40 comes back in all three forms, and the raw form writes nothing after its last character.
+@test fn roundTrips() {
+    local data: [u8; 40] = [0; 40]
+    for i in 0..40 as usize { data[i] = (i * 101 + 251) as u8 }
+    for n in 0..=40 as usize {
+        local text: [u8; 64] = [b'#'; 64]
+        local back: [u8; 48] = [0; 48]
+        local len = base64Encode(&data[0], n, &text[0])
+        assert!(len == base64EncodedLen(n))
+        assert!(base64Decode(&text[0], len, &back[0]) == n as isize)
+        for i in 0..n { assert!(back[i] == data[i]) }
+        local raw: [u8; 64] = [b'#'; 64]
+        len = base64UrlEncodeRaw(&data[0], n, &raw[0])
+        assert!(len == (4 * n + 2) / 3 && raw[len] == b'#')
+        assert!(base64UrlDecodeRaw(&raw[0], len, &back[0]) == n as isize)
+        for i in 0..n { assert!(back[i] == data[i]) }
+        len = base64UrlEncode(&data[0], n, &text[0])
+        assert!(base64UrlDecode(&text[0], len, &back[0]) == n as isize)
+    }
+}
+
+/// RFC 4648 section 10, and the two characters that differ.
+@test fn knownText() {
+    local text: [u8; 16] = [0; 16]
+    assert!(base64Encode("foobar", 6, &text[0]) == 8 && text[7] == b'y')
+    assert!(base64Encode("f", 1, &text[0]) == 4 && text[1] == b'g' && text[2] == b'=' && text[3] == b'=')
+    local high: [u8; 3] = [0xfb, 0xff, 0xfe]
+    assert!(base64Encode(&high[0], 3, &text[0]) == 4 && text[0] == b'+' && text[1] == b'/')
+    assert!(base64UrlEncode(&high[0], 3, &text[0]) == 4 && text[0] == b'-' && text[1] == b'_')
+}
+
+@test fn refusesBadText() {
+    local out: [u8; 16] = [0; 16]
+    // Unused bits that are set, padding inside or too much of it, a wrong length, a character of the other alphabet.
+    local bad: [str; 11] = ["Zh==", "Zm9=", "Z===", "====", "Zg=a", "Z=g=", "Zg==Zg==", "Zg", "Zg=", "Zm-v", "Zm 9"]
+    for text in bad { assert!(base64Decode(text.ptr, text.len, &out[0]) == -1) }
+    local badRaw: [str; 6] = ["Z", "Zh", "Zm9", "Zg==", "Zm+v", "Zm9vZ"]
+    for text in badRaw { assert!(base64UrlDecodeRaw(text.ptr, text.len, &out[0]) == -1) }
+    for c in 0..256 as i32 {
+        local text: [u8; 4] = [b'Z', b'm', b'9', c as u8]
+        local ok = base64UrlDecodeRaw(&text[0], 4, &out[0]) == 3
+        local letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95
+        assert!(ok == letter)
+    }
+}
+
+/// The unpadded decoder has no limit of its own.
+@test fn longText() {
+    local text: [u8; 6000] = [b'A'; 6000]
+    local out: [u8; 4500] = [1; 4500]
+    assert!(base64UrlDecodeRaw(&text[0], 6000, &out[0]) == 4500 && out[4499] == 0)
+}
+
+#endif
