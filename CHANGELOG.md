@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/hasirciogluhq/xl-std/compare/v3.0.0...v3.0.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **collections:** Vec.reserve gets the largest usize without an overflow ([b625877](https://github.com/hasirciogluhq/xl-std/commit/b62587791710b50131a04dbb212f8fc5507ecb8e))
+
 ## [3.0.0](https://github.com/hasirciogluhq/xl-std/compare/v2.3.4...v3.0.0) (2026-12-30)
 
 
