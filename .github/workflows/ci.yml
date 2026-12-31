@@ -101,6 +101,10 @@ jobs:
         with:
           xlc-version: ${{ inputs.xlc_version }}
           token: ${{ secrets.XLC_TOKEN || github.token }}
+      # The WebAssembly programs use the exception instructions: Node 20 refuses them and Node 22 crashes.
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
       - name: Emulation for the foreign-architecture container legs
         if: runner.os == 'Linux'
         uses: docker/setup-qemu-action@v3
