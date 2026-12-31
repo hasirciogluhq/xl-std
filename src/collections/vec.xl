@@ -56,7 +56,7 @@ export class Vec<T> {
         if want < 4 {
             want = 4
         }
-        if sizeOf(T) != 0 && want > ((0 as usize) - 1) / sizeOf(T) {
+        if sizeOf(T) != 0 && want > ~(0 as usize) / sizeOf(T) {
             panic("Vec: capacity overflow")
         }
         // `data` is nil and `len` 0 while nothing is allocated, which `reallocate` takes as a first allocation.
